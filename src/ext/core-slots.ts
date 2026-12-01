@@ -81,3 +81,10 @@ export const PublicFrame = defineSlot<PublicFrameProps>("public.frame");
 
 /** 404 的內容((public)/not-found.tsx,在外框裡)。預設是核心的 404:大字 404、一句話、回首頁。 */
 export const PublicNotFound = defineSlot("public.not-found");
+
+/**
+ * 後台儀表板(/admin)整頁。預設是核心的儀表板(插件卡片、各類型卡片、近期活動、洞察)。站台換掉(replace)
+ * 的話整頁由填的元件畫,核心不再查儀表板的資料;沒有儀表板權限的角色照舊先被送到它打得開的頁(guardDashboard)。
+ * 填的元件自己決定顯示什麼,連結的頁面照舊各自檢查權限。前面、後面、包起來(before / after / wrap)在換掉時才生效。
+ */
+export const AdminDashboard = defineSlot("admin.dashboard");

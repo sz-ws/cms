@@ -317,14 +317,15 @@ export function AdminSidebar({
           title={t("sidebar.viewSite")}
           className="flex items-center gap-x-2.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-1 py-0.5 outline-none transition-colors hover:bg-ink/[0.04] focus-visible:ring-2 focus-visible:ring-ink/30"
         >
-          {/* 自訂品牌(core.brandLogo);空值退回預設黑底 mark。 */}
+          {/* 自訂品牌(core.brandLogo);空值退回預設黑底 mark。
+              品牌標誌照原樣畫,不加圓角與外框:圓形、透明底的標誌被框成方塊,看起來像一張貼上去的縮圖。 */}
           {brandLogo ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={brandLogo}
               alt=""
               aria-hidden
-              className="size-7 shrink-0 rounded-[calc(8px*var(--admin-radius-scale,1))] object-cover shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.12))]"
+              className="size-8 shrink-0 object-contain"
             />
           ) : (
             <span
