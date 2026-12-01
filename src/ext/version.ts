@@ -1905,4 +1905,14 @@
 // once per URL per minute (sessionStorage; no reload when it cannot remember one). Anything else, or the same failure
 // after the reload, shows `src/app/site-error.tsx`, a new site-owned file (`SiteError({ reloading, reload })`,
 // `SITE_ERROR_LANG`; default: white page, one sentence, 重新整理 and 回首頁). Not plugin API.
-export const CORE_API_VERSION = "2.1.0";
+// 2.2.0: A site can replace the whole admin dashboard. The view slot `AdminDashboard` (`core-slots.ts`) is drawn by
+// `src/app/(admin)/admin/page.tsx` when a fill replaces it: the page still sends a role without dashboard access to
+// the first page it can open (`guardDashboard`), then hands everything to the fill and reads none of the core
+// dashboard data (types, counts, recent entries, plugin widgets, insights). Without a replacing fill the core
+// dashboard is drawn as before; before / after / wrap fills only take effect with a replacement. The fill decides
+// what it shows; the pages it links to check access themselves. For a client site whose dashboard should be about
+// its own work (new inquiries, drafts to finish) rather than content counts. Additive: plugins on "^2.0.0" load unchanged.
+// Unversioned (2026-12-01): the sidebar draws a custom brand logo (`core.brandLogo`) as it is, 32px and contained,
+// without the rounded square and ring that the default mark has. A round or transparent logo was framed like a pasted
+// thumbnail. The default mark is unchanged.
+export const CORE_API_VERSION = "2.2.0";
