@@ -16,6 +16,8 @@ import type { ProportionWidgetData } from "@/components/admin/dashboard/widgets"
 import { DashboardInsights } from "@/components/admin/dashboard/DashboardInsights";
 import { normalizeInsightConfig } from "@/lib/dashboard-insights-config";
 import { getExtRuntime } from "@/ext/loader";
+import { AdminDashboard } from "@/ext/core-slots";
+import { Slot } from "@/components/Slot";
 import { loadDashboardWidgets } from "@/ext/dx/dashboard-widgets";
 import { getLocale, getMessages } from "@/lib/i18n/server";
 import { getSiteTimeZone } from "@/lib/datetime-server";
@@ -49,6 +51,11 @@ export default async function DashboardPage({
 }) {
   // 1.50.0:沒有儀表板權限的自訂角色,送到它打得開的第一頁。
   await guardDashboard();
+  // 站台可以把整頁換掉(插槽 AdminDashboard)。換掉的話下面的資料一筆都不查。
+  // runtime 沒有 slots(測試的替身)就當作沒有人換。
+  if ((await getExtRuntime()).slots?.view(AdminDashboard).replace) {
+    return <Slot of={AdminDashboard} props={{}} />;
+  }
   // 1.52.0:自訂角色與工作人員只看得到它打得開的頁的卡片與數字(dashboard/viewer.ts);
   // 管理員照舊全部顯示。getSessionAccess 有 React cache(),layout 與守門已經查過,這裡不會
   // 多一次查詢。
