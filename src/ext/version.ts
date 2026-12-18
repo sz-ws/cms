@@ -1905,4 +1905,14 @@
 // once per URL per minute (sessionStorage; no reload when it cannot remember one). Anything else, or the same failure
 // after the reload, shows `src/app/site-error.tsx`, a new site-owned file (`SiteError({ reloading, reload })`,
 // `SITE_ERROR_LANG`; default: white page, one sentence, 重新整理 and 回首頁). Not plugin API.
+// Unversioned (2026-12-18): public pages stop reporting ordinary third-party traffic. The public Report-Only policy
+// (`publicReportOnlyPolicy()` in src/lib/csp.ts) allows `https:` in img-src, connect-src, frame-src and form-action, as
+// its script-src already did: a stored page cannot carry each site's hosts, and an approved analytics script (GA4, a
+// Meta pixel) sends every hit to its own host, so every hit made the browser POST a report to /api/csp-report, which
+// runs the Next server and the D1 rate limiter (one site after adding GA4: about 350 a day, 13% of its Worker
+// requests). It still reports non-https addresses, eval, other hosts' styles and fonts, and what falls to
+// default-src. The enforced public policy and the admin, login and API policy are unchanged.
+// instrumentation-client.ts sets zod's `jitless` in the browser before any schema is built, so zod no longer probes
+// `new Function("")`, which both public policies reported on every visit. Server code is unchanged (on Workers zod
+// skips the probe already). No API change.
 export const CORE_API_VERSION = "2.1.0";

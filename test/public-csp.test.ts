@@ -90,11 +90,89 @@ describe("static public policy (2.0)", () => {
     expect(publicPolicy(true)).toMatch(/^script-src 'self' 'unsafe-inline' https: 'unsafe-eval';/);
   });
 
-  it("the public Report-Only policy is the admin one with the public script rule and the map frame", () => {
+  it("the public Report-Only policy is the admin one with the public script rule and https: for images, connections, frames and forms", () => {
     expect(publicReportOnlyPolicy()).toBe(
-      "default-src 'self'; script-src 'self' 'unsafe-inline' https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' https://fonts.gstatic.com; connect-src 'self'; frame-src 'self' https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests; report-uri /api/csp-report",
+      "default-src 'self'; script-src 'self' 'unsafe-inline' https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https:; frame-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self' https:; frame-ancestors 'none'; upgrade-insecure-requests; report-uri /api/csp-report",
     );
     expect(publicReportOnlyPolicy()).not.toContain("wasm-unsafe-eval");
+  });
+});
+
+// 2026-12-18:分析工具送事件到自己的主機,不該讓瀏覽器每一筆都 POST 一份回報(src/lib/csp.ts 檔頭
+// 「公開頁的 Report-Only 放行 https:」)。這裡用一個最小的 CSP 比對器,拿真實的請求形狀去比
+// 公開頁的兩份 policy:誰會回報、誰不會。
+describe("what the public policies still report (2026-12-18)", () => {
+  type Directive = "script-src" | "img-src" | "connect-src" | "frame-src" | "form-action" | "style-src" | "font-src";
+
+  /** 一份 policy 的某個指令(沒有就落到 default-src;都沒有就不限制)。 */
+  const sourcesFor = (policy: string, directive: Directive): string[] | null => {
+    const entries = policy.split("; ").map((part) => part.split(" "));
+    const byName = new Map(entries.map(([name, ...rest]) => [name, rest]));
+    return byName.get(directive) ?? byName.get("default-src") ?? null;
+  };
+
+  /** 只處理這些測試用得到的來源表示式:'self'、scheme(https: data: blob:)、完整的 https 主機。 */
+  const allows = (sources: string[] | null, url: string): boolean => {
+    if (sources === null) return true;
+    const target = new URL(url, "https://site.test/");
+    return sources.some((source) => {
+      if (source === "'self'") return target.origin === "https://site.test";
+      if (/^[a-z][a-z0-9+.-]*:$/.test(source)) return target.protocol === source;
+      if (source.startsWith("https://")) return target.origin === new URL(source).origin;
+      return false;
+    });
+  };
+
+  const reports = (policy: string, directive: Directive, url: string) => !allows(sourcesFor(policy, directive), url);
+  const reportOnly = publicReportOnlyPolicy();
+
+  it("lets GA4 and a Meta pixel send their hits without a report", () => {
+    const hits: [Directive, string][] = [
+      ["script-src", "https://www.googletagmanager.com/gtag/js?id=G-TEST"],
+      ["connect-src", "https://region1.google-analytics.com/g/collect?v=2"],
+      ["img-src", "https://www.google-analytics.com/g/collect?v=2"],
+      ["frame-src", "https://www.googletagmanager.com/static/service_worker/5c30/sw_iframe.html"],
+      ["script-src", "https://connect.facebook.net/en_US/fbevents.js"],
+      ["img-src", "https://www.facebook.com/tr/?id=1&ev=PageView"],
+      ["connect-src", "https://www.facebook.com/tr/"],
+      ["frame-src", "https://www.facebook.com/"],
+      ["form-action", "https://www.facebook.com/tr/"],
+    ];
+    for (const [directive, url] of hits) {
+      expect(reports(reportOnly, directive, url), `${directive} ${url}`).toBe(false);
+      expect(reports(publicPolicy(), directive, url), `${directive} ${url} (enforced)`).toBe(false);
+    }
+  });
+
+  it("still allows what it allowed before: same-origin, data: and blob: images, the map frame", () => {
+    expect(reports(reportOnly, "img-src", "/api/files/a.webp")).toBe(false);
+    expect(reports(reportOnly, "img-src", "data:image/svg+xml,<svg/>")).toBe(false);
+    expect(reports(reportOnly, "img-src", "blob:https://site.test/1")).toBe(false);
+    expect(reports(reportOnly, "frame-src", "https://www.google.com/maps/embed?pb=1")).toBe(false);
+    expect(reports(reportOnly, "form-action", "/api/forms/contact")).toBe(false);
+  });
+
+  it("still reports plain http addresses, other hosts' styles and fonts", () => {
+    expect(reports(reportOnly, "img-src", "http://tracker.example/p.gif")).toBe(true);
+    expect(reports(reportOnly, "connect-src", "http://tracker.example/collect")).toBe(true);
+    expect(reports(reportOnly, "frame-src", "http://widget.example/")).toBe(true);
+    expect(reports(reportOnly, "form-action", "http://pay.example/checkout")).toBe(true);
+    expect(reports(reportOnly, "style-src", "https://cdn.example/widget.css")).toBe(true);
+    expect(reports(reportOnly, "font-src", "https://cdn.example/font.woff2")).toBe(true);
+  });
+
+  it("neither public policy allows eval", () => {
+    for (const policy of [publicPolicy(), reportOnly]) {
+      expect(sourcesFor(policy, "script-src")).not.toContain("'unsafe-eval'");
+    }
+  });
+
+  it("the admin Report-Only policy is unchanged: third-party images, connections, frames and forms still report", () => {
+    const admin = reportOnlyPolicy();
+    expect(reports(admin, "img-src", "https://www.google-analytics.com/g/collect")).toBe(true);
+    expect(reports(admin, "connect-src", "https://www.facebook.com/tr/")).toBe(true);
+    expect(reports(admin, "frame-src", "https://www.google.com/maps/embed")).toBe(true);
+    expect(reports(admin, "form-action", "https://pay.example/checkout")).toBe(true);
   });
 });
 

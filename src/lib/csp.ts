@@ -9,7 +9,8 @@
 //   Content-Security-Policy(enforce,publicPolicy):只管會執行程式的東西。
 //     script-src 'self' 'unsafe-inline' https:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 //   Content-Security-Policy-Report-Only(publicReportOnlyPolicy):完整的目標 policy(圖片、字體、
-//     連線、表單…),繼續收違規,作為哪天把其餘指令也改成 enforce 的依據。
+//     連線、表單…),繼續收違規,作為哪天把其餘指令也改成 enforce 的依據。圖片、連線、框架、表單
+//     和 script-src 一樣放行 https:(見下面「公開頁的 Report-Only 放行 https:」)。
 //
 // 為什麼 script-src 是 'unsafe-inline' 而不是逐請求的 nonce:Next.js 的 hydration 與 RSC payload
 // 本身就是 inline script;nonce 每個請求都不一樣,放不進存起來給每個人的頁面(Next 的 CSP 指南:
@@ -19,6 +20,26 @@
 //
 // 後台、登入、首次設定、/api、Next 靜態檔:維持 Report-Only(reportOnlyPolicy)。後台有 QuickJS
 // 沙盒、後台字體、大量 inline style,還沒有收乾淨的依據。
+//
+// ## 公開頁的 Report-Only 放行 https:(2026-12-18)
+//
+// 理由和 script-src 相同:存起來的頁面帶不了逐站的主機清單,而核准過的宣告式 script 一定會連
+// 自己的主機。GA4 每一筆事件都以 beacon / fetch / 圖片送到 google-analytics.com;Meta 像素送到
+// www.facebook.com/tr(圖片或 beacon,資料太長時改用隱藏 iframe 加表單 POST)。原本的
+// `img-src 'self'`、`connect-src 'self'` 讓每一筆事件都違規,瀏覽器每次都 POST 一份回報到
+// /api/csp-report,每一份都跑一次完整的 Next 伺服器與 D1 限流。一個正式站裝上 GA4 之後實測
+// (2026-12):回報從每天 14–60 筆變成約 350 筆,佔 Worker 請求 13%、CPU 約 10%。這些回報只說明
+// 「分析工具連了自己的主機」,不是改 enforce 用得上的資料。
+//
+// 所以公開頁那份的 img-src、connect-src、frame-src、form-action 加上 https:(金流閘道的表單、
+// 內容裡的外站圖片、Turnstile 的框架也因此不再回報),後台那份不動。公開頁還會回報的:非 https 的位址
+// (http: 與其他 scheme)、eval(script-src 沒有 'unsafe-eval')、外站的樣式與字體(style-src、
+// font-src 沒有放行)、其餘落到 default-src 'self' 的東西(media、worker、manifest)。
+//
+// 另一個每次造訪都有的來源是 zod 4 的 eval 探測:第一次建 z.object 時跑一次 `new Function("")`,
+// 看能不能用 JIT。例外會被接住,瀏覽器照樣把 enforce 與 Report-Only 兩份 policy 各報一次(下面
+// 「一次造訪固定 2 筆」的形狀與它相符)。instrumentation-client.ts 在瀏覽器打開 zod 的 jitless,
+// 探測不會執行。
 //
 // ## 其餘指令什麼時候改成 enforce(1.56 之後檢查過一次,結論:還不行)
 //
@@ -32,7 +53,8 @@
 // 違規,但不知道是哪個指令、哪個來源(2 筆的形狀像是同一個違規被 enforce 與 Report-Only
 // 兩份 policy 各報一次,也可能是瀏覽器外掛)。在知道之前改成 enforce 就是賭。
 //
-// 所以逐項維持 Report-Only,另外各有已知會被擋的正當流量:
+// 所以逐項維持 Report-Only,另外各有已知會被擋的正當流量(這份清單寫於 2026-12-18 之前;公開頁
+// 那份現在對前四項放行 https:,清單仍適用於後台那份):
 //   - form-action 'self':結帳會把表單 POST 到金流閘道(外站)。
 //   - img-src:內容裡可能有外站圖片(編輯器貼的網址)。
 //   - frame-src:清單只有 Google 地圖;Turnstile 的挑戰(challenges.cloudflare.com)與
@@ -51,22 +73,27 @@
 /** CSP 違規回報的收件端點(src/app/api/csp-report/route.ts)。 */
 export const CSP_REPORT_URI = "/api/csp-report";
 
-/** 完整的 Report-Only policy;script-src 與(公開頁才有的)frame-src 由呼叫端決定。 */
-function fullPolicy(scriptSrc: string, frameSrc?: string): string {
+/**
+ * 完整的 Report-Only policy;script-src 由呼叫端決定。`anyHttps`(公開頁那份)在圖片、連線、表單
+ * 加上 https:,並加上 `frame-src 'self' https:`(見檔頭「公開頁的 Report-Only 放行 https:」)。
+ */
+function fullPolicy(scriptSrc: string, anyHttps = false): string {
+  const https = anyHttps ? " https:" : "";
   return [
     "default-src 'self'",
     scriptSrc,
     // Google Fonts:後台風格選了非預設字體才會載入(lib/admin-theme.ts 的 ADMIN_FONTS)。
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     // R2 走同源的 /api/files;data: 給 icon/inline SVG;blob: 給上傳預覽。
-    "img-src 'self' data: blob:",
+    `img-src 'self' data: blob:${https}`,
     "font-src 'self' https://fonts.gstatic.com",
     // extension 的 webhook 是伺服器端送出的,不需要在這裡開。
-    "connect-src 'self'",
-    ...(frameSrc ? [frameSrc] : []),
+    `connect-src 'self'${https}`,
+    // 後台那份沒有 frame-src(落到 default-src 'self')。
+    ...(anyHttps ? [`frame-src 'self'${https}`] : []),
     "object-src 'none'",
     "base-uri 'self'",
-    "form-action 'self'",
+    `form-action 'self'${https}`,
     "frame-ancestors 'none'",
     "upgrade-insecure-requests",
     // 沒有這一行的 Report-Only 等於沒開:違規只會出現在打開 devtools 的那個人的
@@ -102,11 +129,11 @@ export function publicPolicy(dev = false): string {
 }
 
 /**
- * 公開頁的 Report-Only:後台那一份,script-src 換成公開頁 enforce 的那條,加上 Google 地圖的嵌入
- * (店家頁尾常見;www.google.com/maps/embed)。宣告式 script 的圖片、字體、連線會照實出現在回報裡。
+ * 公開頁的 Report-Only:後台那一份,script-src 換成公開頁 enforce 的那條,圖片、連線、框架、表單
+ * 放行 https:。分析工具(GA4、Meta 像素)送事件不再回報;http: 位址、eval、外站的樣式與字體照樣回報。
  */
 export function publicReportOnlyPolicy(): string {
-  return fullPolicy(PUBLIC_SCRIPT_SRC, "frame-src 'self' https://www.google.com");
+  return fullPolicy(PUBLIC_SCRIPT_SRC, true);
 }
 
 /**

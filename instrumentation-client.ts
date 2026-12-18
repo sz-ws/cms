@@ -24,6 +24,22 @@
 // 路由切換的 onRouterTransitionStart 掛鉤刻意不匯出:tracesSampleRate 是 0,它什麼都
 // 不做;建置期那行「ACTION REQUIRED」警告由 next.config.ts 的
 // suppressOnRouterTransitionStartWarning 關掉。
+//
+// ## zod 在瀏覽器不用 JIT
+//
+// zod 4 第一次建 z.object 時會跑 `new Function("")`,探測能不能用 eval 產生的快速路徑。公開頁的
+// CSP 不放行 eval(src/lib/csp.ts),例外雖然被接住,瀏覽器照樣對 enforce 與 Report-Only 兩份
+// policy 各送一份違規回報到 /api/csp-report:每次造訪 2 個 Worker 請求,什麼也沒說明。jitless 讓
+// zod 跳過探測、走一般的解析路徑(zod 在 v4/core/util.js 的註解建議的就是這個)。瀏覽器只驗
+// 表單大小的資料,少了 JIT 感覺不到。
+//
+// 這個檔案比 hydration、比任何 client 元件的模組都早執行(next/dist/client/app-next.js 先載入
+// 它),所以設定一定先於第一個 schema。zod 的設定掛在 globalThis 上,別的 chunk 裡的 zod 看得到。
+// 伺服器端不受影響:這個檔只進前端 bundle;Workers 上 zod 看到 navigator.userAgent 是
+// Cloudflare,本來就不探測。
+import { config as configureZod } from "zod";
+
+configureZod({ jitless: true });
 
 // ⚠️ 條件與下面 dsn 那兩處的寫法不能「整理得更漂亮」。Next 是在**建置期**用字串取代的
 // 方式把 `process.env.NEXT_PUBLIC_CMS_ERROR_DSN` 這個完整字面形式換掉的;用計算的方式

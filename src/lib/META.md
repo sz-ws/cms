@@ -16,7 +16,8 @@
 - `security.ts`: origin check + timing-safe compare.
 - `csp.ts`: every Content-Security-Policy string (zero deps: `next.config.ts` loads it
   and sends them all as fixed headers). Public pages enforce a static script policy
-  (`'unsafe-inline'`, `https:`); admin/API stay Report-Only.
+  (`'unsafe-inline'`, `https:`), and their Report-Only policy allows `https:` for images,
+  connections, frames and forms so analytics hits do not report; admin/API stay Report-Only.
 - `stamps.ts`: the version stamps behind the settings and extension-runtime memos — the
   SQL and the exact string formats, shared by every path that computes them.
 - `request-stamps.ts`: one round trip per request for the settings + runtime stamps
