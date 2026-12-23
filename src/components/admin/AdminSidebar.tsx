@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { Boxes, ChevronRight, ChevronsUpDown, LogOut, UserRound } from "lucide-react";
 import type { SessionUser } from "@/lib/auth";
+import { confirmLeave } from "@/ext/dx/views/leave-guard";
+import { clearAllLocalDrafts } from "@/ext/dx/views/local-draft";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n/I18nProvider";
 import { isPlaceholderEmail } from "@/lib/placeholder-email";
@@ -193,7 +195,7 @@ export function AdminSidebar({
     waiting > 0 ? `${title} · ${t("sidebar.attention", { count: waiting })}` : title;
 
   async function onLogout() {
-    if (signingOut) return;
+    if (signingOut || !confirmLeave(t("extForm.admin.signOutConfirm"))) return;
     setSigningOut(true);
     try {
       // AI 助理的對話存在 localStorage(components/admin/agent/persist.ts)。
@@ -203,6 +205,8 @@ export function AdminSidebar({
       // 模組(含 zod)拉進登入頁的 bundle。
       // 換人登入撿到別人對話的那條路不靠這裡,靠 key 綁 user id。
       clearAllStoredTranscripts();
+      // 編輯器還沒存檔的本機副本(ext/dx/views/local-draft.ts),同一個理由。
+      clearAllLocalDrafts();
       await fetch("/api/auth/logout", { method: "POST" });
       router.push("/login");
       router.refresh();

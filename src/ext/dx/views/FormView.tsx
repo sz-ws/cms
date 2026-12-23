@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Label } from "@/components/ui/label";
 import { Stepper, StepperItem, StepperList } from "@/components/ui/stepper";
@@ -14,7 +14,7 @@ import { FIELD_COMPONENTS } from "../fields";
 import { getFieldComponent } from "../fields";
 import type { ErasedFieldComponentProps } from "../fields";
 import { SlugField } from "../fields/SlugField";
-import { toFieldValue, buildFieldValue } from "../fields/field-values";
+import { toFieldValue, buildFieldValue, buildUpdateValues } from "../fields/field-values";
 import { sameFieldValues } from "./form-dirty";
 import { PublishScheduleControl } from "./PublishScheduleControl";
 import { StatusToggle } from "./StatusToggle";
@@ -24,6 +24,10 @@ import {
   readExtraValues,
   type ExtraFieldDef,
 } from "@/lib/extra-fields";
+import type { FormSnapshot, StoredEntry } from "../edit-conflict";
+import { stopEnterSubmit } from "./enter-submit";
+import { useEntryEditing, type SaveFailure } from "./use-entry-editing";
+import { SignInAgain } from "./SignInAgain";
 import { TextMorph } from "torph/react";
 
 // core-v2 §3.3: generic declarative form client. Admin create/edit and public
@@ -90,6 +94,22 @@ export interface AdminFormViewProps extends FormViewBaseProps {
    * 由 FormViewPage 在 server 讀好傳進來;插件的 layout.tsx 也收得到(同一份 props)。
    */
   extraFields?: ExtraFieldDef[];
+  /** 載入時那一筆的 updatedAt:存檔時當版本號送出,別人先存了就不會被蓋掉。 */
+  initialUpdatedAt?: number;
+  /** 目前登入的人;本機副本(local-draft.ts)的 key 用。沒給就不留副本。 */
+  viewerId?: string;
+  /** AdminFormSurface 給的:表單回報自己的狀況,並換上比較新的那一份。 */
+  editing?: EditingHost;
+}
+
+export interface EditingHost {
+  reportDirty: (dirty: boolean) => void;
+  /** 自己存成功了,這是新的版本號。 */
+  reportSaved: (updatedAt: number) => void;
+  /** 有未存的內容時,伺服器那邊換了一份(例如在下面的版本紀錄按了還原)。 */
+  newer: StoredEntry | null;
+  /** 用這一份重新開始編輯。 */
+  loadNewer: (entry: StoredEntry) => void;
 }
 
 interface PublicFormModeProps extends FormViewBaseProps {
@@ -231,6 +251,9 @@ function FormViewInner(props: FormViewProps) {
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(false);
   const [showBar, setShowBar] = useState(false);
+  const [expired, setExpired] = useState(false);
+  /** 內文、JSON、slug 控制項只在掛載時讀一次值:復原副本要整組重新掛載。 */
+  const [restoredKey, setRestoredKey] = useState(0);
   const [honeypot, setHoneypot] = useState("");
   // 1.7.0: stepped public forms. Declared unconditionally (admin mode / non-stepped
   // public forms just never advance past step 0) so hook order stays stable.
@@ -279,17 +302,44 @@ function FormViewInner(props: FormViewProps) {
 
   const isEdit = !isPublic && Boolean(props.initialId);
 
-  // AS.3: warn on tab close/reload while dirty. Public anonymous forms skip
-  // this guard — they do not have an admin back-flow to protect.
-  useEffect(() => {
-    if (isPublic || !dirty) return;
-    function onBeforeUnload(e: BeforeUnloadEvent) {
-      e.preventDefault();
-      e.returnValue = "";
-    }
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty, isPublic]);
+  // Admin mode only: saving with a version check, the recovery copy on this
+  // device, and the warning before leaving with unsaved changes. Public
+  // anonymous forms have none of that (props: null switches the hook off).
+  const snapshot = useMemo<FormSnapshot>(
+    () => ({ values, status: entryStatus, publishAt, extra }),
+    [values, entryStatus, publishAt, extra],
+  );
+  const editing = useEntryEditing({
+    props: isPublic ? null : props,
+    m,
+    snapshot,
+    dirty: !isPublic && dirty,
+    baseline: () => ({
+      values: initialValuesRef.current,
+      status: initialEntryStatusRef.current,
+      publishAt: initialPublishAtRef.current,
+      extra: initialExtraRef.current,
+    }),
+    fields: fields.map((f) => ({ key: f.key, label: fieldLabel(f, props.locale), type: f.type })),
+    toSnapshot: (entry) => ({
+      values: toFieldValues(fields, entry.data),
+      status: entry.status,
+      publishAt: entry.publishAt,
+      extra: readExtraValues(entry.data.extra),
+    }),
+    build: buildData,
+    onRestore: (copy) => {
+      setValues(copy.values);
+      setEntryStatus(copy.status);
+      setPublishAt(copy.publishAt);
+      setExtra(copy.extra);
+      setDirty(true);
+      setRestoredKey((k) => k + 1);
+    },
+    onPending: setPending,
+    onSaved: markSavedAndNavigate,
+    onFailed: onSaveFailed,
+  });
 
   function confirmDiscard(): boolean {
     if (isPublic || !dirty) return true;
@@ -353,12 +403,22 @@ function FormViewInner(props: FormViewProps) {
     }
   }
 
-  function buildData(): Record<string, unknown> | null {
-    const out: Record<string, unknown> = {};
+  function onSaveFailed(kind: SaveFailure, body: { fields?: Record<string, string> } | null) {
+    // 衝突的說明在對話框裡;關掉之後這一句留著,提醒還沒存進去。
+    if (kind === "conflict") return setError(m["editConflict.notSaved"]);
+    if (kind === "expired") return setExpired(true);
+    if (kind === "validation") {
+      setFieldErrors(body?.fields ?? {});
+      return setError(m["extForm.error.fixHighlighted"]);
+    }
+    setError(m[kind === "network" ? "extForm.error.network" : "extForm.error.saveFailed"]);
+  }
+
+  // Pre-submit guard for the two numeric types: a non-empty-but-unparseable
+  // value should surface a friendly message rather than silently drop.
+  function hasUnreadableNumber(): boolean {
     for (const f of fields) {
       const raw = values[f.key];
-      // Pre-submit guard for the two numeric types: a non-empty-but-unparseable
-      // value should surface a friendly message rather than silently drop.
       if (
         (f.type === "number" || f.type === "date") &&
         raw !== undefined &&
@@ -374,12 +434,24 @@ function FormViewInner(props: FormViewProps) {
             { field: fieldLabel(f, props.locale) },
           ),
         );
-        return null;
+        return true;
       }
-      // Per-type shaping (incl. Tier 2 group/repeater/blocks) lives in
-      // fields/field-values.ts. undefined = empty → omit (sparse doc).
-      const built = buildFieldValue(f, raw);
-      if (built !== undefined) out[f.key] = built;
+    }
+    return false;
+  }
+
+  /** `stored`: what the save replaces (editor values), so emptied fields can be cleared. */
+  function buildData(stored?: FormSnapshot): Record<string, unknown> {
+    // Per-type shaping (incl. Tier 2 group/repeater/blocks) lives in
+    // fields/field-values.ts. A new entry leaves empty fields out (sparse doc).
+    const out: Record<string, unknown> = isEdit
+      ? buildUpdateValues(fields, values, stored?.values ?? initialValuesRef.current)
+      : {};
+    if (!isEdit) {
+      for (const f of fields) {
+        const built = buildFieldValue(f, values[f.key]);
+        if (built !== undefined) out[f.key] = built;
+      }
     }
     if (!isPublic) {
       out.status = entryStatus;
@@ -406,28 +478,19 @@ function FormViewInner(props: FormViewProps) {
       return;
     }
     setError(null);
+    setExpired(false);
     setFieldErrors({});
-    const data = buildData();
-    if (!data) return;
+    if (hasUnreadableNumber()) return;
+    if (!isPublic) return editing.submit();
     setPending(true);
-    const url = isPublic
-      ? `/api/ext/${props.extId}/${props.typeName}`
-      : isEdit
-        ? `/api/ext/${props.extId}/${props.typeName}/${encodeURIComponent(props.initialId!)}`
-        : `/api/ext/${props.extId}/${props.typeName}`;
-    const method = isPublic ? "POST" : isEdit ? "PUT" : "POST";
     try {
-      const res = await fetch(url, {
-        method,
+      const res = await fetch(`/api/ext/${props.extId}/${props.typeName}`, {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
+        body: JSON.stringify(buildData()),
       });
       if (res.ok) {
-        if (isPublic) {
-          setSubmitState("success");
-          return;
-        }
-        markSavedAndNavigate();
+        setSubmitState("success");
         return;
       }
       const body = (await res.json().catch(() => null)) as {
@@ -438,7 +501,7 @@ function FormViewInner(props: FormViewProps) {
       if (body?.error === "validation") {
         const errorFields = body.fields ?? {};
         setFieldErrors(errorFields);
-        if (isPublic && isMultiStep) {
+        if (isMultiStep) {
           // The errored field may live on an earlier, currently-hidden step —
           // jump there so its ref/inline message are actually visible (otherwise
           // firstErrorRef has nothing mounted to scroll to).
@@ -449,16 +512,12 @@ function FormViewInner(props: FormViewProps) {
           if (stepIdx >= 0) goToStep(stepIdx);
         }
         setError(m["extForm.error.fixHighlighted"]);
-      } else if (isPublic && res.status === 403) {
+      } else if (res.status === 403) {
         setError(m["extForm.error.crossOrigin"]);
-      } else if (isPublic && res.status === 429) {
+      } else if (res.status === 429) {
         setError(m["extForm.error.tooManyRequests"]);
       } else {
-        setError(
-          isPublic
-            ? m["extForm.error.submitFailed"]
-            : m["extForm.error.saveFailed"],
-        );
+        setError(m["extForm.error.submitFailed"]);
       }
     } catch {
       setError(m["extForm.error.network"]);
@@ -694,14 +753,16 @@ function FormViewInner(props: FormViewProps) {
   return (
     <form
       onSubmit={onSubmit}
+      onKeyDown={stopEnterSubmit}
       className="grid max-w-3xl grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2"
     >
+      {editing.notice}
       {readOnly && (
         <p className="col-span-full rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] bg-black/[0.03] admin:bg-ink/[0.03] px-3 py-2 text-[13px] text-black/60 admin:text-ink/60">
           {m["extForm.admin.viewOnly"]}
         </p>
       )}
-      {renderAdminFields({
+      <Fragment key={restoredKey}>{renderAdminFields({
         fields,
         layout: props.layout,
         values,
@@ -766,7 +827,7 @@ function FormViewInner(props: FormViewProps) {
                     </TextMorph>
                   </span>
                   <span className="text-[11px] text-black/35 admin:text-ink/35">
-                    {error ??
+                    {(expired ? <SignInAgain m={m} /> : error) ??
                       (saved
                         ? m["extForm.admin.changesApplied"]
                         : dirty
@@ -780,6 +841,7 @@ function FormViewInner(props: FormViewProps) {
                     onClick={() => {
                       if (!confirmDiscard()) return;
                       resetToInitial();
+                      editing.discardDraft();
                       router.push(props.backHref);
                     }}
                     disabled={!dirty}
@@ -804,7 +866,7 @@ function FormViewInner(props: FormViewProps) {
             </div>
           </div>
         ),
-      })}
+      })}</Fragment>
     </form>
   );
 }
