@@ -65,7 +65,15 @@
   - `agent-tools.ts`: the agent tool contract and registry. A write tool sets `risk` ("draft" = visitors
     can't see it and it can be undone, "live" = visitors can see it, "sensitive" = deletes, money, access,
     email, scripts), as a value or a function that reads the current data. A write without one counts as
-    sensitive.
+    sensitive. `subject` says what a write acts on and its current version, so an approval given for an older
+    version is refused; `split` turns one call for many entries into one change each; `moreHint` is added to
+    the notice when a result is cut off.
+  - The admin assistant's loop. `agent-loop.ts`: one chat request — calls the model, runs reads, and decides
+    what happens to a write. `agent-runs.ts`: what is kept on the server between requests (`agent_runs`,
+    `agent_changes`): budgets, the stop button, change sets and their approval. The browser's transcript is
+    never trusted for any of these. `agent-toolbox.ts`: which tools are sent to the model, and which wait for
+    `core.tools.find`. `agent-run-tools.ts`: the tools the loop answers itself (plan, review, read more).
+    `agent-tool-results.ts`: result limits, notices, card text. `agent-prompt.ts`: the system prompt.
   - `agent-tools-media.ts` (1.60.0): `core.media.list` (read), `core.media.upload` (write,
     from a public URL or base64) — stores through `lib/media-upload.ts`, same as the admin uploader —
     and `core.media.set_alt` (write, up to 20 pictures).

@@ -295,7 +295,16 @@ describe("串流顯示狀態", () => {
       { type: "text_delta", text: "你" },
       { type: "text_delta", text: "好" },
     ]);
-    expect(state).toEqual({ text: "你好", step: 1, status: null });
+    expect(state).toEqual({ text: "你好", step: 1, status: null, plan: null });
+  });
+
+  it("任務清單整份換掉,執行 id 不影響畫面", () => {
+    const state = fold([
+      { type: "run", id: "run-1" },
+      { type: "plan", steps: [{ text: "查文章", status: "in_progress" }] },
+      { type: "plan", steps: [{ text: "查文章", status: "done" }] },
+    ]);
+    expect(state.plan).toEqual([{ text: "查文章", status: "done" }]);
   });
 
   it("工具開始/結束切換狀態行,不動已經長出來的文字", () => {
@@ -308,6 +317,7 @@ describe("串流顯示狀態", () => {
       text: "先查一下",
       step: 1,
       status: { kind: "tool", name: "shop.orders.list" },
+      plan: null,
     });
 
     const done = applyLoopEvent(running, {

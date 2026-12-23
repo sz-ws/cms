@@ -9,13 +9,14 @@ import type { AgentToolKind, AgentToolResult } from "./agent-tools";
 //  tool、args(JSON)、result 摘要、成功與否、時間。」
 //
 // 這支函式住 kit 層而不是 route 層,理由與 invokeAgentTool 相同:兩個端點
-// (/chat 內自動執行的 read、/execute 由人確認後執行的 write)必須寫出**同一種**
+// (/chat 內當場執行的、/execute 由人核可後執行的)必須寫出**同一種**
 // 紀錄。各寫各的,遲早會有一邊少記一個欄位,而少記的那一邊一定是比較少被看的
 // 那一邊。
 //
 // ── 記的是「執行」,不是「LLM 說了什麼」──────────────────────────────────────
-// LLM 提案了一個 write 但 admin 還沒按確認 —— 那不是執行,不記執行列(spec §4:
-// write tool 在 loop 內永不執行)。agent_audit 回答的是「站上實際發生了什麼」,
+// LLM 準備了一個變更但 admin 還沒核可 —— 那不是執行,不記執行列(它在
+// agent_changes,暫存)。kind='write' 而 source='chat' 的列因此只有一種意思:人選了
+// 「草稿自己動手」,而那一次的風險是 draft(agent-loop.ts 的 runWrite)。agent_audit 回答的是「站上實際發生了什麼」,
 // 把提案混進去會讓這張表變成「AI 想做什麼」的紀錄,兩件事的稽核價值完全不同。
 //
 // ── secret ──────────────────────────────────────────────────────────────────

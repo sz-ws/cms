@@ -105,6 +105,9 @@ function bodyOf(fetchMock: ReturnType<typeof vi.fn>, call = 0) {
   return JSON.parse(init.body as string);
 }
 
+/** anthropic 的快取點。 */
+const CACHED = { cache_control: { type: "ephemeral" } };
+
 describe("CoreAiProvider.chat", () => {
   const provider = new CoreAiProvider();
   let fetchMock: ReturnType<typeof vi.fn>;
@@ -443,17 +446,20 @@ describe("CoreAiProvider.chat", () => {
       expect(headers["anthropic-version"]).toBe("2023-06-01");
 
       const body = bodyOf(fetchMock);
-      expect(body.system).toBe("you are the admin assistant");
+      expect(body.system).toEqual([
+        { type: "text", text: "you are the admin assistant", ...CACHED },
+      ]);
       expect(body.tools).toEqual([
         {
           // anthropic 的名字規則與 openai 相同(不允許點),一樣走 wire 名。
           name: "core-content-list",
           description: "List content items",
           input_schema: TOOLS[0].inputSchema,
+          ...CACHED,
         },
       ]);
       expect(body.messages).toEqual([
-        { role: "user", content: [{ type: "text", text: "list posts" }] },
+        { role: "user", content: [{ type: "text", text: "list posts", ...CACHED }] },
         {
           role: "assistant",
           content: [
@@ -474,10 +480,51 @@ describe("CoreAiProvider.chat", () => {
               tool_use_id: "call_1",
               content: '{"items":[]}',
             },
-            { type: "text", text: "anything else?" },
+            { type: "text", text: "anything else?", ...CACHED },
           ],
         },
       ]);
+    });
+
+    it("快取點最多四個:最後一個 tool、system、最後兩則 user;只活一次的字在點的後面", async () => {
+      fetchMock.mockResolvedValue(jsonResponse(200, { content: [], stop_reason: "end_turn" }));
+      const user = (text: string) => ({ role: "user" as const, content: [{ type: "text" as const, text }] });
+      const assistant = (text: string) => ({ role: "assistant" as const, content: [{ type: "text" as const, text }] });
+      await provider.chat({
+        system: "sys",
+        tools: [...TOOLS, { ...TOOLS[0]!, name: "core.other" }],
+        messages: [
+          user("one"), assistant("a"), user("two"), assistant("b"),
+          { role: "user", content: [{ type: "text", text: "three" }, { type: "text", text: "3 steps left", transient: true }] },
+        ],
+      });
+      const body = bodyOf(fetchMock);
+      expect(JSON.stringify(body).split("cache_control").length - 1).toBe(4);
+      expect(body.tools[0]).not.toHaveProperty("cache_control");
+      expect(body.tools[1]).toMatchObject(CACHED);
+      expect(body.messages[0].content[0]).not.toHaveProperty("cache_control");
+      expect(body.messages[2].content[0]).toMatchObject(CACHED);
+      // transient 這個標記是我們自己的,不能送上游(會被 400)。
+      expect(body.messages[4].content).toEqual([
+        { type: "text", text: "three", ...CACHED },
+        { type: "text", text: "3 steps left" },
+      ]);
+    });
+
+    it("相容代理不收快取點(400)→ 拿掉重送一次;官方端點的 400 不重送", async () => {
+      const rejected = () => jsonResponse(400, { error: { message: "cache_control: Extra inputs are not permitted" } });
+      fetchMock.mockResolvedValueOnce(rejected());
+      expect(await provider.chat({ ...ASK, system: "sys" })).toMatchObject({ ok: false });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      fetchMock.mockClear();
+      settingsState.values["core.ai.baseUrl"] = "https://proxy.example.com";
+      fetchMock.mockResolvedValueOnce(rejected());
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" }));
+      expect(await provider.chat({ ...ASK, system: "sys" })).toMatchObject({ ok: true, text: "ok" });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(bodyOf(fetchMock, 1).system).toBe("sys");
+      expect(JSON.stringify(bodyOf(fetchMock, 1))).not.toContain("cache_control");
     });
 
     it("marks failed tool results with is_error", async () => {
@@ -505,6 +552,7 @@ describe("CoreAiProvider.chat", () => {
         tool_use_id: "call_1",
         content: "boom",
         is_error: true,
+        ...CACHED,
       });
     });
 

@@ -408,8 +408,9 @@ export const agentAudit = sqliteTable(
     userEmail: text("user_email").notNull(),
     tool: text("tool").notNull(),
     kind: text("kind", { enum: ["read", "write"] }).notNull(),
-    // "chat" = loop 內自動執行的 read;"execute" = admin 按下確認卡後執行。
-    // 確認制的可查證形式:不該存在 kind='write' AND source='chat' 的列。
+    // "chat" = loop 內自動執行;"execute" = admin 按下確認卡後執行。
+    // kind='write' AND source='chat' 的列只有一種來源:人選了「草稿自己動手」,而且 server
+    // 當下判定那一次的風險是 draft(src/ext/agent-loop.ts 的 runWrite)。
     // "mcp"(migrations/0025):外部 AI App 經 /api/mcp 執行,確認發生在那個 App 裡。
     source: text("source", { enum: ["chat", "execute", "mcp"] }).notNull(),
     args: text("args").notNull(),
@@ -456,6 +457,9 @@ export const aiUsage = sqliteTable(
     // NULL = 上游沒回報(**不是 0**)。
     inputTokens: integer("input_tokens"),
     outputTokens: integer("output_tokens"),
+    // migrations/0029:inputTokens 是整份 prompt;這兩欄是其中從快取讀 / 寫進快取的部分。
+    cacheReadTokens: integer("cache_read_tokens"),
+    cacheWriteTokens: integer("cache_write_tokens"),
     // 無 .references():見上。
     userId: text("user_id").notNull(),
     userEmail: text("user_email").notNull(),
@@ -466,6 +470,57 @@ export const aiUsage = sqliteTable(
   // 唯一被設計出來要便宜的查詢是「某使用者某期間的總和」:等值欄(user_id)在前、
   // 範圍欄(at)在後,SQLite 才吃得到整個索引。順序的完整理由見 migration 檔頭。
   (t) => [index("ai_usage_user_at").on(t.userId, t.at)],
+);
+
+// 後台助理的一次執行與它準備的變更(migrations/0029_agent_runs.sql,手寫)。
+// 暫存資料:7 天後清掉,長期紀錄在 agent_audit。執行期契約與狀態說明見
+// src/ext/agent-runs.ts 與 migration 檔頭。
+export const agentRuns = sqliteTable(
+  "agent_runs",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    createdAt: integer("created_at").notNull(),
+    steps: integer("steps").notNull().default(0),
+    tokens: integer("tokens").notNull().default(0),
+    // 0/1。管理員按了停止;loop 在下一個檢查點收尾。
+    stopRequested: integer("stop_requested").notNull().default(0),
+    // JSON:任務清單、重複呼叫的計數、已載入的 tool。
+    state: text("state").notNull(),
+  },
+  (t) => [index("agent_runs_created").on(t.createdAt)],
+);
+
+export const agentChanges = sqliteTable(
+  "agent_changes",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id").notNull(),
+    // staged 時為 NULL;放上確認卡時才有。
+    setId: text("set_id"),
+    userId: text("user_id").notNull(),
+    // 同一次執行裡的編號(畫面與模型看到的 c1、c2…)。
+    seq: integer("seq").notNull(),
+    createdAt: integer("created_at").notNull(),
+    tool: text("tool").notNull(),
+    // 完整的參數,不截斷:執行的就是這一份。
+    args: text("args").notNull(),
+    risk: text("risk", { enum: ["draft", "live", "sensitive"] }).notNull(),
+    // 卡片發出時看到的版本(agent-runs.ts 的 ChangeBasis);staged 時為 NULL。
+    basis: text("basis"),
+    state: text("state", {
+      enum: ["staged", "pending", "approved", "rejected", "running", "done", "failed", "stale"],
+    }).notNull(),
+    decidedAt: integer("decided_at"),
+    reason: text("reason"),
+    result: text("result"),
+    error: text("error"),
+  },
+  (t) => [
+    index("agent_changes_set").on(t.setId, t.seq),
+    index("agent_changes_run").on(t.runId, t.state),
+    index("agent_changes_created").on(t.createdAt),
+  ],
 );
 
 // 排程心跳(migrations/0018_heartbeats.sql,手寫,照 0006–0017 precedent)。

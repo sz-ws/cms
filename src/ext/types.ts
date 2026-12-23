@@ -417,7 +417,8 @@ export interface Extension {
    * `shop.orders.verify` 去冒名另一個 extension 的動作。
    *
    * `kind:"write"` 是確認制的載體(spec §1.2),不是分類標籤:任何會寫入的動作都
-   * 必須標 write,否則它會在 agent loop 內被直接執行而不經人工確認。
+   * 必須標 write,否則它會在 agent loop 內被直接執行而不經人工確認。`risk` 說明它有多重
+   * (見 AgentTool.risk),沒寫就當最重的。
    */
   agentTools?: AgentTool[];
   // ── 1.60.0:agentGuide ──────────────────────────────────────────────────────
@@ -758,12 +759,17 @@ const agentToolSchema = lazySchema(() => z.object({
   // schema 是「extension 宣告的 agentTools 長什麼樣」的單一來源,一個沒寫在這裡
   // 的欄位等於沒有人保證它的型別(寫成字串也照樣通過)。
   summarize: fn().optional(),
-  risk: z.union([z.enum(["draft", "live", "sensitive"]), fn()]).optional(),
   panelOnly: z.boolean().optional(),
+  subject: fn().optional(),
+  split: fn().optional(),
+  moreHint: z.string().optional(),
   // 1.33.0:結果的卡片式呈現(AgentTool.display)。同 summarize 只驗「是 function」
   // —— 它的回傳值另有一道守門(agent-loop 對每次呼叫的產物跑 agentDisplaySchema),
   // 而那道守門才是真正決定畫不畫的地方。這裡只確保宣告的欄位不是一個字串。
   display: fn().optional(),
+  // write tool 的風險(AgentTool.risk):三個字之一,或一個函式。打錯字在載入時就要看得到,
+  // 執行時它只會安靜地被當成 sensitive。
+  risk: z.union([z.enum(["draft", "live", "sensitive"]), fn()]).optional(),
 }));
 
 const manifestSchema = lazySchema(() => z

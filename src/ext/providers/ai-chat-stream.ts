@@ -1,21 +1,21 @@
 import { getSetting } from "@/lib/settings";
 import {
-  ANTHROPIC_DEFAULT_BASE_URL,
-  ANTHROPIC_VERSION,
-  GENERATE_TIMEOUT_MS,
   OPENAI_DEFAULT_BASE_URL,
   parseSseStream,
   safeJsonParse,
   truncate,
 } from "./ai-shared";
 import {
+  abortReason,
   anthropicUsage,
   mergeUsage,
   normalizeStopReason,
   openAiUsage,
   parseToolArguments,
-  toAnthropicBlock,
+  requestDeadline,
+  sendAnthropic,
   toOpenAiMessages,
+  toUsage,
   toWireChat,
 } from "./ai-chat";
 import type {
@@ -31,7 +31,7 @@ import type {
 // ── 為什麼是獨立一檔 ────────────────────────────────────────────────────────
 // ai-chat.ts 已近 650 行,兩家的 SSE 狀態機再塞進去會破 800 行上限;而這裡與那裡
 // 的關係不是「複製一份改成串流」—— **所有會影響結果的規則都從 ai-chat.ts import**
-// (toWireChat / toOpenAiMessages / toAnthropicBlock / normalizeStopReason /
+// (toWireChat / toOpenAiMessages / sendAnthropic / normalizeStopReason /
 // parseToolArguments)。本檔只多做一件事:把逐塊到達的片段拼回「一次完整回應」的
 // 形狀,然後交給那些同一份規則算出 AiChatResult。
 //
@@ -101,8 +101,7 @@ export async function* chatOpenAiStream(
   const baseUrl =
     (await getSetting<string>("core.ai.baseUrl", "")) || OPENAI_DEFAULT_BASE_URL;
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), source.timeoutMs ?? GENERATE_TIMEOUT_MS);
+  const deadline = requestDeadline(source);
   try {
     // 1.34.0:串流預設**不回** usage,要主動要(`stream_options.include_usage`)。
     // 它是 OpenAI 官方 API 的一部分,但這個站接的是**任意 OpenAI-compatible 端點**
@@ -138,7 +137,7 @@ export async function* chatOpenAiStream(
               }
             : {}),
         }),
-        signal: controller.signal,
+        signal: deadline.signal,
       });
 
     let res = await send(true);
@@ -261,7 +260,7 @@ export async function* chatOpenAiStream(
     };
   } catch (e) {
     if (e instanceof Error && e.name === "AbortError") {
-      yield { type: "result", result: { ok: false, error: "timeout" } };
+      yield { type: "result", result: { ok: false, error: abortReason(source) } };
       return;
     }
     yield {
@@ -274,7 +273,7 @@ export async function* chatOpenAiStream(
       },
     };
   } finally {
-    clearTimeout(timeout);
+    deadline.clear();
   }
 }
 
@@ -319,39 +318,13 @@ export async function* chatAnthropicStream(
     yield { type: "result", result: { ok: false, error: "not_configured" } };
     return;
   }
-  const baseUrl =
-    (await getSetting<string>("core.ai.baseUrl", "")) ||
-    ANTHROPIC_DEFAULT_BASE_URL;
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), source.timeoutMs ?? GENERATE_TIMEOUT_MS);
+  const deadline = requestDeadline(source);
   try {
-    const res = await fetch(`${baseUrl}/v1/messages`, {
-      method: "POST",
-      headers: {
-        "x-api-key": apiKey,
-        "anthropic-version": ANTHROPIC_VERSION,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: maxTokens,
-        stream: true,
-        messages: opts.messages
-          .filter((m) => m.content.length > 0)
-          .map((m) => ({ role: m.role, content: m.content.map(toAnthropicBlock) })),
-        ...(opts.system ? { system: opts.system } : {}),
-        ...(opts.tools.length > 0
-          ? {
-              tools: opts.tools.map((t) => ({
-                name: t.name,
-                description: t.description,
-                input_schema: t.inputSchema,
-              })),
-            }
-          : {}),
-      }),
-      signal: controller.signal,
+    const res = await sendAnthropic(opts, model, maxTokens, {
+      stream: true,
+      apiKey,
+      signal: deadline.signal,
     });
 
     if (!res.ok) {
@@ -411,8 +384,13 @@ export async function* chatAnthropicStream(
           stopReason = data.delta.stop_reason;
         }
         // output_tokens 是**累積值**,所以覆蓋而非相加(mergeUsage);這個事件在
-        // 一次回應裡可能出現多次,只有最後一個算數。
-        usage = mergeUsage(usage, anthropicUsage(data?.usage));
+        // 一次回應裡可能出現多次,只有最後一個算數。input 以 message_start 為準:這裡的
+        // input_tokens 可能沒帶快取欄位,拿它覆蓋會把整份 prompt 記成只有沒進快取的那段。
+        const delta = anthropicUsage(data?.usage);
+        usage = mergeUsage(
+          usage,
+          usage?.inputTokens === undefined ? delta : toUsage(undefined, delta?.outputTokens),
+        );
         continue;
       }
       if (typeof data?.index !== "number") continue;
@@ -518,7 +496,7 @@ export async function* chatAnthropicStream(
     };
   } catch (e) {
     if (e instanceof Error && e.name === "AbortError") {
-      yield { type: "result", result: { ok: false, error: "timeout" } };
+      yield { type: "result", result: { ok: false, error: abortReason(source) } };
       return;
     }
     yield {
@@ -531,6 +509,6 @@ export async function* chatAnthropicStream(
       },
     };
   } finally {
-    clearTimeout(timeout);
+    deadline.clear();
   }
 }

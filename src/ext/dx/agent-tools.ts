@@ -18,6 +18,7 @@ import {
   READ_NOTE,
   changePreview,
   entriesRisk,
+  entrySubject,
   entryTitle,
   readEntry,
   removedLinkWarnings,
@@ -69,11 +70,9 @@ import { getExtraFieldsSetting } from "@/lib/extra-fields-server";
 // contentType 資訊不復存在。改讀原始列 = 判定與 interpret 用的是同一份輸入,
 // 兩邊不可能分叉(同 type-directory.ts 選擇讀原始列的理由)。
 //
-// ── write tools 在 Phase A 的地位 ──────────────────────────────────────────
-// create/update/delete 都帶 kind:"write" 並實作了 execute,但**沒有任何** loop 內
-// 執行 write 的路徑 —— 那條路徑不存在,而且照 spec §1.2 它永遠不該存在。write 只會
-// 在 Phase C 的 /execute(人工按下確認後、重新驗 schema、重新驗 admin、記 audit)
-// 被呼叫。
+// ── write tools 什麼時候執行 ───────────────────────────────────────────────
+// 由 agent-loop.ts 的 runWrite 決定:預設收進核可卡,人按下核可才執行;人選了「草稿自己存」時,
+// risk 算出來是 draft 的那些直接執行。所以這裡的 risk 一律讀現在的資料,不看模型怎麼說。
 
 /** 每頁上限,對齊 CoreContentProvider 的 PER_PAGE_CAP 與 crud.ts。 */
 const MAX_PER_PAGE = 100;
@@ -413,6 +412,11 @@ export function contentTypeAgentTools(
         `Ids come from content.${slug}.list or core.content.search. Returns null when there is no such ${noun}. ` +
         `Fields: ${fieldsDoc}`,
       kind: "read",
+      ...(ct.fields.some((f) => f.type === "richtext")
+        ? {
+            moreHint: `For rich text it is easier to read by paragraph: call content.${slug}.get with the same id and blocks: { from: 0 }, and continue from the \`next\` it returns.`,
+          }
+        : {}),
       schema: z
         .object({
           id: z.string().min(1),
@@ -435,6 +439,7 @@ export function contentTypeAgentTools(
       `Permanently delete one "${label}" (${def.type}) ${noun} by id. This cannot be undone.`,
     kind: "write",
     risk: "sensitive",
+    subject: async (ctx, args) => entrySubject(ct, await (await providerFor(ctx)).get(def.type, args.id)),
     schema: z.object({ id: z.string().min(1) }).strict(),
     summarize: (args, locale) => {
       const l = localizedTypeLabel(type, locale);
@@ -488,6 +493,7 @@ export function contentTypeAgentTools(
               `(index, type, first words). Rich text fields: ${richtextKeys.join(", ")}.`,
             kind: "write",
             risk: async (ctx, args) => entriesRisk([await (await providerFor(ctx)).get(def.type, args.id)], false),
+            subject: async (ctx, args) => entrySubject(ct, await (await providerFor(ctx)).get(def.type, args.id)),
             schema: editTextSchema,
             summarize: (args, locale) => {
               const l = localizedTypeLabel(type, locale);
@@ -506,7 +512,10 @@ export function contentTypeAgentTools(
               const provider = await providerFor(ctx);
               const planned = await plannedRichtext(provider, def.type, args);
               if (!planned.ok) throw new Error(planned.error);
-              const updated = await provider.update(def.type, args.id, { [args.field]: planned.doc });
+              const updated = await provider.update(def.type, args.id, { [args.field]: planned.doc }, {
+                // 整個欄位會換成算好的這一份:讀到之後又被改過就不寫。
+                expectedUpdatedAt: planned.entry.updatedAt,
+              });
               const result = await writeResult(ct, editPath, updated);
               return {
                 ...result,
@@ -530,6 +539,10 @@ export function contentTypeAgentTools(
       // 只新增一筆,不動任何既有資料(外部 AI App 據此少一次警告,見 AgentTool.destructive)。
       destructive: false,
       risk: async (_ctx, args) => (args.status === "published" ? "live" : "draft"),
+      subject: async (_ctx, args) => {
+        const title = entryTitle(ct, { id: "", slug: args.slug ?? null, data: args.data });
+        return title ? { title } : {};
+      },
       schema: z
         .object({
           data: contentDataSchema(ct.fields, "create", extras),
@@ -562,6 +575,7 @@ export function contentTypeAgentTools(
       kind: "write",
       risk: async (ctx, args) =>
         entriesRisk([await (await providerFor(ctx)).get(def.type, args.id)], args.status === "published"),
+      subject: async (ctx, args) => entrySubject(ct, await (await providerFor(ctx)).get(def.type, args.id)),
       schema: z
         .object({
           id: z.string().min(1),
@@ -590,7 +604,7 @@ export function contentTypeAgentTools(
         const entry = await provider.get(def.type, args.id);
         if (!entry) throw new Error(`not_found: ${args.id}`);
         const plan = planUpdate(type, entry, args, await linkOrigin());
-        return writeResult(ct, editPath, await provider.update(def.type, args.id, plan.payload), plan.dropped);
+        return writeResult(ct, editPath, await provider.update(def.type, args.id, plan.payload, { expectedUpdatedAt: entry.updatedAt }), plan.dropped);
       },
     }),
     ...editTextTools,

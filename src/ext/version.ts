@@ -1926,6 +1926,10 @@
 // entry changed since. Content PUT accepts `x-entry-version`: 409 `edit_conflict` with the current entry, 400
 // `invalid_version`; without it, as before. Admin layouts receive `initialUpdatedAt`, `viewerId` and `editing`;
 // `useEntryEditing` provides the conflict dialog, the recovery copy and the leave warning.
+// `AgentTool` gains optional `subject(ctx, args)` (title and current versions; an approval for an older version is
+// refused), `split(args)` (one call into separately approved changes) and `moreHint` (added to cut-off notices). A
+// result's `adminUrl` becomes a link on the card. `/api/admin/agent/execute` takes `{ changeSetId, approve, reject }`,
+// never a tool name or arguments (migration 0029).
 // Declarative public pages get their own title, description, canonical, share card and JSON-LD, and lists get
 // `<list>/page/<N>`. New: `PublicRoute.detailOf` and `siteTitle`; `overrideRegistry.register(…, { pages: true })`;
 // ListView `page`/`perPage`/`basePath`; `renderRichtext(value, { origins, dims })` (the second argument is an options

@@ -17,10 +17,14 @@ import {
   applyAskResolution,
   applyChatOutcome,
   applyCodeResolution,
-  applyProposalResolution,
+  applyChangesProgress,
+  applyChangesResolution,
+  applyStopped,
+  canContinue,
   canSend,
   emptyTranscript,
   findDanglingToolUseIds,
+  joinToolCalls,
 } from "../src/components/admin/agent/transcript";
 import type { TranscriptState } from "../src/components/admin/agent/transcript";
 import type {
@@ -28,46 +32,63 @@ import type {
   AgentChatOutcome,
   AgentCode,
   AgentCodeRun,
-  AgentProposal,
+  AgentChangeSet,
+  AgentStop,
 } from "../src/ext/agent-loop";
+import type { AgentChangeResult } from "../src/ext/agent-runs";
 import type { AiChatMessage } from "../src/ext/providers/ai";
 
-const PROPOSAL: AgentProposal = {
-  toolName: "content.gallery_item.update",
-  toolUseId: "toolu_write_1",
-  args: { id: "abc", data: { title: "新標題" } },
-  summary: "Update one entry — {\"id\":\"abc\"}",
+const CHANGES: AgentChangeSet = {
+  id: "set-1",
+  items: [
+    {
+      id: "c1",
+      toolName: "content.gallery_item.update",
+      args: { id: "abc", data: { title: "新標題" } },
+      summary: 'Update one entry — {"id":"abc"}',
+      risk: "live",
+    },
+    { id: "c2", toolName: "content.gallery_item.delete", args: { id: "def" }, summary: "Delete one entry", risk: "sensitive" },
+  ],
 };
+const REVIEW_ID = "toolu_review_1";
 
-/** status:"proposal" 的 /chat 回應。appended 的最後一則 assistant 帶著沒有結果的
+/** status:"changes" 的 /chat 回應。appended 的最後一則 assistant 帶著沒有結果的
  *  tool_use —— 這正是懸空狀態的來源。 */
-function proposalOutcome(
-  proposal: AgentProposal = PROPOSAL,
-  text = "我先確認一下這個更新。",
+function changesOutcome(
+  toolUseId = REVIEW_ID,
+  extra: { stop?: AgentStop; set?: AgentChangeSet } = {},
 ): AgentChatOutcome {
+  const text = "我準備好了，請看一下。";
   return {
-    status: "proposal",
+    status: "changes",
     text,
-    proposal,
+    toolUseId,
+    changeSet: extra.set ?? CHANGES,
+    ...(extra.stop ? { stop: extra.stop } : {}),
     appended: [
       {
         role: "assistant",
         content: [
           { type: "text", text },
-          {
-            type: "tool_use",
-            id: proposal.toolUseId,
-            name: proposal.toolName,
-            input: proposal.args,
-          },
+          { type: "tool_use", id: toolUseId, name: "core.changes.review", input: {} },
         ],
       },
     ],
     steps: 1,
     toolCalls: [],
+    runId: "run-1",
     model: "test-model",
   };
 }
+
+/** 第一項做了、第二項沒做。內文由 server 組好,前端原樣接上。 */
+const PARTLY: AgentChangeResult[] = [
+  { id: "c1", toolName: "content.gallery_item.update", state: "done", adminUrl: "/admin/content/x/abc" },
+  { id: "c2", toolName: "content.gallery_item.delete", state: "rejected" },
+];
+const NONE: AgentChangeResult[] = PARTLY.map((item) => ({ id: item.id, toolName: item.toolName, state: "rejected" }));
+const CONTENT = '{"reviewed":true,"items":[…]}';
 
 /** 走過一次 read 回合再回文字的 /chat 回應。 */
 function readThenTextOutcome(): AgentChatOutcome {
@@ -95,102 +116,63 @@ function readThenTextOutcome(): AgentChatOutcome {
   };
 }
 
-function withPendingProposal(): TranscriptState {
-  return applyChatOutcome(
-    appendUserMessage(emptyTranscript(), "把 abc 的標題改掉"),
-    proposalOutcome(),
-  );
+function withPendingChanges(): TranscriptState {
+  return applyChatOutcome(appendUserMessage(emptyTranscript(), "把 abc 的標題改掉"), changesOutcome());
 }
 
 // ---------------------------------------------------------------------------
 // 鐵律
 // ---------------------------------------------------------------------------
 
-describe("確認制:兩條路都不留懸空 tool_use", () => {
-  it("提案送達之後,transcript 是懸空的(這就是必須補結果的理由)", () => {
-    const state = withPendingProposal();
-    expect(findDanglingToolUseIds(state.messages)).toEqual(["toolu_write_1"]);
+describe("核可卡:每一條出口都不留懸空 tool_use", () => {
+  it("卡片送達之後,transcript 是懸空的(這就是必須補結果的理由)", () => {
+    const state = withPendingChanges();
+    expect(findDanglingToolUseIds(state.messages)).toEqual([REVIEW_ID]);
     expect(canSend(state)).toBe(false);
-    expect(state.pending).toEqual(PROPOSAL);
+    expect(canContinue(state)).toBe(false);
+    expect(state.pendingChanges).toEqual({ set: CHANGES, toolUseId: REVIEW_ID, stopped: false });
+    expect(state.runId).toBe("run-1");
   });
 
-  it("按下確認執行 → 補上 tool_result,不再懸空", () => {
-    const state = applyProposalResolution(withPendingProposal(), {
-      kind: "confirmed",
-      ok: true,
-      result: { id: "abc" },
-    });
-    expect(findDanglingToolUseIds(state.messages)).toEqual([]);
-    expect(canSend(state)).toBe(true);
-    expect(state.pending).toBeNull();
+  it("做了一部分、全部不要、卡片過期 → 都補上 tool_result", () => {
+    for (const decision of [
+      { kind: "decided" as const, items: PARTLY, content: CONTENT },
+      { kind: "decided" as const, items: NONE, content: CONTENT },
+      { kind: "expired" as const },
+    ]) {
+      const state = applyChangesResolution(withPendingChanges(), decision);
+      expect(findDanglingToolUseIds(state.messages)).toEqual([]);
+      expect(canSend(state)).toBe(true);
+      expect(state.pendingChanges).toBeNull();
+    }
   });
 
-  it("按下取消 → 一樣補上 tool_result,不再懸空", () => {
-    const state = applyProposalResolution(withPendingProposal(), { kind: "cancelled" });
-    expect(findDanglingToolUseIds(state.messages)).toEqual([]);
-    expect(canSend(state)).toBe(true);
-    expect(state.pending).toBeNull();
-  });
-
-  it("執行失敗(/execute 回 ok:false)也補結果 —— 失敗不是「沒發生」", () => {
-    const state = applyProposalResolution(withPendingProposal(), {
-      kind: "confirmed",
-      ok: false,
-      error: "invalid_args",
-    });
-    expect(findDanglingToolUseIds(state.messages)).toEqual([]);
-    const last = state.messages[state.messages.length - 1];
-    expect(last.content[0]).toMatchObject({
+  it("server 組好的內文原樣接上;至少做了一項才不帶 isError", () => {
+    const last = (state: TranscriptState) => state.messages.at(-1)!.content[0];
+    expect(last(applyChangesResolution(withPendingChanges(), { kind: "decided", items: PARTLY, content: CONTENT }))).toEqual({
       type: "tool_result",
-      toolUseId: "toolu_write_1",
+      toolUseId: REVIEW_ID,
+      content: CONTENT,
+    });
+    expect(last(applyChangesResolution(withPendingChanges(), { kind: "decided", items: NONE, content: CONTENT }))).toMatchObject({
       isError: true,
     });
-  });
-});
-
-describe("補回去的 tool_result 形狀", () => {
-  it("確認成功:content 是 JSON 字串、不帶 isError", () => {
-    const state = applyProposalResolution(withPendingProposal(), {
-      kind: "confirmed",
-      ok: true,
-      result: { id: "abc", title: "新標題" },
-    });
-    const block = state.messages[state.messages.length - 1].content[0];
-    expect(block.type).toBe("tool_result");
-    if (block.type !== "tool_result") throw new Error("unreachable");
-    expect(block.isError).toBeUndefined();
-    expect(JSON.parse(block.content)).toEqual({
-      ok: true,
-      result: { id: "abc", title: "新標題" },
-    });
+    const expired = last(applyChangesResolution(withPendingChanges(), { kind: "expired" }));
+    expect(expired).toMatchObject({ isError: true });
+    expect(expired!.type === "tool_result" && expired!.content).toContain("nothing was executed");
   });
 
-  it("取消:content 說明「沒有執行」,且標為 isError 免得被讀成已完成", () => {
-    const state = applyProposalResolution(withPendingProposal(), { kind: "cancelled" });
-    const block = state.messages[state.messages.length - 1].content[0];
-    if (block.type !== "tool_result") throw new Error("unreachable");
-    expect(block.isError).toBe(true);
-    const parsed = JSON.parse(block.content) as { cancelled: boolean; reason: string };
-    expect(parsed.cancelled).toBe(true);
-    expect(parsed.reason).toMatch(/declined/i);
+  it("沒有待處理的卡時,重複處置不會產生第二則 tool_result", () => {
+    const once = applyChangesResolution(withPendingChanges(), { kind: "expired" });
+    expect(applyChangesResolution(once, { kind: "decided", items: PARTLY, content: CONTENT })).toBe(once);
   });
 
-  it("超大結果被截斷並標注(不讓一筆 result 撐爆下一輪脈絡)", () => {
-    const state = applyProposalResolution(withPendingProposal(), {
-      kind: "confirmed",
-      ok: true,
-      result: "x".repeat(CLIENT_TOOL_RESULT_MAX_CHARS * 3),
-    });
-    const block = state.messages[state.messages.length - 1].content[0];
-    if (block.type !== "tool_result") throw new Error("unreachable");
-    expect(block.content.length).toBeLessThan(CLIENT_TOOL_RESULT_MAX_CHARS + 200);
-    expect(block.content).toContain("truncated");
-  });
-
-  it("沒有待處理提案時,重複處置不會產生第二則 tool_result", () => {
-    const once = applyProposalResolution(withPendingProposal(), { kind: "cancelled" });
-    const twice = applyProposalResolution(once, { kind: "confirmed", ok: true });
-    expect(twice).toBe(once);
+  it("執行到一半的進度只更新卡片,不動 messages", () => {
+    const before = withPendingChanges();
+    const state = applyChangesProgress(before, PARTLY.slice(0, 1));
+    expect(state.messages).toBe(before.messages);
+    expect(state.entries.at(-1)).toMatchObject({ resolution: "pending", results: [{ id: "c1", state: "done" }] });
+    expect(canSend(state)).toBe(false);
   });
 });
 
@@ -290,35 +272,100 @@ describe("渲染條目", () => {
     });
   });
 
-  it("提案卡:模型自己的說法在上,卡片是獨立條目", () => {
-    const state = withPendingProposal();
-    expect(state.entries.map((e) => e.kind)).toEqual(["user", "assistant", "proposal"]);
-    expect(state.entries[1]).toMatchObject({ text: "我先確認一下這個更新。" });
+  it("核可卡:模型自己的說法在上,卡片是獨立條目", () => {
+    const state = withPendingChanges();
+    expect(state.entries.map((e) => e.kind)).toEqual(["user", "assistant", "changes"]);
+    expect(state.entries[1]).toMatchObject({ text: "我準備好了，請看一下。" });
     expect(state.entries[2]).toMatchObject({ resolution: "pending" });
   });
 
   it("處置後只改動對應 toolUseId 的那一張卡", () => {
-    const first = applyProposalResolution(withPendingProposal(), { kind: "cancelled" });
-    const second = applyProposalResolution(
-      applyChatOutcome(first, proposalOutcome({ ...PROPOSAL, toolUseId: "toolu_write_2" }, "再試一次。")),
-      { kind: "confirmed", ok: true, result: null },
-    );
-    const cards = second.entries.filter((e) => e.kind === "proposal");
+    const first = applyChangesResolution(withPendingChanges(), { kind: "expired" });
+    const second = applyChangesResolution(applyChatOutcome(first, changesOutcome("toolu_review_2")), {
+      kind: "decided",
+      items: PARTLY,
+      content: CONTENT,
+    });
+    const cards = second.entries.filter((e) => e.kind === "changes");
     expect(cards).toHaveLength(2);
-    expect(cards[0]).toMatchObject({ resolution: "cancelled" });
-    expect(cards[1]).toMatchObject({ resolution: "confirmed", outcome: { ok: true } });
+    expect(cards[0]).toMatchObject({ resolution: "expired" });
+    expect(cards[1]).toMatchObject({ resolution: "decided", results: PARTLY });
   });
 
-  it("status:max_steps → 明確的進度告知條目", () => {
+  it("沒做完就停下來的每一種情況,都有一行說明與「繼續」;做完了就沒有", () => {
+    const base = { appended: [], steps: 8, toolCalls: [], text: "目前查到…", runId: "run-1" };
+    const asked = appendUserMessage(emptyTranscript(), "查");
+    const cases: [AgentChatOutcome, object][] = [
+      [{ ...base, status: "limit", reason: "steps" }, { tone: "limit", detail: "steps" }],
+      [{ ...base, status: "limit", reason: "tokens" }, { tone: "limit", detail: "tokens" }],
+      [{ ...base, status: "limit", reason: "repeat" }, { tone: "limit", detail: "repeat" }],
+      [{ ...base, status: "stopped" }, { tone: "stopped" }],
+      [
+        {
+          ...base,
+          status: "text",
+          stopReason: "max_tokens",
+          appended: [{ role: "assistant", content: [{ type: "text", text: "寫到一" }] }],
+        },
+        { tone: "limit", detail: "length" },
+      ],
+    ];
+    for (const [outcome, notice] of cases) {
+      const state = applyChatOutcome(asked, outcome);
+      expect(state.entries.at(-1)).toMatchObject({ kind: "notice", ...notice });
+      expect(canContinue(state)).toBe(true);
+    }
+    expect(applyStopped(asked).entries.at(-1)).toMatchObject({ kind: "notice", tone: "stopped" });
+
+    const finished = applyChatOutcome(asked, readThenTextOutcome());
+    expect(finished.entries.some((e) => e.kind === "notice")).toBe(false);
+    expect(canContinue(finished)).toBe(false);
+  });
+
+  it("停在半路時送出的卡:說明排在卡片前面,處理完等人按繼續", () => {
+    const state = applyChatOutcome(
+      appendUserMessage(emptyTranscript(), "改"),
+      changesOutcome(REVIEW_ID, { stop: { kind: "limit", reason: "steps" } }),
+    );
+    expect(state.entries.map((e) => e.kind)).toEqual(["user", "assistant", "notice", "changes"]);
+    expect(state.pendingChanges?.stopped).toBe(true);
+    const decided = applyChangesResolution(state, { kind: "decided", items: PARTLY, content: CONTENT });
+    expect(canContinue(decided)).toBe(true);
+  });
+
+  it("一回合先查再停下來問:文字只出現一次,工具對得上", () => {
     const state = applyChatOutcome(emptyTranscript(), {
-      status: "max_steps",
-      text: "目前查到…",
-      appended: [],
-      steps: 8,
-      toolCalls: [],
+      status: "changes",
+      text: "先查再改。",
+      toolUseId: REVIEW_ID,
+      changeSet: CHANGES,
+      appended: [
+        {
+          role: "assistant",
+          content: [
+            { type: "text", text: "先查再改。" },
+            { type: "tool_use", id: "a", name: "core.content.search", input: {} },
+          ],
+        },
+        { role: "user", content: [{ type: "tool_result", toolUseId: "a", content: "{}" }] },
+        { role: "assistant", content: [{ type: "tool_use", id: REVIEW_ID, name: "core.changes.review", input: {} }] },
+      ],
+      steps: 1,
+      toolCalls: [{ toolName: "core.content.search", ok: true, truncated: false }],
     });
-    expect(state.entries).toHaveLength(1);
-    expect(state.entries[0]).toMatchObject({ kind: "notice", tone: "maxSteps" });
+    expect(state.entries.map((e) => e.kind)).toEqual(["assistant", "toolCalls", "changes"]);
+  });
+
+  it("任務清單與執行 id 跟著 outcome 走;做完的清單在下一句話時收掉", () => {
+    const step = (status: "pending" | "done") => ({ text: "改標題", status });
+    const open = applyChatOutcome(emptyTranscript(), { ...readThenTextOutcome(), runId: "run-9", plan: [step("pending")] });
+    expect(open).toMatchObject({ runId: "run-9", plan: [step("pending")] });
+    expect(appendUserMessage(open, "接著").plan).toHaveLength(1);
+    const done = applyChatOutcome(open, { ...readThenTextOutcome(), runId: "run-9", plan: [step("done")] });
+    expect(appendUserMessage(done, "另一件事").plan).toEqual([]);
+    // 執行沒能開始(沒有 runId)→ 維持原樣。
+    const failed = applyChatOutcome(open, { status: "error", error: "run_unavailable", appended: [], steps: 0, toolCalls: [] });
+    expect(failed).toMatchObject({ runId: "run-9", plan: [step("pending")] });
   });
 
   it("status:error → 錯誤碼原樣帶到條目上(面板據此給專屬提示)", () => {
@@ -364,9 +411,9 @@ describe("純度", () => {
   });
 
   it("reducer 不修改輸入", () => {
-    const before = withPendingProposal();
+    const before = withPendingChanges();
     const snapshot = structuredClone(before);
-    applyProposalResolution(before, { kind: "cancelled" });
+    applyChangesResolution(before, { kind: "expired" });
     expect(before).toEqual(snapshot);
   });
 });
@@ -435,7 +482,7 @@ describe("反問卡:兩條路都不留懸空 tool_use", () => {
     expect(findDanglingToolUseIds(state.messages)).toEqual(["toolu_ask_1"]);
     expect(canSend(state)).toBe(false);
     expect(state.pendingAsk).toEqual({ ask: ASK, toolUseId: "toolu_ask_1" });
-    expect(state.pending).toBeNull();
+    expect(state.pendingChanges).toBeNull();
     expect(state.entries.map((e) => e.kind)).toEqual(["user", "assistant", "ask"]);
     expect(state.entries[2]).toMatchObject({ resolution: "pending", ask: ASK });
   });
@@ -626,7 +673,7 @@ describe("沙盒卡:四條路都不留懸空 tool_use", () => {
     expect(findDanglingToolUseIds(state.messages)).toEqual(["toolu_code_1"]);
     expect(canSend(state)).toBe(false);
     expect(state.pendingCode).toEqual({ code: CODE, toolUseId: "toolu_code_1" });
-    expect(state.pending).toBeNull();
+    expect(state.pendingChanges).toBeNull();
     expect(state.pendingAsk).toBeNull();
     expect(state.entries.map((e) => e.kind)).toEqual(["user", "assistant", "code"]);
     expect(state.entries[2]).toMatchObject({ resolution: "pending", code: CODE });
@@ -795,5 +842,23 @@ describe("1.71.0:伺服器整理過的 transcript", () => {
     expect(after.messages).toEqual([...compacted, reply]);
     expect(after.entries.length).toBeGreaterThan(asked.entries.length);
     expect(after.entries.slice(0, asked.entries.length)).toEqual(asked.entries);
+  });
+});
+
+describe("joinToolCalls", () => {
+  it("相連的工具列併成一列,中間有話就分開;原本的資料不動", () => {
+    const call = (toolName: string) => ({ toolName, ok: true, truncated: false });
+    const entries: TranscriptState["entries"] = [
+      { kind: "toolCalls", id: "e1", calls: [call("a")] },
+      { kind: "toolCalls", id: "e2", calls: [call("b")] },
+      { kind: "assistant", id: "e3", text: "找到了" },
+      { kind: "toolCalls", id: "e4", calls: [call("c")] },
+    ];
+    expect(joinToolCalls(entries)).toEqual([
+      { kind: "toolCalls", id: "e1", calls: [call("a"), call("b")] },
+      entries[2],
+      entries[3],
+    ]);
+    expect(entries).toHaveLength(4);
   });
 });
