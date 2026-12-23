@@ -27,6 +27,7 @@ import {
 } from "@/lib/schema";
 import { registry } from "@/../extensions/registry";
 import { invalidateSettingsCache } from "@/lib/settings";
+import { SETTINGS_REMOVED_SQL } from "@/lib/stamps";
 import { getExtRuntime, invalidateExtRuntimeMemo } from "./loader";
 import { wrote } from "@/lib/visitor-facing";
 import { CORE_API_VERSION } from "./version";
@@ -356,6 +357,7 @@ export async function uninstallExtension(extId: string): Promise<void> {
   await db()
     .delete(settings)
     .where(like(settings.key, `ext.${extId}.%`));
+  await db().run(sql.raw(SETTINGS_REMOVED_SQL));
   // 心跳(migrations/0018,如 cron 的 ext.cron.lastTick)以前跟著 settings 一起刪,
   // 搬家後照樣要刪。best-effort:觀測值刪不掉不該讓解除安裝半途失敗。
   try {
@@ -551,6 +553,7 @@ export async function uninstallDeclarative(
     db()
       .delete(settings)
       .where(like(settings.key, `ext.${extId}.%`)),
+    db().run(sql.raw(SETTINGS_REMOVED_SQL)),
     db()
       .delete(extMigrations)
       .where(

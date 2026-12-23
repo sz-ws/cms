@@ -1,4 +1,5 @@
 import { and, desc, eq, isNotNull, lte, or, sql } from "drizzle-orm";
+import { totalsChanged } from "@/ext/dx/content-totals";
 import { db } from "./db";
 import { getDB } from "./cf";
 import { contents, extJobs, storageHistory } from "./schema";
@@ -179,6 +180,7 @@ const publishDueJob: CoreJob = {
       if (flipped.length === 0) continue;
 
       processed++;
+      await totalsChanged(row.type); // updated_at 是這一輪開始的時間,可能比別人剛存的舊
       const data = parseData(row.data);
 
       // hook:與 CoreContentProvider.update 同形狀 payload。doAction 內部已逐 handler

@@ -4,11 +4,11 @@ import { computeExtRuntimeStamp } from "@/ext/runtime-stamp";
 import { coldStampsRecord } from "./cold-snapshot";
 import { requestScope } from "./request-scope";
 import {
-  COMBINED_STAMP_SQL,
+  REQUEST_STAMP_SQL,
   SETTINGS_STAMP_SQL,
   settingsStampFromRow,
   stampsFromCombinedRow,
-  type CombinedStampRow,
+  type RequestStampRow,
   type SettingsStampRow,
   type StampSet,
 } from "./stamps";
@@ -20,6 +20,8 @@ export { SETTINGS_STAMP_SQL };
 // 兩組戳各自決定一份 isolate 級 memo 還新不新鮮(settings.ts 的 readAll、
 // ext/loader.ts 的 getExtRuntime),規則不變 —— 每個 request 都對 DB 現況重新指紋,
 // 任何寫入在「下一個 request」立即看得見,不是 TTL。
+//
+// 唯一的例外是直接在 D1 用 SQL 刪掉的設定列:最晚一分鐘後看得到(見 RECOUNT_MS)。
 //
 // 改變的只有**怎麼問**:以前兩邊各打一次 D1,每一頁固定兩趟來回(layout 拿頁首頁尾要
 // runtime、root layout 與頁面要 settings)。這裡用一條查詢一次拿回兩組,React cache() 讓
@@ -77,13 +79,31 @@ async function computeSeparately(): Promise<RequestStamps> {
   return { settings: toResult(settings), extensions: toResult(extensions) };
 }
 
+/** settings 上次數到幾列,以及那時的 MAX(updated_at) 與 MAX(rowid)。 */
+let counted: { n: number; m: number; r: number; at: number } | null = null;
+/** 多久至少重數一次:直接在 D1 刪掉的設定列,最晚這麼久之後看得到。 */
+const RECOUNT_MS = 60_000;
+
+/** 兩組戳一趟;settings 沒變就不重數(REQUEST_STAMP_SQL)。 */
+async function askStamps(): Promise<StampSet> {
+  const now = Date.now();
+  const known = counted && now - counted.at < RECOUNT_MS ? counted : null;
+  const row = await getDB()
+    .prepare(REQUEST_STAMP_SQL)
+    .bind(known?.m ?? null, known?.r ?? null)
+    .first<RequestStampRow>();
+  if (!row) return stampsFromCombinedRow(null);
+  const n = row.sN ?? known?.n ?? 0;
+  if (row.sN !== null) counted = { n, m: row.sM, r: row.sR, at: now };
+  return stampsFromCombinedRow({ ...row, sN: n });
+}
+
 async function computeRequestStamps(): Promise<RequestStamps> {
   // 這個 graph 的第一趟:戳與兩份 memo 的資料一起讀。
   const cold = await coldStampsRecord();
   if (cold) return fromStampSet(cold);
   try {
-    const row = await getDB().prepare(COMBINED_STAMP_SQL).first<CombinedStampRow>();
-    return fromStampSet(stampsFromCombinedRow(row));
+    return fromStampSet(await askStamps());
   } catch {
     // 不在這裡記錯:退回的兩條獨立查詢會各自重現錯誤,由用到該組戳的呼叫端記錄;
     // 另一邊成功就不是錯誤(例如只建了 settings 表的環境)。
@@ -121,8 +141,9 @@ export const getRequestStamps = cache((): Promise<RequestStamps> => {
 
 /**
  * 寫入之後(invalidateSettingsCache / invalidateExtRuntimeMemo 呼叫):這個請求先前算好的戳
- * 作廢(請求範圍裡的那一格),之後的讀取會重算。不在範圍裡就什麼都不做。永不 throw。
+ * 作廢(請求範圍裡的那一格),之後的讀取會重算,settings 的列數也重數。永不 throw。
  */
 export function forgetRequestStamps(): void {
+  counted = null;
   requestScope()?.delete(SCOPE_SLOT);
 }

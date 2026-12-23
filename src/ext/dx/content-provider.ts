@@ -16,6 +16,7 @@ import type {
 import type { HookBus } from "../hooks";
 import { isTiptapDoc, isValidRichtextDoc, normalizeRichtextImages, stringToDoc } from "./fields/richtext-schema";
 import { GALLERY_MAX, isMediaKey } from "./media-key";
+import { rowsWithTotal, totalsChanged } from "./content-totals";
 import { slugify } from "./slug";
 import { declareVisitorFacing, wrote } from "@/lib/visitor-facing";
 import { indexContentEntry, removeContentIndex } from "@/lib/search";
@@ -736,7 +737,8 @@ export class CoreContentProvider implements ContentProvider {
         this.conn()
           .select()
           .from(contents)
-          .where(and(eq(contents.type, type), inArray(contents.id, chunk))),
+          // `+type`:用 id 找,type 只拿來核對。不加的話 SQLite 會挑 type 開頭的索引,把整個類型讀完。
+          .where(and(sql`+${contents.type} = ${type}`, inArray(contents.id, chunk))),
       ),
     );
     return found.flat().map(rowToEntry);
@@ -914,6 +916,7 @@ export class CoreContentProvider implements ContentProvider {
     else await moveToTrash(type, id);
     // FTS 全文索引移除(best-effort,見 unindex();搜尋本來就 JOIN contents,漏刪也查不出來)。
     await this.unindex(id);
+    await totalsChanged(type);
     await this.hooks.doAction("content:deleted", {
       type,
       id,
@@ -1021,13 +1024,14 @@ export class CoreContentProvider implements ContentProvider {
 
     // 一頁的列與總數放在同一個 D1 batch:一趟來回(以前是一前一後兩趟),而且兩者讀的是
     // 同一個時間點,總數不會跟這一頁對不上。排序值相同的(整批匯入的 createdAt)再照 id 排,
-    // 翻頁時才不會漏列或重列。
+    // 翻頁時才不會漏列或重列。總數只在這個類型變過之後才重數(./content-totals.ts)。
     const conn = this.conn();
-    const [rows, countRows] = await conn.batch([
+    const { rows, total } = await rowsWithTotal(
+      conn,
+      type,
+      where!,
       conn.select().from(contents).where(where).orderBy(orderExpr, asc(contents.id)).limit(perPage).offset(offset),
-      conn.select({ n: sql<number>`count(*)` }).from(contents).where(where),
-    ]);
-    const total = countRows[0]?.n ?? 0;
+    );
 
     return { items: rows.map(rowToEntry), total };
   }

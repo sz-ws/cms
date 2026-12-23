@@ -1,5 +1,5 @@
 import { loadFeedEntries } from "@/ext/dx/feed-entries";
-import { getSeoSnapshot, resolveSiteOrigin } from "@/ext/dx/seo-cache";
+import { getFeedSnapshot, resolveSiteOrigin } from "@/ext/dx/seo-cache";
 import { escapeXml } from "@/ext/dx/seo-xml";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 // guid 是網址:換成 id 會讓每一筆在讀者那裡都變成新文章一次。這是一般 Route Handler(非 metadata route 特殊檔),可自訂
 // Cache-Control——搭配 seo-cache 的 isolate TTL(5 分鐘),兩層一致。
 export async function GET(): Promise<Response> {
-  const snap = await getSeoSnapshot();
+  const snap = await getFeedSnapshot();
   if (!snap.rssEnabled) {
     return new Response("Not found", { status: 404 });
   }

@@ -22,7 +22,9 @@
   SQL and the exact string formats, shared by every path that computes them.
 - `request-stamps.ts`: one round trip per request for the settings + runtime stamps
   (`getRequestStamps`, React-cached, and remembered in the request scope for route
-  handlers and cron); a write drops the remembered pair (`forgetRequestStamps`).
+  handlers and cron); a write drops the remembered pair (`forgetRequestStamps`). It does not read
+  the whole settings table: rows are counted again only when the newest `updated_at` or `rowid`
+  moved, or after a minute. Code that deletes settings rows must run `SETTINGS_REMOVED_SQL` after.
 - `cold-snapshot.ts`: a cold isolate's first read — stamps, the whole settings table,
   enabled extension ids and every `declarative_extensions` row in one D1 batch. The
   settings memo and the extension loader use it only when its stamps equal the

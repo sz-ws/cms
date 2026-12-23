@@ -1968,4 +1968,9 @@
 // Migration 0032 adds the publish-check and (type, slug) indexes and `search_index_rows`. The Worker drops the query
 // string of every stored page before rendering (keeping it on redirects), so no visitor's link ends up in a page that
 // everyone gets.
+// Unversioned (2026-12-23): far fewer D1 rows read. robots.txt, the feed and the sitemap are cached apart
+// (`getSeoSettings`, `getFeedSnapshot`, `getSitemapSnapshot`; `getSeoSnapshot` is unchanged). List totals and the
+// per-request settings stamp are only counted again after a write. Code that deletes `contents` rows itself calls
+// `totalsChanged(type)`; code that deletes `settings` rows runs `SETTINGS_REMOVED_SQL`; without that, others see the
+// change within 5 minutes and 1 minute. Migration 0034 adds four indexes.
 export const CORE_API_VERSION = "2.3.0";

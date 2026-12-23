@@ -40,7 +40,10 @@ export const sessions = sqliteTable("sessions", {
   userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   expiresAt: integer("expires_at").notNull(),
   createdAt: integer("created_at").notNull(),
-});
+}, (t) => [
+  // migrations/0034:登入時清掉這個人過期的那些;沒有它要讀完所有人的。
+  index("sessions_user").on(t.userId),
+]);
 
 export const loginAttempts = sqliteTable("login_attempts", {
   key: text("key").primaryKey(),
@@ -68,7 +71,10 @@ export const settings = sqliteTable("settings", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),
   updatedAt: integer("updated_at").notNull(),
-});
+}, (t) => [
+  // migrations/0034:每個請求問一次 MAX(updated_at)(src/lib/stamps.ts)。
+  index("settings_updated").on(t.updatedAt),
+]);
 
 // roadmap #1:Public Content API 的 inbound bearer token。raw token 只在建立當下
 // 回傳一次,永不落庫;D1 只存 SHA-256(raw) 的 hex(token_hash,與 session 同手法)。
@@ -173,6 +179,17 @@ export const extMigrations = sqliteTable("ext_migrations", {
 // migrations/0011(手寫,見該檔頭):多語內容 = 一列一個 (entry, locale)。同批 migration
 // 亦重建了 content_fts 虛擬表(加 locale UNINDEXED 欄)—— FTS5 在 drizzle 無法建模
 //(見 migrations/0005 檔頭),此處記錄以免那個 raw-SQL 構造失聯。
+/** data 裡放發佈日期的欄位,依優先順序。 */
+export const PUBLISHED_DATE_KEYS = ["publishedAt", "publishDate", "date"] as const;
+
+/**
+ * 一筆內容的發佈日期:data 的日期欄 → publish_at → created_at;不是數字的值當沒填。索引 contents_feed 建在這個
+ * 運算式上,查詢要一字不差才用得到,所以 seo-cache.ts 直接拿這一段;改它要配一個新的 migration。
+ */
+export const FEED_DATE_SQL = `coalesce(CASE WHEN json_valid(data) THEN coalesce(${PUBLISHED_DATE_KEYS.map(
+  (key) => `CASE WHEN json_type(data, '$.${key}') IN ('integer', 'real') THEN json_extract(data, '$.${key}') END`,
+).join(", ")}) END, publish_at, created_at)`;
+
 export const contents = sqliteTable(
   "contents",
   {
@@ -214,6 +231,10 @@ export const contents = sqliteTable(
     index("contents_type_slug").on(t.type, t.slug).where(isNotNull(t.slug)),
     // migrations/0032:等待排程的草稿。cron 每分鐘問一次(src/lib/wake.ts、jobs.ts 的 publish-due)。
     index("contents_scheduled").on(t.publishAt).where(sql`status = 'draft' AND publish_at IS NOT NULL`),
+    // migrations/0034:公開列表頁與 Content API 照建立時間排;收件匣的保留期限清理(schedule-jobs.ts)。
+    index("contents_type_created").on(t.type, t.createdAt),
+    // migrations/0034:RSS 最近發佈的那幾筆(seo-cache.ts)。
+    index("contents_feed").on(t.type, sql.raw(FEED_DATE_SQL)).where(sql`status = 'published'`),
   ],
 );
 

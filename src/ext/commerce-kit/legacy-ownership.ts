@@ -18,9 +18,8 @@ function legacyTable(table: string): string {
 }
 
 async function legacyTableExists(deps: CommerceDb, marker: string): Promise<boolean> {
-  const row = await deps.db.get<{ name: string }>(
-    sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${marker}`,
-  );
+  // 不查 sqlite_master:它沒有索引,每次結帳都要讀完所有的表與索引(一百多列)。
+  const row = await deps.db.get<{ name: string }>(sql`PRAGMA table_info(${sql.raw(marker)})`);
   return row !== undefined && row !== null;
 }
 

@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { db } from "@/lib/db";
 import { contents } from "@/lib/schema";
 import { publicAuthorName } from "./public-author";
-import { parseEntryData, type SeoSnapshot } from "./seo-cache";
+import { parseEntryData, type FeedSnapshot } from "./seo-cache";
 import { entryDescription, entryImageKey, shareImage } from "./seo-metadata";
 import { renderRichtext } from "./views/richtext-render";
 
@@ -33,7 +33,7 @@ export function feedHtml(html: string, origin: string): string {
   );
 }
 
-export async function loadFeedEntries(snap: SeoSnapshot, origin: string): Promise<Map<string, FeedEntry>> {
+export async function loadFeedEntries(snap: FeedSnapshot, origin: string): Promise<Map<string, FeedEntry>> {
   const ids = snap.feedItems.map((item) => item.id);
   const out = new Map<string, FeedEntry>();
   if (ids.length === 0) return out;
