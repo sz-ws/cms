@@ -275,13 +275,14 @@ describe("two people editing the same entry", () => {
   });
 
   it("one person's own saves in a row never conflict", async () => {
-    let { id, updatedAt } = await provider.create(TYPE, { title: "One" });
+    const entry = await provider.create(TYPE, { title: "One" });
+    let loaded = entry.updatedAt;
     for (let i = 0; i < 5; i++) {
-      const res = await call("PUT", id, { summary: `v${i}` }, version(updatedAt));
+      const res = await call("PUT", entry.id, { summary: `v${i}` }, version(loaded));
       expect(res.status).toBe(200);
       const next = (res.body.entry as { updatedAt: number }).updatedAt;
-      expect(next).toBeGreaterThan(updatedAt);
-      updatedAt = next;
+      expect(next).toBeGreaterThan(loaded);
+      loaded = next;
     }
   });
 
