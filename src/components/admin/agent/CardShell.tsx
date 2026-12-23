@@ -45,7 +45,7 @@ export function CardHeading({ pending, failed = false, text, children }: { pendi
   return (
     <div className="flex items-center gap-2">
       <RingDot accent={pending} />
-      <span className={cn("text-[11.5px]", failed ? "text-red-700" : "text-ink/40")}>{text}</span>
+      <span className={cn("text-[11.5px]", failed ? "text-red-700" : "text-ink/60")}>{text}</span>
       {children}
     </div>
   );

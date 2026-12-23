@@ -54,7 +54,7 @@ const OPEN_ITEMS_MAX = 3;
 const REASON_MAX_CHARS = 500;
 
 const TOGGLE_CLASSES =
-  "w-fit cursor-pointer list-none py-0.5 text-[11.5px] text-ink/40 transition-colors duration-150 hover:text-ink/70";
+  "w-fit cursor-pointer list-none py-0.5 text-[11.5px] text-ink/60 transition-colors duration-150 hover:text-ink/85";
 
 /** 一項的下場:做了(可以打開來看)、失敗(為什麼)、沒做(為什麼)。 */
 function ResultLine({ result }: { result: AgentChangeResult }) {
@@ -87,7 +87,7 @@ function ResultLine({ result }: { result: AgentChangeResult }) {
     );
   }
   return (
-    <p className="text-[12px] text-ink/40">
+    <p className="text-[12px] text-ink/60">
       {state === "rejected" ? t("agent.changes.state.rejected") : t("agent.changes.state.waiting")}
     </p>
   );
@@ -124,7 +124,7 @@ function RiskLabel({ risk }: { risk: AgentChangeItem["risk"] }) {
     <span
       className={cn(
         "w-fit shrink-0 rounded-[calc(5px*var(--admin-radius-scale,1))] px-1.5 py-px text-[10.5px]",
-        risk === "draft" ? "bg-ink/[0.035] text-ink/45" : "bg-ink/[0.07] text-ink/70",
+        risk === "draft" ? "bg-ink/[0.035] text-ink/60" : "bg-ink/[0.07] text-ink/70",
       )}
     >
       {t(`agent.changes.risk.${risk}`)}
@@ -172,7 +172,7 @@ function ArgsTable({ args }: { args: unknown }) {
   const t = useT();
   const rows = flattenArgs(args);
   if (rows.length === 0) {
-    return <p className="text-[12px] text-ink/35">{t("agent.proposal.noArgs")}</p>;
+    return <p className="text-[12px] text-ink/60">{t("agent.proposal.noArgs")}</p>;
   }
   return (
     <dl className="flex flex-col divide-y divide-ink/[0.05] rounded-[calc(8px*var(--admin-radius-scale,1))] bg-ink/[0.02] px-2.5 py-1">
@@ -182,10 +182,10 @@ function ArgsTable({ args }: { args: unknown }) {
           className="flex items-baseline gap-3 py-1.5"
           style={{ paddingLeft: `${row.depth * 14}px` }}
         >
-          <dt className="min-w-0 shrink-0 font-mono text-[11px] text-ink/45">{row.key}</dt>
+          <dt className="min-w-0 shrink-0 font-mono text-[11px] text-ink/60">{row.key}</dt>
           <dd className="min-w-0 flex-1 text-[12.5px] break-words text-ink/80">
             {row.value === null ? (
-              <span className="text-[11px] text-ink/30">
+              <span className="text-[11px] text-ink/60">
                 {row.hint === "truncated" ? "…" : `{${row.hint}}`}
               </span>
             ) : (
@@ -206,7 +206,7 @@ function ChangeLine({ line }: { line: AgentPreviewLine }) {
   const t = useT();
   if (line.change === "gap" || line.change === "more") {
     return (
-      <li className={cn("px-2.5 py-1 text-[11.5px]", line.change === "gap" ? "text-ink/30" : "font-medium text-ink/60")}>
+      <li className={cn("px-2.5 py-1 text-[11.5px]", line.change === "gap" ? "text-ink/60" : "font-medium text-ink/80")}>
         {t(line.change === "gap" ? "agent.proposal.unchanged" : "agent.proposal.more", { count: line.count })}
       </li>
     );
@@ -246,7 +246,7 @@ function ChangeLine({ line }: { line: AgentPreviewLine }) {
               "text-[12.5px] leading-relaxed break-words",
               line.heading && "font-medium",
               line.image && "text-[11.5px]",
-              added ? "text-ink/85" : removed ? "text-ink/45 line-through decoration-ink/25" : "text-ink/45",
+              added ? "text-ink/85" : removed ? "text-ink/60 line-through decoration-ink/25" : "text-ink/60",
             )}
           >
             {line.text.length > 0 ? line.text : t("agent.proposal.emptyBlock")}
@@ -284,7 +284,7 @@ function ItemContent({ item }: { item: AgentChangeItem }) {
   if (!item.preview) {
     return (
       <div className="flex flex-col gap-1.5">
-        <p className="flex flex-wrap items-baseline gap-x-2 text-[11.5px] font-medium text-ink/45">
+        <p className="flex flex-wrap items-baseline gap-x-2 text-[11.5px] font-medium text-ink/60">
           {t("agent.proposal.args")}
           <ToolName name={item.toolName} className="font-normal break-all" />
         </p>
@@ -294,7 +294,7 @@ function ItemContent({ item }: { item: AgentChangeItem }) {
   }
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-[11.5px] font-medium text-ink/45">{t("agent.proposal.changes")}</p>
+      <p className="text-[11.5px] font-medium text-ink/60">{t("agent.proposal.changes")}</p>
       <ChangesPreview preview={item.preview} />
       {/* 參數還是看得到,只是收在後面:有預覽時,它不再是判斷的依據。 */}
       <details>
@@ -333,10 +333,10 @@ function ExcerptLine({ part }: { part: ExcerptPart }) {
           className="size-9 shrink-0 rounded-[calc(6px*var(--admin-radius-scale,1))] object-cover outline outline-1 -outline-offset-1 outline-black/10"
         />
       )}
-      <p className="line-clamp-2 min-w-0 text-[12.5px] leading-relaxed break-words text-ink/45">
-        {part.label && <span className="mr-1.5 text-ink/40">{part.label}</span>}
+      <p className="line-clamp-2 min-w-0 text-[12.5px] leading-relaxed break-words text-ink/60">
+        {part.label && <span className="mr-1.5 text-ink/60">{part.label}</span>}
         {part.lead}
-        {part.before && <del className="text-ink/40 decoration-ink/30">{part.before}</del>}
+        {part.before && <del className="text-ink/60 decoration-ink/30">{part.before}</del>}
         {part.before && part.after && " "}
         {part.after && <ins className="text-ink/80 no-underline">{part.after}</ins>}
         {part.tail}
@@ -355,7 +355,7 @@ function ItemExcerpt({ item }: { item: AgentChangeItem }) {
       {parts.map((part, index) => (
         <ExcerptLine key={index} part={part} />
       ))}
-      {more > 0 && <li className="text-[11.5px] text-ink/40">{t("agent.changes.moreParts", { count: more })}</li>}
+      {more > 0 && <li className="text-[11.5px] text-ink/60">{t("agent.changes.moreParts", { count: more })}</li>}
     </ul>
   );
 }
@@ -526,7 +526,7 @@ export function ProposalCard({ userId, set, resolution, results = [], running, o
 
       {pending && (
         <>
-          <p className="text-[11.5px] leading-relaxed text-ink/35">
+          <p className="text-[11.5px] leading-relaxed text-ink/60">
             {t(single ? "agent.proposal.note" : "agent.changes.note")}
           </p>
           {/* 卡片比畫面高時,決定那一列貼在對話區底邊:核對到一半不必捲到最後才按得到。貼著的時候

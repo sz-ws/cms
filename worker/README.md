@@ -19,6 +19,7 @@ cms 的預設入口是 repo 根目錄的 `custom-worker.ts`:整個 Next server �
 | `scripts/split-server-chunks.mjs` | `opennextjs-cloudflare build` 之後把 server 拆開,寫到 `.open-next/split/`(`pnpm worker:split`) |
 | `scripts/split-server/transform.mjs` | 拆分的純轉換(`entry.mjs` 改寫 worker.js;`scope.mjs` 範圍分析;`preset.mjs` 讀 wrangler 的 Node 相容設定),測試在同資料夾 |
 | `scripts/smoke-worker-boot.mjs` | 開機檢查:`wrangler dev` 跑起建置好的 Worker,打五個網址(`pnpm worker:smoke`) |
+| `scripts/lib/local-worker.mjs` | 用暫存的本機 D1 開關建置好的 Worker;開機檢查、`e2e/`、`scripts/eval-agent/` 共用 |
 
 ## 拆分入口在做什麼
 

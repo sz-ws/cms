@@ -61,7 +61,7 @@ export function ToolCallsSection({ calls }: ToolCallsSectionProps) {
         type="button"
         onClick={() => setOpen((was) => !was)}
         aria-expanded={open}
-        className="group/tools flex w-fit max-w-full items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] py-1 pr-2 pl-1 text-[11.5px] text-ink/40 transition-colors duration-150 hover:bg-ink/[0.03] hover:text-ink/70"
+        className="group/tools flex w-fit max-w-full items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] py-1 pr-2 pl-1 text-[11.5px] text-ink/60 transition-colors duration-150 hover:bg-ink/[0.03] hover:text-ink/85"
       >
         <Wrench className="size-3.5 shrink-0 text-ink/25 transition-colors group-hover/tools:text-ink/45" />
         <span className="shrink-0 tabular-nums">
@@ -76,7 +76,7 @@ export function ToolCallsSection({ calls }: ToolCallsSectionProps) {
           </span>
         )}
         {truncated && (
-          <span className="shrink-0 rounded-[calc(5px*var(--admin-radius-scale,1))] bg-ink/[0.045] px-1.5 py-px text-[10.5px] text-ink/45">
+          <span className="shrink-0 rounded-[calc(5px*var(--admin-radius-scale,1))] bg-ink/[0.045] px-1.5 py-px text-[10.5px] text-ink/60">
             {t("agent.toolTruncated")}
           </span>
         )}
@@ -99,7 +99,7 @@ export function ToolCallsSection({ calls }: ToolCallsSectionProps) {
               <StatusDot tone={call.ok ? "good" : "draft"} className="shrink-0" />
               <CallName call={call} />
               {call.truncated && (
-                <span className="shrink-0 text-[10.5px] text-ink/35">
+                <span className="shrink-0 text-[10.5px] text-ink/60">
                   {t("agent.toolTruncated")}
                 </span>
               )}

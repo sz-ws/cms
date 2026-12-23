@@ -53,7 +53,7 @@ export function SlashCommandDropdown({
     >
       <div ref={listRef} className="max-h-64 overflow-y-auto">
         {matches.length === 0 ? (
-          <p className="px-3 py-6 text-center text-[12.5px] text-ink/35">
+          <p className="px-3 py-6 text-center text-[12.5px] text-ink/60">
             {t("agent.slash.empty")}
           </p>
         ) : (
@@ -78,10 +78,10 @@ export function SlashCommandDropdown({
             >
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-mono text-[11.5px] lowercase">
-                  <span className="text-ink/35">{toolNamespace(tool.name)}.</span>
+                  <span className="text-ink/60">{toolNamespace(tool.name)}.</span>
                   <span className="font-medium text-ink/85">{toolLeaf(tool.name)}</span>
                 </span>
-                <span className="mt-0.5 block truncate text-[11.5px] text-ink/40">
+                <span className="mt-0.5 block truncate text-[11.5px] text-ink/60">
                   {toolBlurb(tool.description)}
                 </span>
               </span>
@@ -90,7 +90,7 @@ export function SlashCommandDropdown({
                   "mt-px shrink-0 rounded-[calc(5px*var(--admin-radius-scale,1))] px-1.5 py-px text-[10.5px]",
                   tool.kind === "write"
                     ? "bg-(--admin-accent)/[0.10] text-[color-mix(in_srgb,var(--admin-accent)_78%,black)]"
-                    : "bg-ink/[0.04] text-ink/40",
+                    : "bg-ink/[0.04] text-ink/60",
                 )}
               >
                 {tool.kind === "write"
@@ -101,7 +101,7 @@ export function SlashCommandDropdown({
           ))
         )}
       </div>
-      <p className="px-2.5 pt-1.5 pb-0.5 text-[10.5px] text-ink/30">
+      <p className="px-2.5 pt-1.5 pb-0.5 text-[10.5px] text-ink/60">
         {t("agent.slash.hint")}
       </p>
     </div>

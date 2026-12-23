@@ -5,7 +5,7 @@ import { toolLeaf, toolNamespace } from "./tools";
 export function ToolName({ name, className }: { name: string; className?: string }) {
   return (
     <span className={cn("font-mono text-[11px] lowercase", className)}>
-      <span className="text-ink/35">{toolNamespace(name)}.</span>
+      <span className="text-ink/60">{toolNamespace(name)}.</span>
       <span className="text-ink/75">{toolLeaf(name)}</span>
     </span>
   );

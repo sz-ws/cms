@@ -59,7 +59,7 @@ export function AdminNavGroup({
                 "h-7 text-[12px] font-medium hover:text-ink/75",
                 holdsActive && !open ? "text-ink/80" : "text-ink/45",
               )
-            : "py-1 text-[11px] font-normal text-ink/35 hover:text-ink/60",
+            : "py-1 text-[11px] font-normal text-ink/60 hover:text-ink/85",
           // Hide entirely when the sidebar is docked/collapsed (icons only).
           "in-data-[collapsible=dock]:hidden",
         )}

@@ -35,7 +35,8 @@
     "ext:add": "node scripts/ext-add.mjs",
     "cli:build": "tsc -p cli/tsconfig.json",
     "cli:typecheck": "tsc -p cli/tsconfig.json --noEmit",
-    "test:cli": "vitest run --config vitest.cli.config.ts"
+    "test:cli": "vitest run --config vitest.cli.config.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
@@ -89,11 +90,13 @@
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.18.0",
     "@opennextjs/cloudflare": "^1.20.16",
+    "@playwright/test": "1.63.0",
     "@tailwindcss/postcss": "^4.3.2",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "acorn": "^8.18.0",
+    "axe-core": "^4.12.1",
     "drizzle-kit": "^0.31.10",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",

@@ -57,7 +57,7 @@ export function AdminNav({ menuTitles, folderTitles = {}, pageSearch = {}, hrefS
                   <Link
                     href={c.href}
                     prefetch={false}
-                    className="text-ink/45 transition-colors duration-150 hover:text-ink/80"
+                    className="text-ink/60 transition-colors duration-150 hover:text-ink/85"
                   >
                     {c.label}
                   </Link>
@@ -78,7 +78,7 @@ export function AdminNav({ menuTitles, folderTitles = {}, pageSearch = {}, hrefS
               path={entryId ? `${pathname}?id=${encodeURIComponent(entryId)}` : pathname}
               label={t("agent.page.ask")}
               newTab={pathname.endsWith("/edit")}
-              className="h-8 shrink-0 justify-center rounded-[calc(8px*var(--admin-radius-scale,1))] px-2.5 text-[12.5px] text-ink/50 transition-[background-color,color] duration-150 hover:bg-ink/[0.04] hover:text-ink/85"
+              className="h-8 shrink-0 justify-center rounded-[calc(8px*var(--admin-radius-scale,1))] px-2.5 text-[12.5px] text-ink/60 transition-[background-color,color] duration-150 hover:bg-ink/[0.04] hover:text-ink/85"
               labelClassName="hidden md:inline"
             />
           )}

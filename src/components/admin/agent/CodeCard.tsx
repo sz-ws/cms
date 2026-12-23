@@ -51,7 +51,7 @@ function MonoBlock({ children, tone = "ink" }: { children: string; tone?: "ink" 
 function Section({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <p className="text-[11.5px] font-medium text-ink/45">{label}</p>
+      <p className="text-[11.5px] font-medium text-ink/60">{label}</p>
       {children}
     </div>
   );
@@ -93,11 +93,11 @@ function Outcome({ output }: { output?: AgentCodeOutput }) {
       )}
 
       {output.note && (
-        <p className="text-[11.5px] leading-relaxed text-ink/40">{output.note}</p>
+        <p className="text-[11.5px] leading-relaxed text-ink/60">{output.note}</p>
       )}
 
       {!hasResult && !output.error && !output.note && (
-        <p className="text-[12px] text-ink/35">{t("agent.code.noResult")}</p>
+        <p className="text-[12px] text-ink/60">{t("agent.code.noResult")}</p>
       )}
 
       {output.logs && output.logs.length > 0 && (
@@ -140,7 +140,7 @@ export function CodeCard({ code, resolution, output, onDecline }: CodeCardProps)
 
       {pending ? (
         <>
-          <p className="text-[11.5px] leading-relaxed text-ink/35">
+          <p className="text-[11.5px] leading-relaxed text-ink/60">
             {t("agent.code.note")}
           </p>
           {/* 表單動作靠右(admin-design-language.md「Controls」)。這裡只有一顆:
@@ -152,7 +152,7 @@ export function CodeCard({ code, resolution, output, onDecline }: CodeCardProps)
           </div>
         </>
       ) : resolution === "declined" ? (
-        <p className="text-[12px] text-ink/40">{t("agent.code.declinedNote")}</p>
+        <p className="text-[12px] text-ink/60">{t("agent.code.declinedNote")}</p>
       ) : (
         <Outcome output={output} />
       )}

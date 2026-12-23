@@ -44,7 +44,7 @@ export function StreamStatus({
         ? t("agent.stream.thinkingStep", { step })
         : t("agent.stream.thinking");
   return (
-    <p className="flex items-center gap-2 text-[12.5px] text-ink/40">
+    <p className="flex items-center gap-2 text-[12.5px] text-ink/60">
       <ThinkingOrb
         aria-hidden
         size={20}
@@ -65,7 +65,7 @@ export function Notice({ tone, detail }: { tone: "limit" | "stopped" | "error"; 
   if (tone !== "error") {
     const reason = detail === "tokens" || detail === "repeat" || detail === "length" ? detail : "steps";
     return (
-      <p className="rounded-[calc(10px*var(--admin-radius-scale,1))] bg-ink/[0.03] px-3 py-2 text-[12.5px] text-ink/50">
+      <p className="rounded-[calc(10px*var(--admin-radius-scale,1))] bg-ink/[0.03] px-3 py-2 text-[12.5px] text-ink/60">
         {tone === "stopped" ? t("agent.stopped") : t(`agent.limit.${reason}`)}
       </p>
     );

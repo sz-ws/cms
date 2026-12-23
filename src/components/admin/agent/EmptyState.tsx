@@ -37,7 +37,7 @@ export function EmptyState({ suggestions, onPick }: { suggestions: readonly stri
       <p className="text-[17px] font-semibold tracking-[-0.01em] text-ink/90">
         {t("agent.emptyTitle")}
       </p>
-      <p className="max-w-[32rem] text-[13px] leading-relaxed text-ink/40">
+      <p className="max-w-[32rem] text-[13px] leading-relaxed text-ink/60">
         {t("agent.emptyBody")}
       </p>
       {suggestions.length > 0 && (

@@ -410,7 +410,7 @@ export function AdminSidebar({
                 <div className="truncate text-[12.5px] font-semibold leading-tight text-ink/90">
                   {user.name}
                 </div>
-                <div className="truncate text-[11px] text-ink/40">
+                <div className="truncate text-[11px] text-ink/60">
                   {roleName}
                 </div>
               </div>
@@ -429,7 +429,7 @@ export function AdminSidebar({
                 <span className="block truncate text-[13px] font-medium text-ink/85">
                   {user.name}
                 </span>
-                <span className="block truncate text-[11.5px] font-normal text-ink/40">
+                <span className="block truncate text-[11.5px] font-normal text-ink/60">
                   {/* placeholder email(OAuth 帳號拿不到 email)遮罩;role 走 i18n。 */}
                   {isPlaceholderEmail(user.email)
                     ? t("account.noEmail")

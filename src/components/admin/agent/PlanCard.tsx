@@ -19,7 +19,7 @@ export function PlanCard({ steps }: { steps: readonly AgentPlanStep[] }) {
   return (
     <details className="rounded-[calc(14px*var(--admin-radius-scale,1))] bg-surface px-3.5 py-2.5 shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(20,18,22,0.05),0_1px_2px_-1px_rgba(20,18,22,0.05))]">
       <summary className="flex cursor-pointer list-none items-center gap-2.5 text-[12.5px]">
-        <span className="shrink-0 text-ink/40 tabular-nums">
+        <span className="shrink-0 text-ink/60 tabular-nums">
           {t("agent.plan.progress", { done, total: steps.length })}
         </span>
         <span className="min-w-0 flex-1 truncate text-ink/75">
@@ -39,7 +39,7 @@ export function PlanCard({ steps }: { steps: readonly AgentPlanStep[] }) {
             <span
               className={cn(
                 "min-w-0 break-words",
-                step.status === "in_progress" ? "text-ink/85" : "text-ink/45",
+                step.status === "in_progress" ? "text-ink/85" : "text-ink/60",
               )}
             >
               {step.text}

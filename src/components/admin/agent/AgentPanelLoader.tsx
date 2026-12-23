@@ -145,7 +145,7 @@ export function AgentPanelLoader({ tools, title, userId, page: openedFrom, sugge
               整個站的紀錄,與這一段對話有沒有內容無關。 */}
           <Link
             href="/admin/agent/audit"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-1 py-1 text-[11.5px] text-ink/35 transition-colors duration-150 hover:text-ink/70"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-1 py-1 text-[11.5px] text-ink/60 transition-colors duration-150 hover:text-ink/85"
           >
             <ScrollText className="size-3" />
             {t("agent.audit.link")}
@@ -155,7 +155,7 @@ export function AgentPanelLoader({ tools, title, userId, page: openedFrom, sugge
             type="button"
             onClick={onNewChat}
             disabled={status.busy}
-            className="-mr-1 inline-flex shrink-0 items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-1 py-1 text-[11.5px] text-ink/35 transition-colors duration-150 hover:text-ink/70 disabled:opacity-40"
+            className="-mr-1 inline-flex shrink-0 items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-1 py-1 text-[11.5px] text-ink/60 transition-colors duration-150 hover:text-ink/85 disabled:opacity-40"
           >
             <RotateCcw className="size-3" />
             {t("agent.newChat")}
@@ -165,7 +165,7 @@ export function AgentPanelLoader({ tools, title, userId, page: openedFrom, sugge
           <button
             type="button"
             onClick={onReopen}
-            className="-mr-1 inline-flex shrink-0 items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-1 py-1 text-[11.5px] text-ink/35 transition-colors duration-150 hover:text-ink/70"
+            className="-mr-1 inline-flex shrink-0 items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-1 py-1 text-[11.5px] text-ink/60 transition-colors duration-150 hover:text-ink/85"
           >
             <Undo2 className="size-3" />
             {t("agent.reopenChat")}

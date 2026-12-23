@@ -223,7 +223,7 @@ export function Composer({
 
       <div className="flex items-center justify-between gap-3">
         <ModeSwitch mode={mode} disabled={busy || onStop !== null} onChange={onModeChange} />
-        <p className="min-w-0 truncate px-1 text-right text-[11px] text-ink/30">
+        <p className="min-w-0 truncate px-1 text-right text-[11px] text-ink/60">
           {lockedNote ?? (blocked && text.trim() ? t("agent.sendLater") : t("agent.toolsAvailable", { count: tools.length }))}
         </p>
       </div>
@@ -259,7 +259,7 @@ function ModeSwitch({
             "has-focus-visible:shadow-[0_0_0_2px_rgba(20,18,22,0.25)]",
             mode === value
               ? "bg-surface text-ink/85 shadow-[0_0_0_1px_rgba(20,18,22,0.06),0_1px_2px_-1px_rgba(20,18,22,0.08)]"
-              : "text-ink/40 hover:text-ink/70",
+              : "text-ink/60 hover:text-ink/85",
           )}
         >
           <input

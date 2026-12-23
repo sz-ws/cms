@@ -79,3 +79,19 @@ jobs:
 
       - name: Boot check
         run: node scripts/smoke-worker-boot.mjs
+
+      # 瀏覽器測試(e2e/README.md)沿用上面建置好的 .open-next,不再 build 一次。
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+
+      - name: Browser tests
+        run: pnpm run test:e2e
+
+      - name: Upload the browser test report
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: playwright-report
+          path: playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7

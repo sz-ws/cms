@@ -102,7 +102,7 @@ function CopyReply({ source }: { source: React.RefObject<HTMLDivElement | null> 
     <button
       type="button"
       onClick={() => void copy()}
-      className="-ml-1.5 inline-flex h-7 w-fit items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-1.5 text-[11.5px] text-ink/35 transition-colors duration-150 hover:bg-ink/[0.03] hover:text-ink/70"
+      className="-ml-1.5 inline-flex h-7 w-fit items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-1.5 text-[11.5px] text-ink/60 transition-colors duration-150 hover:bg-ink/[0.03] hover:text-ink/85"
     >
       {result === "copied" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
       <span aria-live="polite">{t(`agent.${result ?? "copy"}`)}</span>
@@ -131,7 +131,7 @@ export function MessageBubble({
 
   return (
     <div className={cn("flex flex-col gap-1", className)}>
-      {label && <span className="text-[11px] text-ink/30">{label}</span>}
+      {label && <span className="text-[11px] text-ink/60">{label}</span>}
       <div ref={contentRef}>
         <Streamdown
           mode={streaming ? "streaming" : "static"}

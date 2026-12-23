@@ -66,7 +66,7 @@ function OptionButton({
       )}
     >
       <span className="text-[13.5px] leading-snug text-ink/85">{label}</span>
-      {hint && <span className="text-[11.5px] leading-snug text-ink/40">{hint}</span>}
+      {hint && <span className="text-[11.5px] leading-snug text-ink/60">{hint}</span>}
     </button>
   );
 }
@@ -83,7 +83,7 @@ function AnswerLine({
 }) {
   const t = useT();
   if (resolution === "dismissed") {
-    return <p className="text-[12px] text-ink/40">{t("agent.ask.dismissed")}</p>;
+    return <p className="text-[12px] text-ink/60">{t("agent.ask.dismissed")}</p>;
   }
 
   // choice 是 value(給模型的識別字),admin 看到的是 label —— 回顯時換回來,
@@ -101,7 +101,7 @@ function AnswerLine({
 
   return (
     <div className="flex flex-col gap-1">
-      <p className="text-[12px] text-ink/40">{t("agent.ask.answered")}</p>
+      <p className="text-[12px] text-ink/60">{t("agent.ask.answered")}</p>
       {lines.map((line) => (
         <p key={line.key} className="text-[12.5px] leading-relaxed text-ink/60">
           {line.text}
@@ -223,11 +223,11 @@ export function AskCard({
                   <div key={field.key} className="flex flex-col gap-1.5">
                     <label
                       htmlFor={id}
-                      className="flex items-baseline gap-1.5 text-[12px] font-medium text-ink/50"
+                      className="flex items-baseline gap-1.5 text-[12px] font-medium text-ink/60"
                     >
                       {field.label}
                       {field.required && (
-                        <span className="text-[11px] font-normal text-ink/30">
+                        <span className="text-[11px] font-normal text-ink/60">
                           {t("agent.ask.required")}
                         </span>
                       )}
@@ -248,7 +248,7 @@ export function AskCard({
             </div>
           )}
 
-          <p className="text-[11.5px] leading-relaxed text-ink/35">
+          <p className="text-[11.5px] leading-relaxed text-ink/60">
             {t("agent.ask.note")}
           </p>
 
