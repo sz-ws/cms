@@ -48,6 +48,16 @@ describe("spawnExecutor", () => {
   });
 });
 
+describe("spawnExecutor — 大量輸出", () => {
+  // 輸出分好幾塊送來,一個中文字可能剛好跨在兩塊之間;逐塊轉字串會變成亂碼。
+  // `cms backup` 的資料就是這樣讀進來的,壞一個字就是壞一筆內容。
+  it("多位元組字元跨塊時不會壞掉", async () => {
+    const code = 'const b=Buffer.from("內容".repeat(50000));let i=0;(function next(){if(i<b.length)process.stdout.write(b.subarray(i,i+=997),()=>setImmediate(next))})()';
+    const result = await spawnExecutor(process.execPath, ["-e", code], { cwd: process.cwd() });
+    expect(result.stdout === "內容".repeat(50000)).toBe(true);
+  });
+});
+
 describe("spawnExecutor — 程式不存在", () => {
   // 只在這一層把 ENOENT 換成帶名字的錯誤;上層再翻成有下一步的 CliError。
   it("回 ProgramMissingError,不是原始的 spawn … ENOENT", async () => {
