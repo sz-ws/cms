@@ -2,7 +2,8 @@ import { Fragment, type ReactNode } from "react";
 import type { JSONContent } from "@tiptap/core";
 import { toDoc, isEmptyDoc, richtextImageSrc } from "../fields/richtext-schema";
 import { buildSrcSet } from "@/lib/image-variants";
-import { NO_MEDIA_DIMS, richtextImageKey, type MediaDims } from "./media-dims";
+// 只要型別:這支渲染是純的,客戶站的 client component 也可能用它,不能把 storage 拉進來。
+import type { MediaDims } from "./media-dims";
 
 // C.5b §3: SAFE public rendering of richtext Tiptap JSON.
 //
@@ -74,7 +75,7 @@ function renderInline(nodes: JSONContent[] | undefined, keyBase: string): ReactN
   });
 }
 
-function renderBlock(node: JSONContent, key: string, media: MediaDims): ReactNode {
+function renderBlock(node: JSONContent, key: string, media: MediaDims | undefined): ReactNode {
   switch (node.type) {
     case "paragraph":
       return <p key={key}>{renderInline(node.content, key)}</p>;
@@ -114,7 +115,7 @@ function renderBlock(node: JSONContent, key: string, media: MediaDims): ReactNod
         return null;
       const own = typeof node.attrs?.alt === "string" ? node.attrs.alt : "";
       // 這張圖自己沒寫替代文字:用媒體庫的(呼叫端查好帶進來)。
-      const alt = own.trim() ? own : (media.get(richtextImageKey(src) ?? "")?.alt ?? own);
+      const alt = own.trim() ? own : (media?.get(src.slice(FILES_PREFIX.length))?.alt ?? own);
       // 內嵌圖只補 srcset,不補 width/height:編輯器插入的張數不設限,為每張各問
       // 一次 R2 metadata 的成本與收益不成比例(見 views/media-dims.ts 檔頭)。
       // CLS 由 max-w-full 的文章版型承擔。srcSet 為 undefined(gif/svg 等不可轉換
@@ -138,7 +139,7 @@ function renderBlock(node: JSONContent, key: string, media: MediaDims): ReactNod
   }
 }
 
-function renderList(items: JSONContent[] | undefined, keyBase: string, media: MediaDims): ReactNode {
+function renderList(items: JSONContent[] | undefined, keyBase: string, media: MediaDims | undefined): ReactNode {
   if (!items) return null;
   return items.map((item, i) => {
     const k = `${keyBase}-li${i}`;
@@ -147,7 +148,7 @@ function renderList(items: JSONContent[] | undefined, keyBase: string, media: Me
   });
 }
 
-function renderNodes(nodes: JSONContent[] | undefined, keyBase: string, media: MediaDims): ReactNode {
+function renderNodes(nodes: JSONContent[] | undefined, keyBase: string, media: MediaDims | undefined): ReactNode {
   if (!nodes) return null;
   return nodes.map((node, i) => renderBlock(node, `${keyBase}-b${i}`, media));
 }
@@ -157,7 +158,7 @@ function renderNodes(nodes: JSONContent[] | undefined, keyBase: string, media: M
  * React elements. Returns null for empty content so callers can skip the field.
  * `media` supplies library alt text for pictures that carry none of their own.
  */
-export function renderRichtext(value: unknown, media: MediaDims = NO_MEDIA_DIMS): ReactNode {
+export function renderRichtext(value: unknown, media?: MediaDims): ReactNode {
   const doc = toDoc(value);
   if (isEmptyDoc(doc)) return null;
   return renderNodes(doc.content, "rt", media);

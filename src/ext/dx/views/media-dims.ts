@@ -134,7 +134,7 @@ export function collectUnnamedImageKeys(
 }
 
 /** 內文圖片的 src → 媒體庫的 key;不是站內檔案是 null。 */
-export function richtextImageKey(src: unknown): string | null {
+function richtextImageKey(src: unknown): string | null {
   const key = richtextImageSrc(src)?.slice("/api/files/".length);
   return key && isMediaKey(key) ? key : null;
 }

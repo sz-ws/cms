@@ -60,8 +60,13 @@
     facet in parallel with all user ids; a facet that throws, times out (3 s) or returns something
     that is not an object is logged and left out, and invalid values or links are dropped one by
     one. Only people who can open the member list see facets. Requires coreApi `^1.60.0`.
-  - `agent-tools-media.ts` (1.60.0): `core.media.list` (read) and `core.media.upload` (write,
-    from a public URL or base64) — stores through `lib/media-upload.ts`, same as the admin uploader.
+  - `agent-tools.ts`: the agent tool contract and registry. A write tool sets `risk` ("draft" = visitors
+    can't see it and it can be undone, "live" = visitors can see it, "sensitive" = deletes, money, access,
+    email, scripts), as a value or a function that reads the current data. A write without one counts as
+    sensitive.
+  - `agent-tools-media.ts` (1.60.0): `core.media.list` (read), `core.media.upload` (write,
+    from a public URL or base64) — stores through `lib/media-upload.ts`, same as the admin uploader —
+    and `core.media.set_alt` (write, up to 20 pictures).
   - `agent-guide.ts` (1.60.0): the guide for AI — orientation plus recipes built from what is
     enabled, each extension's `agentGuide`, then the owner's `core.ai.notes`. Appended to the
     assistant's system prompt and sent as MCP `initialize` instructions.

@@ -5,6 +5,8 @@
 - `field-values.ts`: shared toFieldValue/buildFieldValue — used by both top-level and nested fields (group/repeater/blocks).
 - `types.ts`: FieldComponentProps contract.
 - `richtext-schema.ts`: Tiptap doc validator + plain-text extractor.
+- `richtext-markdown.ts`: rich text ↔ Markdown, for the agent tools. Every node and mark the editor allows
+  must survive a round trip (test/richtext-markdown.test.ts); a new node or mark needs a rule there.
 - `ExtraFieldsPanel.tsx`: the admin's additional fields (`data.extra`, lib/extra-fields.ts)
   drawn with the leaf components above; shared by FormView and custom layouts (blog).
 - Adding a new field type:
