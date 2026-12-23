@@ -11,3 +11,8 @@ export const ORDER_STATUS_PILL: Record<OrderStatus, string> = {
   cancelled: PILL_RED,
   refunded: PILL_RED,
 };
+
+/** 這筆訂單是不是用匯款付的:付款方式是店家的匯款方式(可以是幾個 —— 換過匯款方式的店,之前的訂單也算)。 */
+export function paidByTransfer(transfer: string | readonly string[] | undefined, provider: string): boolean {
+  return typeof transfer === "string" ? transfer === provider : (transfer ?? []).includes(provider);
+}

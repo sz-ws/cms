@@ -95,6 +95,17 @@ export function setQty(productId: string, qty: number): void {
   writeCart(next);
 }
 
+/** 名稱與單價換成伺服器剛說的(結帳時發現改過價);件數、順序不動。 */
+export function repriceCart(lines: readonly Pick<CartItem, "productId" | "name" | "unitPrice">[]): void {
+  const byId = new Map(lines.map((line) => [line.productId, line]));
+  writeCart(
+    readCart().map((item) => {
+      const line = byId.get(item.productId);
+      return line ? { ...item, name: line.name, unitPrice: line.unitPrice } : item;
+    }),
+  );
+}
+
 /** 整車換成這些(購物車連結)。瀏覽器不讓存時會丟錯,呼叫端自己說。 */
 export function replaceCart(items: readonly CartItem[]): void {
   writeCart(items.map((item) => ({ ...item, qty: Math.min(item.qty, 99) })));
@@ -134,6 +145,27 @@ export function forgetLeftCheckout(): void {
     sessionStorage.removeItem(LEFT_KEY);
   } catch {
     // 同上。
+  }
+}
+
+// 剛成立的匯款訂單(sessionStorage,這個分頁)。手機切到銀行 App 再回來,瀏覽器常把分頁重新載入;購物車已經清空,
+// 沒記著的話客人只看到「購物車是空的」,收款帳號與回報匯款都不見了。關掉分頁就沒有,下一筆訂單會蓋掉它。
+const PLACED_KEY = "shop.checkout.placed";
+
+export function rememberPlacedOrder(order: object): void {
+  try {
+    sessionStorage.setItem(PLACED_KEY, JSON.stringify(order));
+  } catch {
+    // 無痕視窗、儲存被擋:照以前,重新整理就沒有了。
+  }
+}
+
+/** 原樣讀回來;形狀由用的人檢查(checkout-request.ts 的 parsePlacedOrder)。 */
+export function placedOrder(): unknown {
+  try {
+    return JSON.parse(sessionStorage.getItem(PLACED_KEY) ?? "null");
+  } catch {
+    return null;
   }
 }
 

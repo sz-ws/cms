@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { getSetting } from "@/lib/settings";
 import { canEditCurrentPage } from "@/lib/access-guards";
 import {
   TransferVerifyQueue,
@@ -7,7 +6,7 @@ import {
   loadOrders,
 } from "@/ext/commerce-kit/admin";
 import { reportSubject } from "@/ext/payment-kit/report-spec";
-import { loadTransferReportSpec } from "./shop-providers";
+import { loadTransferProviders, loadTransferReportSpec } from "./shop-providers";
 
 // 商店 adminPage:對帳佇列 —— 匯款的人工閘口(人工轉帳查不到帳,到帳只有
 // 店家看得到,所以狀態切換是人工一級公民)。兩區:
@@ -24,14 +23,14 @@ const ORDERS_TABLE = "ext_shop_orders";
 const PAGE_SIZE = 50;
 
 /** 網址上的頁碼 → 1..最後一頁(處理掉幾筆之後頁數變少,也不會停在空的一頁)。 */
-function currentPage(raw: string | undefined, total: number): { page: number; pages: number } {
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+export function currentPage(raw: string | undefined, total: number, size = PAGE_SIZE): { page: number; pages: number } {
+  const pages = Math.max(1, Math.ceil(total / size));
   const asked = /^\d{1,6}$/.test(raw ?? "") ? Number(raw) : 1;
   return { page: Math.min(Math.max(asked, 1), pages), pages };
 }
 
-/** 一頁裝得下就不畫。 */
-function QueuePager({ label, total, page, pages, href }: {
+/** 一頁裝得下就不畫。訂單頁也用這一個。 */
+export function QueuePager({ label, total, page, pages, href }: {
   label: string;
   total: number;
   page: number;
@@ -50,9 +49,9 @@ function QueuePager({ label, total, page, pages, href }: {
 }
 
 export async function ShopVerifyPage({ searchParams = {} }: { searchParams?: Record<string, string> } = {}) {
-  const transferProvider = (await getSetting<string>("ext.shop.transferProvider", "")).trim();
+  const transferProviders = await loadTransferProviders();
   const reportedFilter = { status: "awaiting_verify" } as const;
-  const waitingFilter = { status: "pending_payment", provider: transferProvider } as const;
+  const waitingFilter = { status: "pending_payment", provider: transferProviders } as const;
   const [reportedTotal, waitingTotal, canEdit, spec] = await Promise.all([
     loadOrderCount(ORDERS_TABLE, reportedFilter),
     loadOrderCount(ORDERS_TABLE, waitingFilter),

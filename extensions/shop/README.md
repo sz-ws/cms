@@ -132,6 +132,11 @@ core 看這一欄決定一筆訂單歸誰:
 | 取消了、退款了 | 409 `order_closed`;結帳頁換一個編號再送一次 |
 | 內容和當時不同 | 409 `request_used`,不帶那筆訂單的任何資料;結帳頁換一個編號再送一次 |
 
+商店自己的結帳還收選填的 `expectedTotal`(結帳頁上寫的合計):和伺服器算的不一樣就回 409 `total_changed`,帶新的
+`lines` 與 `amounts`,不成立訂單;結帳頁換上新的價格、請客人再按一次。沒帶就不比。接手的插件收不到這個欄位。
+
+匯款訂單成立之後,付款指示記在這個分頁(sessionStorage `shop.checkout.placed`):重新載入結帳頁還看得到帳號與回報表單。
+
 接手的插件可以有更嚴的限制(例如必填電話),它回的中文句子接在「結帳失敗：」後面顯示。
 
 ## 結帳欄位(`commerce:checkout-fields`,core 1.63.0)
@@ -180,6 +185,8 @@ core 看這一欄決定一筆訂單歸誰:
 | `invalid_input` | 400 | 欄位缺漏或格式不對 |
 | `unknown_product` / `unpriced_product` | 422 | 商品下架或沒有價格(帶 `productId`) |
 | `invalid_shipping` / `promo_invalid` / `method_not_enabled` / `invalid_total` | 422 | 配送、優惠碼(帶 `reason`)、付款方式、金額不成立 |
+| `invalid_region` | 422 | 選的配送方式有看地區的運費規則,地區沒帶、或不在運費設定的地區裡 |
+| `total_changed` | 409 | 帶來的 `expectedTotal` 和現在算的合計不同(帶 `lines`、`amounts`),沒有成立訂單 |
 | `field_invalid` | 422 | 結帳欄位不過(帶 `field`、`code`、`message`) |
 | `not_configured` 等 session 錯誤 | 422 | 付款 provider 建立 session 失敗,body 即 session(`ok:false`) |
 | `not_available` | 503 | 付款 provider 不在 registry |
@@ -212,7 +219,10 @@ core 看這一欄決定一筆訂單歸誰:
 付款成立、訂單卻沒跟著改成已付款(處理通知的那一次失敗)會自己補上:金流再通知一次時,或每半小時對一次的 job
 (`payment-sweep`,看最近 7 天內成立、還沒付款或已取消的最新 50 筆)。
 
-對帳頁(`/admin/ext/shop/verify`)的「等待匯款」只列匯款方式的訂單;兩區各自 50 筆一頁。
+對帳頁(`/admin/ext/shop/verify`)的「等待匯款」只列匯款方式的訂單(現在設定的
+`transferProvider`,加上每一個啟用中的人工收款方式:換過匯款方式,之前的訂單照樣在這裡、也核得了帳;
+設定清空時還列著,但要先選好匯款方式才能核可);兩區各自
+50 筆一頁。訂單頁 100 筆一頁(`?page=`)。
 
 ### 訂單明細與出貨單(0.15.0)
 

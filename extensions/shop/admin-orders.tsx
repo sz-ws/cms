@@ -11,6 +11,7 @@ import {
   ORDER_STATUS_LABEL,
   CommerceOrdersTable,
   loadFullyReturned,
+  loadOrderCount,
   loadOrders,
   loadStatusCounts,
 } from "@/ext/commerce-kit/admin";
@@ -21,8 +22,9 @@ import { OrderPacking } from "@/ext/commerce-kit/OrderPacking";
 import { PACK_PARAM, packBatch, parsePackParam } from "@/ext/commerce-kit/packing";
 import { OPEN_PARAM, hasRecordSearch, parseRecordSearch, recordSearchParams } from "@/ext/record-search";
 import { AdminPageTitle } from "@/components/admin/admin-titles";
+import { QueuePager, currentPage } from "./admin-verify";
 import { SHOP_RETURNS } from "./returns-config";
-import { loadCheckoutFieldLabels, loadCheckoutFields, loadTransferReportSpec } from "./shop-providers";
+import { loadCheckoutFieldLabels, loadCheckoutFields, loadTransferProviders, loadTransferReportSpec } from "./shop-providers";
 
 // 商店 adminPage:訂單一覽(狀態 filter pills + 動作)。積木全部來自
 // @/ext/commerce-kit/admin,本檔只剩組裝。搜尋框在頂欄(index.ts 的 search 宣告),
@@ -36,6 +38,8 @@ import { loadCheckoutFieldLabels, loadCheckoutFields, loadTransferReportSpec } f
 
 const ORDERS_TABLE = "ext_shop_orders";
 const ORDERS_PAGE = "/admin/ext/shop";
+/** 一頁幾筆。更多的在下一頁(?page=):等最久的訂單在最後面,列不到就會漏寄。 */
+const PAGE_SIZE = 100;
 
 /** ?pack=:勾選的訂單的出貨單與合併的揀貨清單。 */
 async function PackingPage({ orderNos }: { orderNos: string[] }) {
@@ -65,10 +69,13 @@ export async function ShopOrdersPage({
   const raw = searchParams.status ?? "";
   const status = isOrderStatus(raw) ? raw : undefined;
   const search = parseRecordSearch(new URLSearchParams(searchParams));
-  const [orders, counts, transferProvider, canEdit, levels, metaLabels, reportSpec, issues] = await Promise.all([
-    loadOrders(ORDERS_TABLE, { status, limit: 100, search }),
+  const searching = hasRecordSearch(search);
+  const asked = currentPage(searchParams.page, Number.MAX_SAFE_INTEGER, PAGE_SIZE).page;
+  const load = (page: number) => loadOrders(ORDERS_TABLE, { status, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, search });
+  const [askedOrders, counts, transferProviders, canEdit, levels, metaLabels, reportSpec, issues] = await Promise.all([
+    load(asked),
     loadStatusCounts(ORDERS_TABLE),
-    getSetting<string>("ext.shop.transferProvider", ""),
+    loadTransferProviders(),
     canEditCurrentPage(),
     adminPageLevels(user, { verify: "shop/verify", returns: "shop/returns" }),
     // 0.9.0:結帳欄位的名稱(插件宣告的;訂單上的值在 meta)。
@@ -77,17 +84,25 @@ export async function ShopOrdersPage({
     // 0.15.0:錢和訂單對不上的(取消後才付款、重複付款…),不管目前的篩選都列在最上面。
     loadPaymentIssues(ORDERS_TABLE),
   ]);
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  // 符合的有幾筆:沒有搜尋時就是各狀態的筆數;有搜尋、而且可能不只一頁,才另外算一次。
+  const matching = !searching
+    ? (status ? (counts[status] ?? 0) : total)
+    : asked === 1 && askedOrders.length < PAGE_SIZE
+      ? askedOrders.length
+      : await loadOrderCount(ORDERS_TABLE, { status, search });
+  const current = currentPage(String(asked), matching, PAGE_SIZE);
+  const orders = current.page === asked ? askedOrders : await load(current.page);
   // 網址要打開的那一張不在這一頁列出的訂單裡(⌘K 找到較舊的):另外載入它。
   const openNo = String(searchParams[OPEN_PARAM] ?? "").trim().slice(0, 60);
   const [linked = null] = openNo && !orders.some((o) => o.orderNo === openNo) ? await loadOrders(ORDERS_TABLE, { orderNos: [openNo] }) : [];
   const canCreateReturn = levels.returns === "edit";
   const returned = canCreateReturn ? await loadFullyReturned(SHOP_RETURNS, orders) : [];
-  const total = Object.values(counts).reduce((a, b) => a + b, 0);
-  const searching = hasRecordSearch(search);
   // 狀態 pill 切換時保留搜尋條件(數字仍是全部訂單的各狀態筆數)。
-  const withSearch = (next: string) => {
+  const withSearch = (next: string, page = 1) => {
     const params = recordSearchParams(search);
     if (next) params.set("status", next);
+    if (page > 1) params.set("page", String(page));
     const query = params.toString();
     return query ? `${ORDERS_PAGE}?${query}` : ORDERS_PAGE;
   };
@@ -138,25 +153,27 @@ export async function ShopOrdersPage({
       <section className={CARD}>
         {searching ? (
           <p className="mb-3 text-[12.5px] text-black/45">
-            符合搜尋條件 {orders.length} 筆{orders.length >= 100 ? "（只列最新 100 筆）" : ""}
+            符合搜尋條件 {matching} 筆
           </p>
         ) : null}
         <OrderDesk
           orders={orders}
           linked={linked}
           ordersPage={ORDERS_PAGE}
-          labels={{ meta: metaLabels, reference: reportSpec.reference.label, transferProvider: transferProvider.trim() || undefined }}
+          labels={{ meta: metaLabels, reference: reportSpec.reference.label, transferProvider: transferProviders }}
         >
           <CommerceOrdersTable
             orders={orders}
             actionsEndpoint={canEdit ? "/api/ext/shop" : undefined}
-            transferProvider={transferProvider.trim() || undefined}
+            transferProvider={transferProviders}
             returnsPage={canCreateReturn ? "/admin/ext/shop/returns" : undefined}
             returned={returned}
             metaLabels={metaLabels}
             packing
+            emptyText={total > 0 ? "沒有符合的訂單。" : undefined}
           />
         </OrderDesk>
+        <QueuePager label="訂單分頁" total={matching} {...current} href={(page) => withSearch(status ?? "", page)} />
       </section>
     </div>
   );

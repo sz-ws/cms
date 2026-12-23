@@ -1973,4 +1973,8 @@
 // per-request settings stamp are only counted again after a write. Code that deletes `contents` rows itself calls
 // `totalsChanged(type)`; code that deletes `settings` rows runs `SETTINGS_REMOVED_SQL`; without that, others see the
 // change within 5 minutes and 1 minute. Migration 0034 adds four indexes.
+// Unversioned (2026-12-23): checkout accepts an optional `expectedTotal` (409 `total_changed` with `lines` and `amounts`)
+// and requires a listed region when the chosen shipping method has region rules (422 `invalid_region`). Confirming a
+// transfer uses the order's own manual provider. `listOrders({ provider })` and `CommerceOrdersTable.transferProvider`
+// accept several ids; `CommerceOrdersTable` accepts `emptyText`.
 export const CORE_API_VERSION = "2.3.0";
