@@ -25,7 +25,7 @@
 // 構造時必須同步加進該清單 —— 清單就是「哪些東西 schema.ts 描述不了」的帳本。
 import { beforeAll, describe, expect, it } from "vitest";
 import { env } from "cloudflare:test";
-import { is, getTableName } from "drizzle-orm";
+import { is, getTableName, type SQL } from "drizzle-orm";
 import { getTableConfig, SQLiteTable, SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import type { SQLiteColumn, Index } from "drizzle-orm/sqlite-core";
 import * as schema from "@/lib/schema";
@@ -291,18 +291,22 @@ describe("migration parity — migrations/ 與 schema.ts 說的是同一個資�
       // `<table>_<col>_unique` 的顯式 CREATE UNIQUE INDEX,如 users_email_unique)。
       const expected = new Map<
         string,
-        { unique: boolean; columns: string[]; where: string | undefined }
+        { unique: boolean; columns: (string | null)[]; expressions: string[]; where: string | undefined }
       >();
       for (const idx of indexConfigs(table)) {
+        // 運算式欄位(0034 的 contents_feed):PRAGMA 只回 null,內容另外拿 DDL 來比(下面)。
         const cols = idx.columns.map((c) => {
           const name = (c as SQLiteColumn).name;
-          if (typeof name !== "string")
-            throw new Error(`${idx.name}:SQL expression 欄位,需擴充比對器`);
-          return name;
+          return typeof name === "string" ? name : null;
         });
         expected.set(idx.name, {
           unique: idx.unique,
           columns: cols,
+          expressions: idx.columns.flatMap((c) =>
+            typeof (c as SQLiteColumn).name === "string"
+              ? []
+              : [normalizePredicate(dialect.sqlToQuery((c as SQL).inlineParams()).sql, cfg.name)],
+          ),
           where: idx.where
             ? normalizePredicate(
                 dialect.sqlToQuery(idx.where.inlineParams()).sql,
@@ -316,6 +320,7 @@ describe("migration parity — migrations/ 與 schema.ts 說的是同一個資�
           expected.set(col.uniqueName ?? `${cfg.name}_${col.name}_unique`, {
             unique: true,
             columns: [col.name],
+            expressions: [],
             where: undefined,
           });
       }
@@ -353,7 +358,7 @@ describe("migration parity — migrations/ 與 schema.ts 說的是同一個資�
         const cols = (
           await db().prepare(`PRAGMA index_info('${idx.name}')`).all<{
             seqno: number;
-            name: string;
+            name: string | null;
           }>()
         ).results
           .sort((a, b) => a.seqno - b.seqno)
@@ -361,6 +366,10 @@ describe("migration parity — migrations/ 與 schema.ts 說的是同一個資�
         // 只比欄位與順序,不比排序方向(agent_audit_at_desc / storage_history_at_desc
         // 的 DESC 在 index_info 看不到,而本版 drizzle 也宣告不了 —— schema.ts 註明)。
         expect(cols, `${idx.name} 欄位`).toEqual(want.columns);
+        const ddl = normalizePredicate(ddlByName.get(idx.name) ?? "", cfg.name);
+        for (const expression of want.expressions) {
+          expect(ddl, `${idx.name} 運算式(migration 與 schema.ts 必須一字不差)`).toContain(`,${expression})`);
+        }
       }
     });
   }
