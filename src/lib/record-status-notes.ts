@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "./db";
 import { recordStatusNotes } from "./schema";
 import { isStatusSetRef, STATUS_KEY_RE } from "@/ext/record-status";
@@ -37,10 +37,16 @@ export async function getStatusNotes(statusSet: string, recordIds: readonly stri
   if (!isStatusSetRef(statusSet)) throw new StatusNoteError("invalid status set");
   const ids = [...new Set(recordIds)].filter((id) => id && id.length <= MAX_RECORD_ID).slice(0, MAX_BATCH);
   if (ids.length === 0) return {};
+  // 整批 id 當一個 JSON 參數送:D1 一句最多綁 100 個值,一個 id 一個參數的話 100 筆就炸。
   const rows = await db()
     .select()
     .from(recordStatusNotes)
-    .where(and(eq(recordStatusNotes.statusSet, statusSet), inArray(recordStatusNotes.recordId, ids)));
+    .where(
+      and(
+        eq(recordStatusNotes.statusSet, statusSet),
+        sql`${recordStatusNotes.recordId} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+      ),
+    );
   const out: StatusNotes = {};
   for (const row of rows) {
     out[row.recordId] = {

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { Clock, Search, X } from "lucide-react";
+import { confirmLeave } from "@/ext/dx/views/leave-guard";
 import { cn } from "@/lib/utils";
 import { useImeGuard } from "@/lib/ime";
 import { DotmSquare5 } from "@/components/ui/dotm-square-5";
@@ -127,7 +128,7 @@ export function SearchPalette() {
   }
 
   function go(hit: SearchHit) {
-    if (!hit.editHref) return;
+    if (!hit.editHref || !confirmLeave()) return;
     setRecent(pushRecent(q.trim()));
     close();
     router.push(hit.editHref);

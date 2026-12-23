@@ -12,6 +12,12 @@
   - `FormViewPage` + `FormView` (admin create/edit; ALSO used for public `view:"form"` via `mode:"public"`).
     `StatusToggle` + `PublishScheduleControl` are the publish controls; custom layouts
     (extensions/blog/layout.tsx) reuse them so publishing works the same everywhere.
+    Both editors run on `use-entry-editing.tsx`: a save carries the version the entry was
+    loaded with (`../edit-conflict.ts`; `EditConflictDialog` when someone saved first),
+    unsaved text is kept on this device and offered back (`local-draft.ts`, cleared after a
+    save and on sign-out), and leaving with unsaved changes asks first (`leave-guard.ts`).
+    `enter-submit.ts`: Enter in an input does not save. `AdminFormSurface` re-mounts the form
+    when the page brings a newer entry and nothing is unsaved.
   - `ListView` (public list).
   - `DetailView` (public detail). `forwardOrNotFound()` replaces `notFound()` for a slug with
     no published entry: 307 to the entry's present address, else 404. Overrides use it too.

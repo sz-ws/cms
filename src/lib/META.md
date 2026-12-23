@@ -35,7 +35,8 @@
 - `write-origin.ts`: who is writing (AsyncLocalStorage). Opened only by `invokeAgentTool`;
   no scope means a person, or a job.
 - `forwarding-address.ts`: a slug an entry was published under → its present slug.
-- `rate-limit.ts`: shared `hitRateLimit` (D1 KV-style table).
+- `rate-limit.ts`: shared `hitRateLimit` (D1 KV-style table). Password sign-in takes an attempt
+  before it checks the password (`takeLoginAttempt`) and gives it back on success.
 - `mcp/` (1.59.0): AI connections — the OAuth 2.1 authorization server behind `/api/mcp`.
   `site.ts` (switch `core.mcp.enabled`, origin, discovery documents, CORS/OAuth responses),
   `clients.ts` (dynamic registration, redirect URI rules), `grants.ts` (connections, codes,

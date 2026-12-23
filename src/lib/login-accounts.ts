@@ -59,13 +59,13 @@ async function upsertLastUsed(identityId: string): Promise<void> {
     .where(eq(userIdentities.id, identityId));
 }
 
-async function insertIdentity(
+function identityInsert(
   userId: string,
   providerId: string,
   sub: string,
   display: string | null,
-): Promise<void> {
-  await db().insert(userIdentities).values({
+) {
+  return db().insert(userIdentities).values({
     id: crypto.randomUUID(),
     userId,
     provider: providerId,
@@ -106,12 +106,15 @@ async function findIdentity(
 }
 
 /**
- * 建立第三方登入的新帳號(role=guest、sentinel 密碼)。Email:IdP 證明過的才用;其他一律是 placeholder
+ * 建立第三方登入的新帳號(role=guest、sentinel 密碼),連同它的身分。兩列在同一個 batch:
+ * 只寫成帳號那一列的話,代用地址是從 sub 算出來的,這個人之後每次登入都撞上自己那列沒人
+ * 認領的帳號,再也進不來。Email:IdP 證明過的才用;其他一律是 placeholder
  * (isPlaceholderEmail 認得的代用地址),也就是「這個帳號沒有留 Email」。
  */
 async function createGuestUser(
   providerId: string,
   claims: LoginClaims,
+  display: string | null,
   fallbackName: string,
 ): Promise<string> {
   const id = crypto.randomUUID();
@@ -124,15 +127,18 @@ async function createGuestUser(
   const email = proven ?? `oauth-${providerId}-${subHex}${PLACEHOLDER_EMAIL_SUFFIX}`;
   const name = claims.name && claims.name.length > 0 ? claims.name : fallbackName;
   const now = Date.now();
-  await db().insert(users).values({
-    id,
-    email,
-    passwordHash: SENTINEL_PASSWORD_HASH,
-    name,
-    role: "guest",
-    createdAt: now,
-    emailVerifiedAt: proven ? now : null,
-  });
+  await db().batch([
+    db().insert(users).values({
+      id,
+      email,
+      passwordHash: SENTINEL_PASSWORD_HASH,
+      name,
+      role: "guest",
+      createdAt: now,
+      emailVerifiedAt: proven ? now : null,
+    }),
+    identityInsert(id, providerId, claims.sub, display),
+  ]);
   return id;
 }
 
@@ -184,13 +190,12 @@ export async function signInWithIdentity(
       const member = existing.role === "guest" && existing.staffRoleId === null;
       const proven = existing.emailVerifiedAt !== null;
       if (!member || !proven) return { ok: false, code: "email_exists" };
-      await insertIdentity(existing.id, providerId, claims.sub, display);
+      await identityInsert(existing.id, providerId, claims.sub, display);
       return { ok: true, userId: existing.id, emailVerified: true };
     }
   }
 
-  const userId = await createGuestUser(providerId, claims, fallbackName);
-  await insertIdentity(userId, providerId, claims.sub, display);
+  const userId = await createGuestUser(providerId, claims, display, fallbackName);
   // 新帳號的 Email 就是 IdP 證明過的那個(有的話);沒有就是沒留 Email,這次登入也就沒證明什麼。
   return { ok: true, userId, emailVerified: vouched !== null };
 }
@@ -208,6 +213,6 @@ export async function linkIdentity(
     await upsertLastUsed(identity.id);
     return "linked";
   }
-  await insertIdentity(userId, providerId, sub, display);
+  await identityInsert(userId, providerId, sub, display);
   return "linked";
 }

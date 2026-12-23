@@ -9,6 +9,7 @@ import type {
   ContentProvider,
   ContentQuery,
   ContentTypeDef,
+  ContentUpdateOptions,
 } from "../capabilities";
 import type { HookBus } from "../hooks";
 import { isTiptapDoc, isValidRichtextDoc, normalizeRichtextImages, stringToDoc } from "./fields/richtext-schema";
@@ -120,6 +121,14 @@ export class ContentValidationError extends Error {
     super(message);
     this.name = "ContentValidationError";
     this.fields = { ...fields };
+  }
+}
+
+/** update() 帶了 expectedUpdatedAt,而那一筆已經被改過;什麼都沒寫。CRUD route 轉為 409。 */
+export class ContentConflictError extends Error {
+  constructor(type: string, id: string) {
+    super(`entry "${id}" in "${type}" changed since it was loaded`);
+    this.name = "ContentConflictError";
   }
 }
 
@@ -657,7 +666,8 @@ export class CoreContentProvider implements ContentProvider {
       translationGroup,
       slug,
       status,
-      publishAt: publishAtRaw ?? null,
+      // 已發佈就沒有排程可言(同 update)。
+      publishAt: status === "published" ? null : (publishAtRaw ?? null),
       data: JSON.stringify(validated),
       createdAt: now,
       updatedAt: now,
@@ -726,10 +736,15 @@ export class CoreContentProvider implements ContentProvider {
     type: string,
     id: string,
     data: Record<string, unknown>,
+    options: ContentUpdateOptions = {},
   ): Promise<ContentEntry> {
     const existing = await this.get(type, id);
     if (!existing) {
       throw new ContentValidationError(`entry "${id}" not found in "${type}"`);
+    }
+    const expected = options.expectedUpdatedAt;
+    if (expected !== undefined && expected !== existing.updatedAt) {
+      throw new ContentConflictError(type, id);
     }
     const def = this.defOf(type);
     // Phase E §11: same fail-loud contract as create() above.
@@ -752,7 +767,8 @@ export class CoreContentProvider implements ContentProvider {
     // merge:保留既有 data,套用送入的欄位(§2.4 unknown key 保留)。
     const merged = withoutRowKeys({ ...existing.data, ...data });
     const validated = validateData(def, merged);
-    const now = Date.now();
+    // updatedAt 同時是版本號(expectedUpdatedAt):同一毫秒的兩次寫入也要不一樣。
+    const now = Math.max(Date.now(), existing.updatedAt + 1);
 
     const locale = existing.locale ?? DEFAULT_CONTENT_LOCALE;
     const rawSlug = this.deriveSlug(def, merged);
@@ -776,6 +792,13 @@ export class CoreContentProvider implements ContentProvider {
           ? "draft"
           : existing.status;
 
+    // 手動發佈就清掉排程,不管 body 有沒有帶(列表的批次列只送 status);下架時沒說新的排程
+    // 也清 —— 以前留在已發佈那一列上的舊排程,會讓剛下架的文章時間一到又自己上線。
+    const publishAtNext =
+      status === "published" || (existing.status === "published" && publishAtRaw === undefined)
+        ? null
+        : publishAtRaw;
+
     const setValues: {
       slug: string | null;
       status: string;
@@ -788,22 +811,33 @@ export class CoreContentProvider implements ContentProvider {
       data: JSON.stringify(validated),
       updatedAt: now,
     };
-    // 未帶 publishAt key → 不動 column(保留既有排程 / NULL)。
-    if (publishAtRaw !== undefined) setValues.publishAt = publishAtRaw;
+    // 未帶 publishAt key 的草稿 → 不動 column(保留既有排程 / NULL)。
+    if (publishAtNext !== undefined) setValues.publishAt = publishAtNext;
 
     // 版本快照要記「這次寫入之後」的完整 row 狀態,但 publishAt 是 row 欄位、不在
     // ContentEntry 上;本次未帶該 key 時得先把既有值讀出來才知道快照該存什麼。
     // 只有在版本歷史啟用時才多這一次讀取(keep=0 → 完全不查)。
     const keep = await revisionKeep();
-    let effectivePublishAt: number | null = publishAtRaw ?? null;
-    if (keep > 0 && publishAtRaw === undefined) {
+    let effectivePublishAt: number | null = publishAtNext ?? null;
+    if (keep > 0 && publishAtNext === undefined) {
       effectivePublishAt = await getContentPublishAt(id);
     }
 
-    await this.conn()
+    // 版本比對也寫進 WHERE:上面讀完到這裡之間別人存了,這一句就一列都不動。
+    const written = await this.conn()
       .update(contents)
       .set(setValues)
-      .where(and(eq(contents.type, type), eq(contents.id, id)));
+      .where(
+        and(
+          eq(contents.type, type),
+          eq(contents.id, id),
+          expected === undefined ? undefined : eq(contents.updatedAt, expected),
+        ),
+      )
+      .returning({ id: contents.id });
+    if (expected !== undefined && written.length === 0) {
+      throw new ContentConflictError(type, id);
+    }
 
     const entry: ContentEntry = {
       ...existing,

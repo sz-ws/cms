@@ -240,6 +240,14 @@ export interface ContentQuery {
   perPage?: number; // 上限 100
 }
 
+export interface ContentUpdateOptions {
+  /**
+   * 呼叫端手上那一份的 `updatedAt`。跟資料庫裡的對不上(別人先存了)→ 不寫,丟
+   * ContentConflictError(dx/content-provider.ts)。省略 = 不檢查,直接套用。
+   */
+  expectedUpdatedAt?: number;
+}
+
 export interface ContentProvider {
   ensureType(def: ContentTypeDef): Promise<void>;
   create(type: string, data: Record<string, unknown>): Promise<ContentEntry>;
@@ -257,6 +265,8 @@ export interface ContentProvider {
     type: string,
     id: string,
     data: Record<string, unknown>,
+    /** 選填;不認得它的 provider 照舊直接寫入。 */
+    options?: ContentUpdateOptions,
   ): Promise<ContentEntry>;
   delete(type: string, id: string): Promise<void>;
   query(
