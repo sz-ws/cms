@@ -2,6 +2,7 @@ import { Fragment, type ReactNode } from "react";
 import type { JSONContent } from "@tiptap/core";
 import { toDoc, isEmptyDoc, richtextImageSrc } from "../fields/richtext-schema";
 import { buildSrcSet } from "@/lib/image-variants";
+import type { MediaDims } from "./media-dims";
 
 // C.5b §3: SAFE public rendering of richtext Tiptap JSON.
 //
@@ -12,26 +13,52 @@ import { buildSrcSet } from "@/lib/image-variants";
 // ignored. Text content is rendered as plain React text (auto-escaped by React),
 // so no markup can be injected via the stored JSON.
 //
-// Links: only http(s)/mailto hrefs are honoured; anything else (javascript:,
-// data:, relative) is rendered as plain text with no href. rel/target are
-// forced. Images: src must resolve to our own /api/files/<key> path — any other
+// Links: http(s)/mailto and site-relative paths ("/blog/x") are honoured;
+// anything else (javascript:, data:, "//host", "/\host") is rendered as plain
+// text with no href. Links that leave the site get a forced rel/target; links
+// inside it (relative, or on one of the site's own origins) are ordinary links.
+// Images: src must resolve to our own /api/files/<key> path — any other
 // src is dropped (no arbitrary remote/tracking images, no data: URIs).
 
 const ALLOWED_LINK_PROTO = /^(https?:|mailto:)/i;
 const FILES_PREFIX = "/api/files/";
 const ALLOWED_IMG_SRC = /^\/api\/files\/[^\s"'<>]+$/;
 
+const EXTERNAL_LINK = { rel: "noopener noreferrer nofollow", target: "_blank" } as const;
+
 type Mark = { type?: string; attrs?: Record<string, unknown> };
 
-/** True when href is a safe, absolute http(s)/mailto URL. */
-function safeHref(href: unknown): string | null {
+/**
+ * "/path" on this site. Browsers drop tabs and newlines from an href and read
+ * "\\" as "/", so either one could turn "/x" into "//host"; both are refused
+ * anywhere in the value, along with other control characters and spaces.
+ */
+function isSitePathHref(href: string): boolean {
+  return href.startsWith("/") && !href.startsWith("//") && !/[\s\\\u0000-\u001f\u007f]/.test(href);
+}
+
+/** The href to print and whether it stays on this site; null when it is unsafe. */
+function safeLink(href: unknown, origins: readonly string[]): { href: string; internal: boolean } | null {
   if (typeof href !== "string") return null;
   const trimmed = href.trim();
-  return ALLOWED_LINK_PROTO.test(trimmed) ? trimmed : null;
+  if (isSitePathHref(trimmed)) return { href: trimmed, internal: true };
+  if (!ALLOWED_LINK_PROTO.test(trimmed)) return null;
+  try {
+    return { href: trimmed, internal: origins.includes(new URL(trimmed).origin) };
+  } catch {
+    return { href: trimmed, internal: false };
+  }
+}
+
+export interface RichtextRenderOptions {
+  /** This site's own origins (lib/site-origins.ts `siteOrigins()`); links to them are ordinary links. */
+  origins?: readonly string[];
+  /** Native image sizes by storage key (media-dims.ts), so the page keeps room for each image. */
+  dims?: MediaDims;
 }
 
 /** Wrap a text run in its allowed marks (bold/italic/strike/code/link). */
-function applyMarks(text: string, marks: Mark[] | undefined, keyBase: string): ReactNode {
+function applyMarks(text: string, marks: Mark[] | undefined, keyBase: string, opts: RichtextRenderOptions): ReactNode {
   if (!marks || marks.length === 0) return text;
   return marks.reduce<ReactNode>((acc, mark, i) => {
     const k = `${keyBase}-m${i}`;
@@ -45,10 +72,10 @@ function applyMarks(text: string, marks: Mark[] | undefined, keyBase: string): R
       case "code":
         return <code key={k}>{acc}</code>;
       case "link": {
-        const href = safeHref(mark.attrs?.href);
-        if (!href) return acc; // unsafe href → plain text, no anchor
+        const link = safeLink(mark.attrs?.href, opts.origins ?? []);
+        if (!link) return acc; // unsafe href → plain text, no anchor
         return (
-          <a key={k} href={href} rel="noopener noreferrer nofollow" target="_blank">
+          <a key={k} href={link.href} {...(link.internal ? {} : EXTERNAL_LINK)}>
             {acc}
           </a>
         );
@@ -59,13 +86,13 @@ function applyMarks(text: string, marks: Mark[] | undefined, keyBase: string): R
   }, text);
 }
 
-function renderInline(nodes: JSONContent[] | undefined, keyBase: string): ReactNode {
+function renderInline(nodes: JSONContent[] | undefined, keyBase: string, opts: RichtextRenderOptions): ReactNode {
   if (!nodes) return null;
   return nodes.map((node, i) => {
     const k = `${keyBase}-i${i}`;
     if (node.type === "text") {
       return (
-        <Fragment key={k}>{applyMarks(node.text ?? "", node.marks as Mark[], k)}</Fragment>
+        <Fragment key={k}>{applyMarks(node.text ?? "", node.marks as Mark[], k, opts)}</Fragment>
       );
     }
     if (node.type === "hardBreak") return <br key={k} />;
@@ -73,26 +100,26 @@ function renderInline(nodes: JSONContent[] | undefined, keyBase: string): ReactN
   });
 }
 
-function renderBlock(node: JSONContent, key: string): ReactNode {
+function renderBlock(node: JSONContent, key: string, opts: RichtextRenderOptions): ReactNode {
   switch (node.type) {
     case "paragraph":
-      return <p key={key}>{renderInline(node.content, key)}</p>;
+      return <p key={key}>{renderInline(node.content, key, opts)}</p>;
     case "heading": {
       const level = Number(node.attrs?.level);
-      const inner = renderInline(node.content, key);
+      const inner = renderInline(node.content, key, opts);
       // Only h2/h3 exist in our schema (h1 is the page title).
       return level === 3 ? <h3 key={key}>{inner}</h3> : <h2 key={key}>{inner}</h2>;
     }
     case "bulletList":
-      return <ul key={key}>{renderList(node.content, key)}</ul>;
+      return <ul key={key}>{renderList(node.content, key, opts)}</ul>;
     case "orderedList":
-      return <ol key={key}>{renderList(node.content, key)}</ol>;
+      return <ol key={key}>{renderList(node.content, key, opts)}</ol>;
     case "blockquote":
-      return <blockquote key={key}>{renderNodes(node.content, key)}</blockquote>;
+      return <blockquote key={key}>{renderNodes(node.content, key, opts)}</blockquote>;
     case "codeBlock":
       return (
         <pre key={key}>
-          <code>{renderInline(node.content, key)}</code>
+          <code>{renderInline(node.content, key, opts)}</code>
         </pre>
       );
     case "horizontalRule":
@@ -112,21 +139,22 @@ function renderBlock(node: JSONContent, key: string): ReactNode {
       )
         return null;
       const alt = typeof node.attrs?.alt === "string" ? node.attrs.alt : "";
-      // 內嵌圖只補 srcset,不補 width/height:編輯器插入的張數不設限,為每張各問
-      // 一次 R2 metadata 的成本與收益不成比例(見 views/media-dims.ts 檔頭)。
-      // CLS 由 max-w-full 的文章版型承擔。srcSet 為 undefined(gif/svg 等不可轉換
-      // 型別)時整個屬性不輸出,行為與先前完全一致。
-      const srcSet = buildSrcSet(src.slice(FILES_PREFIX.length), 640);
+      // srcSet 為 undefined(gif/svg 等不可轉換型別)時整個屬性不輸出。width/height 來自檔案的
+      // metadata(呼叫端查好給 dims),瀏覽器先留好位置,圖到了文字不會往下跳;查不到就不放。
+      const imageKey = src.slice(FILES_PREFIX.length);
+      const srcSet = buildSrcSet(imageKey, 640);
+      const dims = opts.dims?.get(imageKey);
       return (
         // eslint-disable-next-line @next/next/no-img-element -- dynamic storage-key source resolved to /api/files/<key>.
         <img
           key={key}
           src={src}
           {...(srcSet ? { srcSet, sizes: "(max-width: 672px) 100vw, 640px" } : {})}
+          {...(dims ? { width: dims.width, height: dims.height } : {})}
           alt={alt}
           loading="lazy"
           decoding="async"
-          className="max-w-full rounded"
+          className={dims ? "h-auto max-w-full rounded" : "max-w-full rounded"}
         />
       );
     }
@@ -135,28 +163,28 @@ function renderBlock(node: JSONContent, key: string): ReactNode {
   }
 }
 
-function renderList(items: JSONContent[] | undefined, keyBase: string): ReactNode {
+function renderList(items: JSONContent[] | undefined, keyBase: string, opts: RichtextRenderOptions): ReactNode {
   if (!items) return null;
   return items.map((item, i) => {
     const k = `${keyBase}-li${i}`;
     if (item.type !== "listItem") return null;
-    return <li key={k}>{renderNodes(item.content, k)}</li>;
+    return <li key={k}>{renderNodes(item.content, k, opts)}</li>;
   });
 }
 
-function renderNodes(nodes: JSONContent[] | undefined, keyBase: string): ReactNode {
+function renderNodes(nodes: JSONContent[] | undefined, keyBase: string, opts: RichtextRenderOptions): ReactNode {
   if (!nodes) return null;
-  return nodes.map((node, i) => renderBlock(node, `${keyBase}-b${i}`));
+  return nodes.map((node, i) => renderBlock(node, `${keyBase}-b${i}`, opts));
 }
 
 /**
  * Render a richtext value (Tiptap doc, legacy string, or undefined) to safe
  * React elements. Returns null for empty content so callers can skip the field.
  */
-export function renderRichtext(value: unknown): ReactNode {
+export function renderRichtext(value: unknown, opts: RichtextRenderOptions = {}): ReactNode {
   const doc = toDoc(value);
   if (isEmptyDoc(doc)) return null;
-  return renderNodes(doc.content, "rt");
+  return renderNodes(doc.content, "rt", opts);
 }
 
 // richtextToPlainText lives in ../fields/richtext-schema (JSX-free) so non-React

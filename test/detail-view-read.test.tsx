@@ -33,6 +33,7 @@ vi.mock("@/lib/datetime-server", () => ({ getSiteTimeZone: async () => "Asia/Tai
 vi.mock("@/ext/dx/relation-resolve", () => ({
   resolveRelations: calls.resolve,
 }));
+vi.mock("@/lib/site-origins", () => ({ siteOrigins: async () => ["https://site.test"] }));
 vi.mock("@/ext/dx/views/media-dims", async (importActual) => {
   const actual = await importActual<typeof import("@/ext/dx/views/media-dims")>();
   return { ...actual, loadMediaDims: async () => new Map() };
