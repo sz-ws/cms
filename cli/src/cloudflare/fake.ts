@@ -46,8 +46,8 @@ export interface FakeCloudflare {
   failReads?: CloudflareError;
   /** Lifecycle rules per bucket. */
   lifecycle?: Record<string, LifecycleRule[]>;
-  /** Answers d1Query: rows for a database id and SQL (default: no rows). */
-  query?: (databaseId: string, sql: string) => Record<string, unknown>[];
+  /** Answers d1Query: rows for a database id and SQL (default: no rows). A test may answer from a real database. */
+  query?: (databaseId: string, sql: string) => Record<string, unknown>[] | Promise<Record<string, unknown>[]>;
   /** Buckets that hold objects. */
   nonEmpty?: string[];
   /** Secret names per version id (versionSecrets); default: the Worker's current secrets. */
@@ -85,7 +85,7 @@ export function fakeCloudflare(overrides: Partial<FakeCloudflare> = {}): FakeClo
 
 function reads(port: FakePort, accountId: string): AccountReads {
   const s = port.state;
-  const read = async <T>(call: string, fn: () => T): Promise<T> => {
+  const read = async <T>(call: string, fn: () => T | Promise<T>): Promise<T> => {
     port.calls.push(`${call} @${accountId}`);
     if (s.failReads) throw s.failReads;
     return fn();

@@ -25,7 +25,7 @@ export interface Permission {
 
 const ACCOUNT: readonly Permission[] = [
   { group: "Workers Scripts Write", scope: "account", neededBy: "deploy (upload, go live, secrets), rollback, secret set/delete, destroy; status and version list read the Worker" },
-  { group: "D1 Write", scope: "account", neededBy: "deploy (create the database, migrations, site URL, first admin), destroy; status and rollback read it" },
+  { group: "D1 Write", scope: "account", neededBy: "deploy (create the database, migrations, site URL, first admin), restore --remote, destroy; status, backup and rollback read it" },
   { group: "Workers R2 Storage Write", scope: "account", neededBy: "deploy (create buckets, the lifecycle rule, the stored-page upload), destroy" },
   { group: "Workers KV Storage Read", scope: "account", neededBy: "status and doctor (a leftover 1.x namespace); Write instead if destroy should delete it" },
   { group: "Account Settings Read", scope: "account", neededBy: "cf and wrangler finding the account (whoami)" },
