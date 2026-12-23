@@ -97,7 +97,8 @@ export default function RichtextEditor({
 
   // Reflect the disabled prop onto the live editor instance.
   useEffect(() => {
-    editor?.setEditable(!disabled);
+    // false:不要當成內容更新。預設會送一次 update,剛打開、一個字都沒改的文章就被算成有未存的變更。
+    editor?.setEditable(!disabled, false);
   }, [editor, disabled]);
 
   const insertImage = useCallback(

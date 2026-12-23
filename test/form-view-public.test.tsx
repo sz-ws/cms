@@ -11,6 +11,8 @@ vi.mock("@/ext/dx/fields/MediaField", () => ({ MediaField: () => null }));
 vi.mock("@/ext/dx/fields/GalleryField", () => ({ GalleryField: () => null }));
 
 import { FormView, inputKindOf } from "../src/ext/dx/views/FormView";
+import { fieldErrorText } from "../src/ext/dx/views/field-errors";
+import { getMessages } from "../src/lib/i18n";
 import type { DeclarativeField } from "../src/ext/dx/manifest";
 
 const fields: DeclarativeField[] = [
@@ -45,6 +47,25 @@ describe("public form markup", () => {
     const admin = renderToStaticMarkup(<FormView extId="contact" typeName="message" fields={fields} locale="zh-Hant" backHref="/admin" />);
     expect(input(admin, "email")).toContain('type="text"');
     expect(input(admin, "email")).not.toMatch(/autocomplete/i);
+  });
+});
+
+describe("admin save bar", () => {
+  const bar = (html: string) => /<div inert=""[^>]*class="([^"]*)"/.exec(html)?.[1];
+
+  it("takes no clicks while it is hidden: it lies over the bottom of the page", () => {
+    const html = renderToStaticMarkup(<FormView extId="news" typeName="item" fields={fields} locale="en" backHref="/admin" />);
+    expect(bar(html)).toContain("opacity-0");
+  });
+});
+
+describe("messages for fields the server rejected", () => {
+  it("never shows the developer's code", () => {
+    for (const locale of ["en", "zh-Hant"] as const) {
+      const m = getMessages(locale);
+      expect(fieldErrorText("required", m)).toBe(m["extForm.public.requiredField"]);
+      expect(fieldErrorText("expected finite number", m)).toBe(m["extForm.error.invalidValue"]);
+    }
   });
 });
 

@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Stepper, StepperItem, StepperList } from "@/components/ui/stepper";
 import { StatusButton } from "@/components/ui/status-button";
 import type { DeclarativeContentType, DeclarativeField } from "../manifest";
+import { fieldErrorText } from "./field-errors";
 import { fieldLabel } from "./field-utils";
 import { ExtLocaleProvider } from "../ext-locale";
 import type { Locale } from "@/lib/i18n/index";
@@ -431,7 +432,7 @@ function FormViewInner(props: FormViewProps) {
     if (kind === "conflict") return setError(m["editConflict.notSaved"]);
     if (kind === "expired") return setExpired(true);
     if (kind === "validation") {
-      setFieldErrors(body?.fields ?? {});
+      setFieldErrors(readable(body?.fields));
       return setError(m["extForm.error.fixHighlighted"]);
     }
     setError(m[kind === "network" ? "extForm.error.network" : "extForm.error.saveFailed"]);
@@ -528,9 +529,7 @@ function FormViewInner(props: FormViewProps) {
         fields?: Record<string, string>;
       } | null;
       if (body?.error === "validation") {
-        showFieldErrors(
-          Object.fromEntries(Object.entries(body.fields ?? {}).map(([key, code]) => [key, fieldErrorText(code)])),
-        );
+        showFieldErrors(readable(body.fields));
       } else if (res.status === 403) {
         setError(m["extForm.error.crossOrigin"]);
       } else if (res.status === 429) {
@@ -549,8 +548,9 @@ function FormViewInner(props: FormViewProps) {
   // first invalid field's control (Tab/keyboard users still land inside the
   // control itself via the browser's native focus-follows-DOM order; this
   // ref just gets it into view).
+  // 送出中欄位是停用的,focus() 不會有作用:等 pending 結束。
   useEffect(() => {
-    if (Object.keys(fieldErrors).length === 0) return;
+    if (pending || Object.keys(fieldErrors).length === 0) return;
     firstErrorRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
     // 先找標成錯的那個控制項:數字欄位的第一個 button 是「減一」,不是欄位本身。
     const input =
@@ -558,8 +558,8 @@ function FormViewInner(props: FormViewProps) {
       firstErrorRef.current?.querySelector<HTMLElement>(
         "input, textarea, select, [contenteditable], button",
       );
-    input?.focus();
-  }, [fieldErrors]);
+    input?.focus({ preventScroll: true });
+  }, [fieldErrors, pending]);
 
   // 送出成功整張表單換成感謝畫面、換步驟時按鈕也可能換掉:焦點不接手就會掉回 <body>,報讀軟體什麼都不唸。
   useEffect(() => {
@@ -571,10 +571,9 @@ function FormViewInner(props: FormViewProps) {
 
   const firstErrorKey = fields.find((f) => fieldErrors[f.key])?.key;
 
-  /** server 回的是代碼(content-provider.ts 的 fail());訪客不該看到英文代碼,後台保留細節。 */
-  function fieldErrorText(code: string): string {
-    if (code === "required") return m["extForm.public.requiredField"];
-    return isPublic ? m["extForm.error.invalidValue"] : code;
+  /** server 回的代碼 → 一句話(field-errors.ts)。 */
+  function readable(errors: Record<string, string> | undefined): Record<string, string> {
+    return Object.fromEntries(Object.entries(errors ?? {}).map(([key, code]) => [key, fieldErrorText(code, m)]));
   }
 
   function missingFields(list: DeclarativeField[]): Record<string, string> {
@@ -806,7 +805,8 @@ function FormViewInner(props: FormViewProps) {
     <form
       onSubmit={onSubmit}
       onKeyDown={stopEnterSubmit}
-      className="grid max-w-3xl grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2"
+      // 儲存列浮在畫面底部:表單下面留出它的高度,最後的「狀態」才捲得出來、按得到(編輯既有的一筆時,下面的版本紀錄已經留了)。
+      className={`grid max-w-3xl grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2 ${showBar && !isEdit ? "pb-28" : ""}`}
     >
       {editing.notice}
       {readOnly && (
@@ -821,6 +821,7 @@ function FormViewInner(props: FormViewProps) {
         setField,
         fieldErrors,
         firstErrorKey,
+        firstErrorRef,
         // 只能檢視:欄位跟送出中一樣停用。
         pending: pending || readOnly,
         props,
@@ -866,7 +867,9 @@ function FormViewInner(props: FormViewProps) {
           </>
         ),
         saveBar: readOnly ? null : (
+          // 收起時整條 inert:只是透明的話,它還是會吃掉畫面底部的點擊(同 SaveBar)。
           <div
+            inert={!showBar}
             className={[
               "pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-4 transition-[opacity,transform] duration-220 ease-out",
               showBar ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0",
@@ -882,6 +885,8 @@ function FormViewInner(props: FormViewProps) {
                         ? m["extForm.admin.saving"]
                         : saved
                           ? m["extForm.admin.saved"]
+                          : error || expired
+                            ? m["extForm.admin.notSaved"]
                           : dirty
                             ? entryStatus === "draft" && publishAt !== null
                               ? m["extForm.admin.readyToSchedule"]
@@ -889,7 +894,10 @@ function FormViewInner(props: FormViewProps) {
                             : m["extForm.admin.upToDate"]}
                     </TextMorph>
                   </span>
-                  <span className="text-[11px] text-black/35 admin:text-ink/35">
+                  <span
+                    role={error || expired ? "alert" : undefined}
+                    className={`text-[11px] ${error || expired ? "text-red-700" : "text-black/35 admin:text-ink/35"}`}
+                  >
                     {(expired ? <SignInAgain m={m} /> : error) ??
                       (saved
                         ? m["extForm.admin.changesApplied"]
@@ -915,6 +923,8 @@ function FormViewInner(props: FormViewProps) {
                   <button
                     type="submit"
                     disabled={pending || !dirty}
+                    // TextMorph 把字拆成一個一個的 span,報讀軟體會唸成「儲 存」。
+                    aria-label={pending ? m["extForm.admin.saving"] : m["extForm.admin.save"]}
                     className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] bg-black admin:bg-ink pr-3 pl-3.5 text-[14px] font-medium text-white transition-[background-color,transform] duration-150 ease-out hover:bg-black/85 admin:hover:bg-ink/85 active:scale-[0.96] focus-visible:shadow-[0_0_0_3px_rgba(0,0,0,0.15)] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <TextMorph respectReducedMotion>
@@ -1024,6 +1034,7 @@ interface RenderAdminFieldsArgs {
   setField: (key: string, value: unknown) => void;
   fieldErrors: Record<string, string>;
   firstErrorKey: string | undefined;
+  firstErrorRef: React.Ref<HTMLDivElement>;
   pending: boolean;
   props: AdminFormViewProps;
   body: React.ReactNode;
@@ -1049,6 +1060,7 @@ function renderAdminFields(args: RenderAdminFieldsArgs) {
     return (
       <div
         key={f.key}
+        ref={f.key === args.firstErrorKey ? args.firstErrorRef : undefined}
         className={`flex min-w-0 flex-col gap-1.5 ${colSpanClass}`}
       >
         {f.type !== "boolean" && (

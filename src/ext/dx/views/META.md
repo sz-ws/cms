@@ -15,14 +15,19 @@
     Both editors run on `use-entry-editing.tsx`: a save carries the version the entry was
     loaded with (`../edit-conflict.ts`; `EditConflictDialog` when someone saved first),
     unsaved text is kept on this device and offered back (`local-draft.ts`, cleared after a
-    save and on sign-out), and leaving with unsaved changes asks first (`leave-guard.ts`).
+    save and on sign-out), and leaving with unsaved changes asks first (`leave-guard.ts`;
+    the settings page and the admin style editor register there too, and one question covers them all).
     `enter-submit.ts`: Enter in an input does not save. `AdminFormSurface` re-mounts the form
     when the page brings a newer entry and nothing is unsaved.
     `PublishCheck` sits under the status in both editors; custom layouts pass it their `build`.
     `StatusBadge` (saved state, with the scheduled time) and `DuplicateButton` are on the page, above
     whichever editor it shows.
     Public mode marks every empty required field at once and moves focus (first error, new step, thank-you
-    heading); server codes are translated by `fieldErrorText`, never shown raw to a visitor.
+    heading). Server codes are translated by `field-errors.ts` in both modes, never shown raw.
+    The floating save bar is `inert` while hidden (it lies over the bottom of the page), and the form keeps
+    room under itself while it shows, so the publish controls can scroll clear of it.
+  - `InboxView` + `InboxTable` (submission types): there is no create or edit page. A link to one message is
+    `<list>?open=<id>` — build links to entries with `entryHref()` (`../submission.ts`), never by hand.
   - `TrashView` + `TrashTable` (`<list>/trash`, entries and inbox alike): restore, or delete for good.
     `TrashLink` is the way in, on the list and the inbox.
   - `ListView` (public list, with previous / next links when there are more pages).
