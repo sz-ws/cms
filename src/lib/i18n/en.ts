@@ -583,7 +583,7 @@ export const en = {
   "extensions.rollback.title": "Previous version",
   "extensions.rollback.desc": "{version} was installed before the last update.",
   "extensions.rollback.action": "Switch back to {version}",
-  "extensions.rollback.confirm": "Switch back to {version}? This won't affect your content, and you can switch forward again anytime.",
+  "extensions.rollback.confirm": "Switch back to {version}? If that affects any of your content, you'll see what before anything changes. You can switch forward again anytime.",
   "extensions.rollback.error.migrations": "The two versions use different database tables, so you can't switch back.",
   "extensions.rollback.error.settings": "The two versions use different settings formats, so you can't switch back.",
   "extensions.rollback.error.scripts": "The previous version's frontend scripts need to be approved again, so you can't switch back here.",
@@ -601,6 +601,31 @@ export const en = {
   "extensions.sheet.scriptsReview": "Review and turn on",
   "extensions.sheet.scriptsDesc":
     "Stopping takes effect on the next page load. Turning them back on needs a new review.",
+
+  // ContentChangesDialog
+  "contentChanges.title": "{name} {version} changes existing content",
+  "contentChanges.lead":
+    "Nothing has changed yet. If you continue, this is what happens to entries you already have.",
+  "contentChanges.entries": "Entries: {count}",
+  "contentChanges.typeRemoved":
+    "This version no longer has this kind of content. These entries stay in the database, but no longer show in the admin or on the site.",
+  "contentChanges.fieldRemoved":
+    "This field is gone. What these entries have in it stays in the database, but no longer shows.",
+  "contentChanges.nestedFieldRemoved":
+    "This field is gone. What an entry has in it is deleted the next time that entry is saved.",
+  "contentChanges.typeChanged":
+    "This field now holds a different kind of value. What these entries have in it may show wrongly, and may need correcting before they can be saved.",
+  "contentChanges.optionsRemoved":
+    "No longer an option: {options}. These entries use it, and need another choice before they can be saved.",
+  "contentChanges.blockRemoved":
+    "This block is gone. These entries use it. It no longer shows, and has to be removed before they can be saved.",
+  "contentChanges.limitLowered":
+    "At most {max} are allowed now. These entries have more, and need some removed before they can be saved.",
+  "contentChanges.required":
+    "This field is now required. These entries have nothing in it, and need it filled in before they can be saved.",
+  "contentChanges.stale": "Your content changed while you were looking at this. Here is the current list.",
+  "contentChanges.confirmUpdate": "Update anyway",
+  "contentChanges.confirmRollback": "Switch back anyway",
 
   // ScriptReviewDialog
   "scripts.title": "Review the scripts in {name}",
@@ -825,6 +850,7 @@ export const en = {
   "registryBrowser.detail.provider": "Provider",
   "registryBrowser.detail.madeBy": "Made by",
   "registryBrowser.detail.terms": "Terms",
+  "registryBrowser.error.installedBroken": "The installed copy of this plugin can't be read. Open it under Installed to see how to fix it.",
   "registryBrowser.error.sourceChanged": "The installed copy came from another source. Open this extension to switch sources.",
   "registryBrowser.error.missingPlugins": "Install and enable these first: {names}",
   "registryBrowser.error.notEntitled": "Not activated for this site.",

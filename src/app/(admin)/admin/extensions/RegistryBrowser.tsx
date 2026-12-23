@@ -41,6 +41,7 @@ import { useLocale, useT } from "@/lib/i18n/I18nProvider";
 import { useInstallFlow, type InstallState } from "./useInstallFlow";
 import { InstallPromptsDialog } from "./InstallPromptsDialog";
 import { ScriptReviewDialog } from "./ScriptReviewDialog";
+import { ContentChangesDialog } from "./ContentChangesDialog";
 import {
   entryUnmetPlugins,
   markInstalled,
@@ -334,6 +335,9 @@ export function FeaturedCard({
     review,
     confirmReview,
     closeReview,
+    contentReview,
+    confirmContentReview,
+    closeContentReview,
   } = useInstallFlow(entry, onInstalled, nameOf);
   const missing = entryMissingCapabilities(entry);
   const bannerUrl = mediaUrl(entry, entry.banner ?? entry.screenshots?.[0]);
@@ -497,6 +501,19 @@ export function FeaturedCard({
           />
         </div>
       )}
+      {contentReview && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <ContentChangesDialog
+            extensionName={entry.name}
+            review={contentReview}
+            confirmLabel={t("contentChanges.confirmUpdate")}
+            submitting={state === "installing"}
+            error={error}
+            onCancel={closeContentReview}
+            onConfirm={() => void confirmContentReview()}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -631,6 +648,9 @@ export function StoreCard({
     review,
     confirmReview,
     closeReview,
+    contentReview,
+    confirmContentReview,
+    closeContentReview,
   } = useInstallFlow(entry, onInstalled, nameOf);
   const missing = entryMissingCapabilities(entry);
   const locked = isLocked(entry);
@@ -746,6 +766,19 @@ export function StoreCard({
             error={error}
             onCancel={closeReview}
             onConfirm={() => void confirmReview()}
+          />
+        </div>
+      )}
+      {contentReview && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <ContentChangesDialog
+            extensionName={entry.name}
+            review={contentReview}
+            confirmLabel={t("contentChanges.confirmUpdate")}
+            submitting={state === "installing"}
+            error={error}
+            onCancel={closeContentReview}
+            onConfirm={() => void confirmContentReview()}
           />
         </div>
       )}
@@ -1144,6 +1177,9 @@ export function ExtensionDetail({
     review,
     confirmReview,
     closeReview,
+    contentReview,
+    confirmContentReview,
+    closeContentReview,
   } = useInstallFlow(entry, onInstalled, nameOf);
   const missing = entryMissingCapabilities(entry);
   const unmetServices = entryUnmetServices(entry, services);
@@ -1310,6 +1346,18 @@ export function ExtensionDetail({
           error={error}
           onCancel={closeReview}
           onConfirm={() => void confirmReview()}
+        />
+      )}
+
+      {contentReview && (
+        <ContentChangesDialog
+          extensionName={entry.name}
+          review={contentReview}
+          confirmLabel={t("contentChanges.confirmUpdate")}
+          submitting={state === "installing"}
+          error={error}
+          onCancel={closeContentReview}
+          onConfirm={() => void confirmContentReview()}
         />
       )}
 

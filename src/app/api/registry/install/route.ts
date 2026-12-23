@@ -23,6 +23,7 @@ import {
   isStaleInstallConflict,
   migrationHistoryChanged,
 } from "@/ext/dx/install-contract";
+import { contentContractChanges, hashContentChanges } from "@/ext/dx/content-contract";
 import { missingCapabilities } from "@/ext/features";
 import {
   availableServices,
@@ -61,7 +62,7 @@ import {
 import type { BatchItem } from "drizzle-orm/batch";
 
 // core-v2 §3.4:POST /api/registry/install。admin + Origin 檢查。
-// body { id, source, promptValues?, approveScripts? }。install 與 update 共用(upsert semantics)。
+// body { id, source, promptValues?, approveScripts?, approveContentChanges? }。install 與 update 共用(upsert semantics)。
 // promptValues:對應 manifest.installPrompts 的使用者填值(見 validatePromptValues);
 // 未宣告 installPrompts 的 manifest 忽略此欄位(空物件驗證一律通過)。
 //
@@ -86,6 +87,8 @@ const bodySchema = z
     promptValues: z.record(z.string(), z.unknown()).optional(),
     // 1.48.0:管理員在核准畫面看過的 scripts hash(manifest 帶 scripts 時才需要)。
     approveScripts: z.string().regex(SCRIPTS_HASH_RE).optional(),
+    // 更新會影響既有內容時,管理員看過的那份清單的 hash(@/ext/dx/content-contract)。
+    approveContentChanges: z.string().regex(SCRIPTS_HASH_RE).optional(),
     // 1.50.0:已安裝的版本是從別的來源裝的 —— 管理員確認要改用這個來源時,把當初的來源
     // 原樣送回(證明看過是誰被取代)。1.52.0 起 identity 相同也要確認(付費插件:第二個
     // registry 不能靜悄悄換掉已裝的插件)。見 @/ext/plugin-ref 的 installVerdict。
@@ -141,7 +144,7 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json({ error: "invalid_input" }, { status: 400 });
   }
 
-  const { id, promptValues, approveScripts, version } = parsed;
+  const { id, promptValues, approveScripts, approveContentChanges, version } = parsed;
   const inlineManifest = parsed.manifest;
   let { source, confirmSource } = parsed;
 
@@ -518,6 +521,30 @@ export async function POST(req: Request): Promise<Response> {
       );
     }
     validatedStylesheet = rawCss;
+  }
+
+  // 新版會讓既有內容看不到或存不回去 → 409,列出每一項與影響的筆數;帶回同一份清單的 hash 才裝。
+  // 放在所有檢查的最後:管理員確認之後就真的會裝。第一次安裝沒有可比的,影響零筆的不算。
+  if (previousManifest) {
+    const changes = await contentContractChanges(previousManifest, manifest);
+    if (changes.length > 0) {
+      const hash = await hashContentChanges(changes);
+      if (approveContentChanges !== hash) {
+        return Response.json(
+          {
+            error:
+              approveContentChanges === undefined
+                ? "content_changes_review_required"
+                : "content_changes_changed",
+            hash,
+            changes,
+            fromVersion: existingRows[0].version,
+            toVersion: manifest.version,
+          },
+          { status: 409 },
+        );
+      }
+    }
   }
 
   // Ensure the committed revision always advances, even for two operations in
