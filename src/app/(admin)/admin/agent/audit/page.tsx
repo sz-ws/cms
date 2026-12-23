@@ -1,6 +1,6 @@
 import { AdminLink } from "@/components/admin/AdminLink";
 import { ArrowLeft } from "lucide-react";
-import { requireAuth } from "@/lib/auth";
+import { guardAdminPage } from "@/lib/access-guards";
 import { getLocale, getMessages } from "@/lib/i18n/server";
 import type { Locale } from "@/lib/i18n/index";
 import { listAgentAudit, formatAuditCursor, type AgentAuditRow } from "@/ext/agent-audit";
@@ -18,7 +18,7 @@ export const dynamic = "force-dynamic";
 // 跨使用者、跨時間。那是另一種閱讀方式,塞進對話流裡只會兩邊都難用。
 //
 // admin-only 兩道關,同 /admin/agent:sidebar 入口本來就只給 admin(這一頁掛在
-// 助理底下,連結在助理頁首),這裡再 requireAuth("admin")。
+// 助理底下,連結在助理頁首),這裡再 guardAdminPage()。
 //
 // 讀取只有一種形狀(最近 N 列 + 篩選,見 src/ext/agent-audit.ts 的說明);篩選與
 // 翻頁全走 URL(audit-filter.ts),沒有新的 API 端點。
@@ -54,7 +54,7 @@ interface AgentAuditPageProps {
 }
 
 export default async function AgentAuditPage({ searchParams }: AgentAuditPageProps) {
-  await requireAuth("admin");
+  await guardAdminPage();
   const query = readAuditQuery(await searchParams);
   const [page, locale] = await Promise.all([listAgentAudit(query.filter), getLocale()]);
   const m = getMessages(locale);

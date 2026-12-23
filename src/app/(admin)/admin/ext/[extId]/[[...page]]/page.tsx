@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
-import { getSessionAccess, requireAuth } from "@/lib/auth";
-import { guardExtAdminPage } from "@/lib/access-guards";
+import { getSessionAccess } from "@/lib/auth";
+import { guardAdminPage, guardExtAdminPage } from "@/lib/access-guards";
 import { getExtRuntime } from "@/ext/loader";
 import { adminPageHref, replacedAdminPages } from "@/ext/admin-menu";
 
@@ -25,10 +25,10 @@ export default async function ExtAdminPage({
   const slug = (page ?? []).join("/");
   const adminPage = ext?.adminPages?.find((p) => p.slug === slug);
   // 1.46.0:這一頁被別的已啟用 extension 取代(AdminPage.replaces)→ 轉過去,網址參數照帶。
-  // 預設角色照舊先過 requireAuth("admin");自訂角色直接轉,取代它的那一頁自己守門。
+  // 預設角色照舊先過 guardAdminPage();自訂角色直接轉,取代它的那一頁自己守門。
   const replacement = replacedAdminPages(rt.enabled).get(adminPageHref(extId, slug));
   if (replacement) {
-    if (!(await getSessionAccess())?.access) await requireAuth("admin");
+    if (!(await getSessionAccess())?.access) await guardAdminPage();
     const query = new URLSearchParams(await searchParams).toString();
     redirect(query ? `${replacement}?${query}` : replacement);
   }

@@ -1,4 +1,4 @@
-import { requireAuth } from "@/lib/auth";
+import { guardAdminPage } from "@/lib/access-guards";
 import { UsersTable } from "./UsersTable";
 import { getLocale, getMessages } from "@/lib/i18n/server";
 import { getSiteTimeZone } from "@/lib/datetime-server";
@@ -13,14 +13,14 @@ function requestTimestamp(): number {
   return Date.now();
 }
 
-// 04 §7:僅 admin role 可見(sidebar 過濾 + page 內 requireAuth("admin"))。
+// 04 §7:僅 admin role 可見(sidebar 過濾 + page 內 guardAdminPage())。
 // 資料在 ./users-data.ts(匯出 CSV 讀同一份)。
 export default async function UsersPage({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const self = await requireAuth("admin");
+  const self = await guardAdminPage();
   const now = requestTimestamp();
   const [locale, timeZone] = await Promise.all([getLocale(), getSiteTimeZone()]);
   const m = getMessages(locale);
