@@ -118,6 +118,19 @@
   - `PaymentProvider.checkReady()` (2.1.0, optional): can the method take a checkout right now
     (`not_configured` otherwise). Asked by a caller that writes an order before `createCheckout`;
     payment-kit passes on the manual provider's `ready` option and a gateway adapter's `checkReady`.
+  - Hook `payment:repeated`: a success notice for a payment that is already paid (gateways send most
+    payments twice, and `payment:succeeded` fires once only). Handlers must be repeatable. With a
+    `tradeNo` different from `firstTradeNo` the customer paid twice. `payment:succeeded` carries `tradeNo`.
+  - `commerce-kit/order-request.ts`: one checkout `requestId` is one order (`request_id` is a unique
+    index; `placeOrder` writes the order and its promo use in one batch, before the payment session).
+    A replay with other content gets `request_used` and nothing about the order.
+  - `commerce-kit/payment-issues.ts`: money and order disagree. `reconcilePayment` (bound to
+    `payment:repeated`) and `sweepPayments` (a job) finish an order that missed its payment;
+    what cannot be finished (order cancelled, second payment, manager plugin off) is recorded on the
+    order (`payment_issue`) and closed by the owner through `resolvePaymentIssue`. Never refunds at a
+    gateway, never changes the state of an order with `managed_by`.
+  - `commerce-kit/sql-batch.ts` `batchSql`: raw `sql` statements in one D1 batch. drizzle's own
+    `db.batch()` fails on raw `sql` with parameters.
   - `commerce-kit/money.ts`: `formatMoney(amount, currency)` on `lib/units.ts`; client components read the
     site currency from `components/CurrencyProvider.tsx` (root layout), server tables render `MoneyText`.
   - `commerce-kit/shipping-engine.ts`: `regions` in the shipping config (≤ 60) with `DEFAULT_REGIONS`
