@@ -83,7 +83,7 @@ export default async function RootLayout({
             <TooltipProvider>{children}</TooltipProvider>
           </CurrencyProvider>
         </DateTimeProvider>
-        {/* eslint-disable-next-line @next/next/no-css-tags -- 不能擋第一次繪製,理由見 CHIRON_CSS */}
+        {/* 在最後、不在 <head>:不擋第一次繪製,理由見 CHIRON_CSS。 */}
         <link rel="stylesheet" href={CHIRON_CSS} />
       </body>
     </html>
