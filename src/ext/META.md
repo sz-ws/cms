@@ -126,6 +126,19 @@
     same page, so the same role rule). Without the wrapper the table is unchanged.
   - `commerce-kit/cart-link.ts`, `cart-items.ts`, `CartLinkBuilder.tsx`: `/shop/cart?add=<id>:2,<id>:1&promo=`.
     The link never carries a price; `createCartItemsHandler` answers with name and price of what can be bought.
+  - Hook `payment:repeated`: a success notice for a payment that is already paid (gateways send most
+    payments twice, and `payment:succeeded` fires once only). Handlers must be repeatable. With a
+    `tradeNo` different from `firstTradeNo` the customer paid twice. `payment:succeeded` carries `tradeNo`.
+  - `commerce-kit/order-request.ts`: one checkout `requestId` is one order (`request_id` is a unique
+    index; `placeOrder` writes the order and its promo use in one batch, before the payment session).
+    A replay with other content gets `request_used` and nothing about the order.
+  - `commerce-kit/payment-issues.ts`: money and order disagree. `reconcilePayment` (bound to
+    `payment:repeated`) and `sweepPayments` (a job) finish an order that missed its payment;
+    what cannot be finished (order cancelled, second payment, manager plugin off) is recorded on the
+    order (`payment_issue`) and closed by the owner through `resolvePaymentIssue`. Never refunds at a
+    gateway, never changes the state of an order with `managed_by`.
+  - `commerce-kit/sql-batch.ts` `batchSql`: raw `sql` statements in one D1 batch. drizzle's own
+    `db.batch()` fails on raw `sql` with parameters.
   - `commerce-kit/money.ts`: `formatMoney(amount, currency)` on `lib/units.ts`; client components read the
     site currency from `components/CurrencyProvider.tsx` (root layout), server tables render `MoneyText`.
   - `commerce-kit/shipping-engine.ts`: `regions` in the shipping config (≤ 60) with `DEFAULT_REGIONS`

@@ -8,9 +8,9 @@ import {
   PILL_NEUTRAL,
   PILL_RED,
 } from "../payment-kit/admin";
-import { countByStatus, listOrders } from "./orders";
+import { countByStatus, countOrders, listOrders, type OrderListOptions } from "./orders";
+import { PaymentIssuePill } from "./payment-issues-admin";
 import type { CommerceOrder, OrderStatus } from "./types";
-import type { RecordSearch } from "../record-search";
 import { OrderActions } from "./OrderActions";
 import { ORDER_STATUS_PILL } from "./order-pill";
 import { StartReturnLink } from "./StartReturnLink";
@@ -31,12 +31,21 @@ export { CARD, PILL, PILL_AMBER, PILL_GREEN, PILL_NEUTRAL, PILL_RED };
 /** admin 頁的訂單載入(@/lib/db 直取,不經 services)。表未建好 → 空陣列。 */
 export async function loadOrders(
   table: string,
-  opts: { status?: OrderStatus; limit?: number; search?: RecordSearch; orderNos?: readonly string[] } = {},
+  opts: OrderListOptions & { limit?: number; offset?: number } = {},
 ): Promise<CommerceOrder[]> {
   try {
     return await listOrders({ db: db() }, table, opts);
   } catch {
     return [];
+  }
+}
+
+/** 符合條件的訂單有幾筆(分頁用)。表未建好 → 0。 */
+export async function loadOrderCount(table: string, opts: OrderListOptions = {}): Promise<number> {
+  try {
+    return await countOrders({ db: db() }, table, opts);
+  } catch {
+    return 0;
   }
 }
 
@@ -169,6 +178,7 @@ export function CommerceOrdersTable({
               </td>
               <td className="py-2.5 pr-4">
                 <OrderStatusPill status={o.status} />
+                <PaymentIssuePill issue={o.paymentIssue} />
               </td>
               <td className={`${packing ? "max-w-[11rem]" : "max-w-[14rem]"} truncate py-2.5 pr-4`}>
                 {linesSummary(o)}

@@ -991,7 +991,12 @@ export type HookName =
   // 1.28.0 起 payload 增帶 orderNo(payment-kit 的結算路徑統一填入;第三方
   // provider 不填仍合法)—— 消費端(commerce)靠它把付款對回自己的訂單,
   // 不必解讀各 gateway 形狀不一的 event。
-  | "payment:succeeded" // (payload: { providerId; orderNo?; event: unknown })
+  // tradeNo 是金流的交易序號(payment-kit 的結算路徑有就帶)。
+  | "payment:succeeded" // (payload: { providerId; orderNo?; tradeNo?; event: unknown })
+  // 付款列已經是 paid,又收到一次成功的通知(Notify 與 Return 都會來,所以很常見)。payment:succeeded 每筆
+  // 付款只觸發一次、不重來;這一個讓消費端補上那一次沒做成的事,並看得到第二筆交易(tradeNo 和 firstTradeNo
+  // 不同 = 同一張訂單付了兩次)。handler 必須可以重複執行。
+  | "payment:repeated" // (payload: { providerId; orderNo; tradeNo?; firstTradeNo?; event: unknown })
   | "extraction:completed" // (payload: { providerId; event: unknown })
   // 1.56.0:每一次成功登入之後(session 與 cookie 都已建好)。payload 是 SignedInEvent
   // (src/lib/signed-in.ts):{ userId; method; provider?; emailVerified }。

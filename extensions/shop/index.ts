@@ -2,12 +2,16 @@ import { shopMigrations } from "./schema";
 import { recentPurchases } from "./public-feeds";
 import { SHOP_CHECKOUT_SETTINGS } from "./checkout-options";
 import { defineExtension } from "@/ext/types";
+import { AdminAttention } from "@/ext/admin-attention";
+import { fill } from "@/ext/slots";
 import type { ApiCtx } from "@/ext/types";
 import { db } from "@/lib/db";
 import {
   createCommerceAgentTools,
   createCommerceCheckoutHandler,
+  countPaymentIssues,
   createOrderStatusHandler,
+  createPaymentIssueHandler,
   createPromoCatalog,
   createPromoDeleteHandler,
   createPromoQuoteHandler,
@@ -19,6 +23,8 @@ import {
   createCartItemsHandler,
   createCustomerReturnRoutes,
   markOrderPaid,
+  reconcilePayment,
+  sweepPayments,
   CATALOG_SETTINGS,
   ORDER_SEARCH_FIELDS,
   PROMOS_CAPABILITY,
@@ -116,7 +122,11 @@ export const shop = defineExtension({
   // 其他訪客不再多一次伺服器請求。登入的會員照舊。一定要登入才能結帳時,沒有提示照樣問(改版前登入的會員)。
   // 0.15.0:訂單頁點一列看明細(收件地址、電話、地區、配送方式、金額、付款與匯款回報、附註),勾選已付款的訂單印
   // 出貨單與合併的揀貨清單(同一頁 ?pack=)。購物車連結:/shop/cart?add=<商品>:2,<商品>:1&promo=代碼 打開就是裝好的
-  // 購物車,後台多一頁「購物車連結」挑商品組連結。沒有 migration,沒有新的設定。
+  // 購物車,後台多一頁「購物車連結」挑商品組連結。
+  // 0.15.0(同一版):訂單和錢對得起來(migration 0008,要按「套用更新」)。同一次送出(requestId)只成立一筆訂單,重送回到
+  // 同一筆;取消還沒付款的訂單會還回優惠碼的用量;訂單取消後才收到的付款、第二筆付款列在訂單頁等店家處理(重新成立
+  // 訂單,或自己退款之後標記),側欄的「訂單」有點;刷卡成功但訂單沒跟上的,金流再通知或每半小時自動補上。對帳佇列只列
+  // 匯款訂單、可以翻頁。
   version: "0.15.0",
   // ^1.31.0:宣告了 agentTools(1.30.0 的新表面),而那批 tool 的 write 動詞用了
   // 1.31.0 的 AgentTool.summarize(確認卡的中文摘要)。舊 core 會安靜地忽略這兩個
@@ -306,7 +316,14 @@ export const shop = defineExtension({
       method: "POST",
       path: "orders/:orderNo/status",
       accessAs: "shop",
-      handler: createOrderStatusHandler({ table: ORDERS_TABLE }),
+      handler: createOrderStatusHandler({ table: ORDERS_TABLE, promoTable: PROMOS_TABLE }),
+    },
+    {
+      // 0.15.0:取消後才收到的付款、重複付款:重新成立訂單、標記已退款、已處理。
+      method: "POST",
+      path: "orders/:orderNo/payment-issue",
+      accessAs: "shop",
+      handler: createPaymentIssueHandler({ table: ORDERS_TABLE, promoTable: PROMOS_TABLE }),
     },
     // 0.6.0:退貨(returns/…,只給 admin;路由表在 commerce-kit/returns-api.ts)。
     // 角色與權限跟著退貨管理頁。
@@ -340,7 +357,25 @@ export const shop = defineExtension({
     extId: "shop",
     table: ORDERS_TABLE,
     transferProviderKey: TRANSFER_PROVIDER_KEY,
+    promoTable: PROMOS_TABLE,
   }),
+  // 0.15.0:有付款問題等著處理時,側欄的「訂單」旁邊有點。
+  fills: [
+    fill(AdminAttention, (sources) => [
+      ...sources,
+      { href: "/admin/ext/shop", count: () => countPaymentIssues({ db: db() }, ORDERS_TABLE) },
+    ]),
+  ],
+  // 0.15.0:保險 —— 付款成立、訂單卻沒跟著改的(payment:succeeded 那一次失敗,金流又沒有再通知),每半小時對一次。
+  jobs: [
+    {
+      id: "payment-sweep",
+      every: 30,
+      run: async (services, _payload, now) => {
+        await sweepPayments(services, ORDERS_TABLE, now);
+      },
+    },
+  ],
   hooks: {
     // 唯一把訂單翻成 paid 的地方 —— 刷卡回呼與匯款核帳都經 payment-kit 的統一
     // 結算觸發這個 hook(payload 自 1.28.0 起帶 orderNo)。查無此單(如 admin
@@ -349,6 +384,10 @@ export const shop = defineExtension({
     // loader → registry 的 module-eval 循環。
     "payment:succeeded": async (payload: unknown) => {
       await markOrderPaid({ db: db() }, ORDERS_TABLE, payload);
+    },
+    // 已經付過的付款又收到成功通知:上一次沒把訂單改成已付款就補上;另一筆交易 = 付了兩次,記下來。
+    "payment:repeated": async (payload: unknown) => {
+      await reconcilePayment({ db: db() }, ORDERS_TABLE, payload);
     },
     // 優惠碼的分享連結:每一個公開頁都記網址上的 ?promo=代碼(PromoLinkCapture),結帳頁先帶入並套用。
     // 照約定 append;前一個 handler 交出來的不是陣列時,自己的照樣放上去。

@@ -275,7 +275,11 @@ const statusSchema = lazySchema(() => z
   .strict());
 
 /** admin 狀態動作 handler(POST orders/:orderNo/status,預設 auth:editor+)。 */
-export function createOrderStatusHandler(opts: { table: string }) {
+export function createOrderStatusHandler(opts: {
+  table: string;
+  /** 優惠碼表:取消訂單時還回它佔的那一次用量。沒給 = 不動優惠碼。 */
+  promoTable?: string;
+}) {
   return async function orderStatusHandler(
     req: Request,
     params: Record<string, string>,
@@ -297,7 +301,7 @@ export function createOrderStatusHandler(opts: { table: string }) {
     let moved: boolean;
     try {
       // 訂單管理插件的訂單照舊交給它的 transition();插件停用時回 409 order_managed。
-      moved = await transitionOrder(ctx.services, opts.table, params.orderNo ?? "", to, { note });
+      moved = await transitionOrder(ctx.services, opts.table, params.orderNo ?? "", to, { note }, { promoTable: opts.promoTable });
     } catch (error) {
       if (error instanceof OrderManagedError) {
         return orderManagedResponse({ kind: "unavailable", name: error.managerName });
