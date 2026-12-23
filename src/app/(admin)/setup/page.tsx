@@ -7,11 +7,11 @@ import { SetupForm } from "./SetupForm";
 
 export const dynamic = "force-dynamic";
 
-// 04 §6:/setup 若 users 非空 → redirect("/login")。
+// 04 §6:/setup 若 users 非空 → /login。?from=setup 告訴存起來的 /login 不必再轉回來(login-entry.ts)。
 // 在 (admin) layout 之外,I18nProvider 自己包(同 login/page.tsx 的模式)。
 export default async function SetupPage() {
   const rows = await db().select({ id: users.id }).from(users).limit(1);
-  if (rows.length > 0) redirect("/login");
+  if (rows.length > 0) redirect("/login?from=setup");
 
   const locale = await getLocale();
   const messages = getMessages(locale);
