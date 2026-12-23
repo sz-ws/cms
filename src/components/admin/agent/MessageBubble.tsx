@@ -1,6 +1,6 @@
 "use client";
 
-import { Streamdown } from "streamdown";
+import { Streamdown, type Components } from "streamdown";
 import { cn } from "@/lib/utils";
 
 // docs/spec-admin-agent.md §5:GAIA UI 的 Message Bubble 在這個系統裡的樣子。
@@ -36,6 +36,22 @@ import { cn } from "@/lib/utils";
 // 使用者訊息維持純文字:那是**使用者自己打的字**,把它當 markdown 解析等於讓
 // 「用 * 標重點」這種輸入被系統重寫成別的樣子。
 
+/**
+ * 圖片只畫媒體庫的。網址是模型寫的,而模型讀得到訪客寫的字:外站的圖一畫出來瀏覽器就去抓,網址裡
+ * 帶著什麼就送出去什麼,沒有人按過任何東西。外站的寫成網址,要看的人自己決定。
+ */
+const MARKDOWN_COMPONENTS: Components = {
+  img: ({ src, alt }) => {
+    const url = typeof src === "string" ? src : "";
+    if (url.startsWith("/api/files/")) {
+      // eslint-disable-next-line @next/next/no-img-element
+      return <img src={url} alt={alt ?? ""} loading="lazy" className="max-w-full rounded-lg" />;
+    }
+    return <span className="break-all text-ink/60">{[alt, url].filter(Boolean).join(" ")}</span>;
+  },
+  source: () => null,
+};
+
 interface MessageBubbleProps {
   variant: "user" | "assistant";
   /** 說話者標籤(11.5px 小字);助理的每一段都標,使用者的不標(對齊已經說明了)。 */
@@ -70,6 +86,7 @@ export function MessageBubble({
       <Streamdown
         mode={streaming ? "streaming" : "static"}
         controls={false}
+        components={MARKDOWN_COMPONENTS}
         className="agent-markdown max-w-[46rem] text-[14px] leading-[1.7] text-ink/85"
       >
         {children}
