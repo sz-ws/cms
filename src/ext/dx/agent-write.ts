@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import type { Locale } from "@/lib/i18n/index";

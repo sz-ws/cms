@@ -9,7 +9,6 @@ import type {
   AgentTool,
   AgentToolCtx,
   AgentToolRegistry,
-  AgentToolRisk,
 } from "./agent-tools";
 import { recordAgentToolRun } from "./agent-audit";
 import { compactTranscript, textWeight, transcriptChars } from "./agent-compact";

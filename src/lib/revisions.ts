@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { contentRevisions, users } from "./schema";
 import { getSetting } from "./settings";
