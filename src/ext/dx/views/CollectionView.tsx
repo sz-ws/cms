@@ -11,20 +11,11 @@ import { resolveLocalizedString } from "@/lib/i18n/localized";
 import type { LocalizedString } from "@/lib/i18n/localized";
 import { renderCell } from "./collection/cell-renderers";
 import { parseState, toFilter } from "./collection/params";
-import {
-  CollectionTable,
-  type ColumnMeta,
-  type RowData,
-} from "./collection/CollectionTable";
-import {
-  CollectionGrid,
-  type GridCard,
-} from "./collection/CollectionGrid";
+import { CollectionTable, CollectionGrid, CollectionToolbar, CollectionPagination, CollectionHeader } from "./lazy";
+import type { ColumnMeta, RowData } from "./collection/CollectionTable";
+import type { GridCard } from "./collection/CollectionGrid";
 import { CollectionStackedList } from "./collection/CollectionStackedList";
 import { inferCardConfig } from "./collection/card-config";
-import { CollectionToolbar } from "./collection/CollectionToolbar";
-import { CollectionPagination } from "./collection/CollectionPagination";
-import { CollectionHeader } from "./collection/CollectionHeader";
 import { EmptyState } from "./collection/EmptyState";
 import { canEditCurrentPage } from "@/lib/access-guards";
 

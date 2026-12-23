@@ -17,6 +17,8 @@ const eslintConfig = defineConfig([
     // GitNexus 的本機索引(.gitignore 也忽略);它自帶一支 CommonJS runner,
     // 不是這個 repo 的程式碼。
     ".gitnexus/**",
+    // AI agent 的 worktree:別的分支的整份 checkout(.gitignore 也忽略)。
+    ".claude/**",
   ]),
   // src/components/og/* 是 OG 圖模板,由 workers-og(satori)在 Worker 裡畫成 PNG,
   // 從來不會進瀏覽器。satori 只認原生 <img>(它自己把 src 抓下來合成進圖),

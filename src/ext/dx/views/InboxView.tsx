@@ -11,7 +11,8 @@ import {
 } from "../submission";
 import type { DeclarativeContentType } from "../manifest";
 import { displayValue, fieldLabel, pickTitleField } from "./field-utils";
-import { InboxTable, type InboxRowDTO, type InboxFieldMeta } from "./InboxTable";
+import { InboxTable } from "./lazy";
+import type { InboxRowDTO, InboxFieldMeta } from "./InboxTable";
 import { canEditCurrentPage } from "@/lib/access-guards";
 
 // 收件匣的 admin surface。CollectionView 的對照組 —— 差別不在樣式,在語意:

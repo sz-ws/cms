@@ -253,6 +253,11 @@ export interface ContentProvider {
   create(type: string, data: Record<string, unknown>): Promise<ContentEntry>;
   get(type: string, id: string): Promise<ContentEntry | null>;
   /**
+   * 2.x:一次拿多筆(任何狀態;呼叫端自己判斷 status)。順序不保證,查無的 id 不在結果裡。
+   * optional:沒有實作的 provider,core 改為逐筆 get()。
+   */
+  getMany?(type: string, ids: readonly string[]): Promise<ContentEntry[]>;
+  /**
    * slug 查單筆。第三個參數 `locale` 為 optional(CORE_API 1.20.0):省略 = 不限語言
    * (維持舊行為,既有兩參數實作仍可指派 —— 必填會是 major 破壞)。公開路徑應一律帶。
    */

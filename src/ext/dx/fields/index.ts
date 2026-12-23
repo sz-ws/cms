@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import dynamic from "next/dynamic";
 import type { DeclarativeField } from "../manifest";
 import type { InputKind } from "./types";
 import { TextField } from "./TextField";
@@ -6,18 +7,27 @@ import { TextareaField } from "./TextareaField";
 import { TextFullscreenEditor } from "./TextFullscreenEditor";
 import { ToggleField } from "./ToggleField";
 import { NumberField } from "./NumberField";
-import { DateField } from "./DateField";
-import { SelectField } from "./SelectField";
-import { MediaField } from "./MediaField";
-import { GalleryField } from "./GalleryField";
 import { RichtextField } from "./RichtextField";
 import { SlugField } from "./SlugField";
-import { JsonField } from "./JsonField";
-import { RelationField } from "./RelationField";
-import { RelationsField } from "./RelationsField";
-import { GroupField } from "./GroupField";
-import { RepeaterField } from "./RepeaterField";
-import { BlocksField } from "./BlocksField";
+
+// 公開表單(FormView 的 public mode)也用這張表,而它只畫 text / number / boolean / date / select。所以大的
+// 元件不直接 import:日曆、下拉選單各自一塊,只有後台畫的合成一塊,畫到才載入(伺服器照樣畫進 HTML)。
+export const fieldLoaders = {
+  date: () => import("./DateField"),
+  select: () => import("./SelectField"),
+  admin: () => import("./admin-fields"),
+};
+
+const DateField = dynamic(() => fieldLoaders.date().then((m) => m.DateField));
+const SelectField = dynamic(() => fieldLoaders.select().then((m) => m.SelectField));
+const MediaField = dynamic(() => fieldLoaders.admin().then((m) => m.MediaField));
+const GalleryField = dynamic(() => fieldLoaders.admin().then((m) => m.GalleryField));
+const JsonField = dynamic(() => fieldLoaders.admin().then((m) => m.JsonField));
+const RelationField = dynamic(() => fieldLoaders.admin().then((m) => m.RelationField));
+const RelationsField = dynamic(() => fieldLoaders.admin().then((m) => m.RelationsField));
+const GroupField = dynamic(() => fieldLoaders.admin().then((m) => m.GroupField));
+const RepeaterField = dynamic(() => fieldLoaders.admin().then((m) => m.RepeaterField));
+const BlocksField = dynamic(() => fieldLoaders.admin().then((m) => m.BlocksField));
 
 // dx-field-components.md: "registered in a FIELD_COMPONENTS map keyed by
 // field type — the FormView only consumes the map." No per-type switch may

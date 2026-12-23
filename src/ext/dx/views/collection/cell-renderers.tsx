@@ -1,9 +1,8 @@
 import type { ReactNode } from "react";
 import type { DeclarativeField } from "../../manifest";
 import { richtextToPlainText } from "../../fields/richtext-schema";
-import { StatusBadge } from "../StatusBadge";
+import { RelationCell, StatusBadge } from "../lazy";
 import { fmtDate, truncate } from "../field-utils";
-import { RelationCell } from "./RelationCell";
 import { MediaImage } from "@/components/ui/media-image";
 import { format, getMessages, type Locale } from "@/lib/i18n/index";
 

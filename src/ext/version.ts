@@ -1930,6 +1930,8 @@
 // refused), `split(args)` (one call into separately approved changes) and `moreHint` (added to cut-off notices). A
 // result's `adminUrl` becomes a link on the card. `/api/admin/agent/execute` takes `{ changeSetId, approve, reject }`,
 // never a tool name or arguments (migration 0029).
+// `ContentProvider.getMany?(type, ids)` (optional) reads many entries in one call; providers without it are read one by
+// one, as before.
 // Declarative public pages get their own title, description, canonical, share card and JSON-LD, and lists get
 // `<list>/page/<N>`. New: `PublicRoute.detailOf` and `siteTitle`; `overrideRegistry.register(…, { pages: true })`;
 // ListView `page`/`perPage`/`basePath`; `renderRichtext(value, { origins, dims })` (the second argument is an options
@@ -1949,4 +1951,9 @@
 // 0028); an agent's write is never merged into a person's version. Restoring brings back content and slug, never the
 // published state or the schedule; `?onlyIfLatest=` undoes one write. An address an entry was published under forwards
 // (307) to its present one; overrides call `forwardOrNotFound()` instead of `notFound()`.
+// Unversioned (2026-12-23): visitors no longer download the admin's editor and tables. A client site whose
+// extensions/registry.ts still has `import "./blog/layout"` should drop that line, or it keeps part of the old weight.
+// Migration 0032 adds the publish-check and (type, slug) indexes and `search_index_rows`. The Worker drops the query
+// string of every stored page before rendering (keeping it on redirects), so no visitor's link ends up in a page that
+// everyone gets.
 export const CORE_API_VERSION = "2.3.0";

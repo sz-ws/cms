@@ -49,6 +49,9 @@ next-env.d.ts
 # wrangler 產生的型別檔,build/typegen 時重生
 cloudflare-env.d.ts
 
+# 哪些路由是存起來的頁面:每次 build 照 src/app 產生(scripts/ensure-dev-env.mjs)
+worker/stored-routes.generated.ts
+
 # commercial-only licensing 實作(src/licensing/index.ts 靠 build-time stub
 # 保證這個路徑永遠有東西可打包,見 scripts/ensure-licensing-stub.mjs)
 src/licensing/verify.local.ts

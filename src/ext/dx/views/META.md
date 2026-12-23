@@ -27,6 +27,11 @@
     space (`media-dims.ts`); links inside the site are ordinary links, unsafe ones are printed as text.
   - `media-dims.ts` reads each picture's size and library alt text; the alt text is used where the
     content has none of its own.
+- `lazy.tsx` is where server components import the client components of this folder from. The loader
+  reaches `interpret.tsx` from the root layout, and Next sends every client module a server entry can
+  reach to every page, so a direct import puts the admin's editor and tables on every public page.
+  Types come from the component's own file (`import type`). `scripts/public-page-graph.test.ts`
+  (`pnpm test:cli`) fails when a direct import comes back.
 - **DO NOT** add extension-specific components here. An extension's own frontend kit
   belongs under `extensions/<id>/` — never imported by manifest, never living in this dir.
 - Progressive override (per surface) is handled via `src/ext/overrides.ts`,

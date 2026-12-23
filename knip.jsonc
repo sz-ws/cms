@@ -19,6 +19,8 @@
     // 下游 catalog 頁面用的公開 client 元件(extensions/shop/README.md 有寫),
     // repo 內刻意沒有 importer。
     "extensions/shop/AddToCartButton.tsx",
+    // 給別的插件用的收件地區選項,repo 內同樣沒有 importer。
+    "extensions/shop/shipping-regions.ts",
     // 被 gitignored 的 verify.local.ts(scripts/ensure-licensing-stub.mjs 在每次
     // build 前生成)消費;knip 看不到那個檔。
     "src/licensing/verify.ts",

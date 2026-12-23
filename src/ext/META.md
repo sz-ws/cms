@@ -249,6 +249,12 @@ page whether it asks the server anything after it shows, in this order:
 7. **Signed in?** The session cookie is HttpOnly. `signed_in=1` (`lib/signed-in-hint.ts`,
    `hasSignedInHint(document.cookie)`) is set and cleared with it and says only whether asking
    the server who this is can be worth a request.
+8. **What the plugin adds to every page's JavaScript.** Next sends every `"use client"` module a server
+   entry can reach, and the extension registry is part of every entry. A client component your
+   `index.ts` reaches (an admin table, a checkout form) is therefore downloaded by every visitor of
+   every page, also when it is never drawn there; a server-side `import()` does not change that. Put
+   large client components behind `next/dynamic` in a small `"use client"` file and import them from
+   there (`dx/views/lazy.tsx` is the example). They are still rendered on the server.
 
 Requires coreApi `^2.0.0`.
 

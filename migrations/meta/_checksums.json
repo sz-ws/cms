@@ -31,6 +31,7 @@
     "0027_declarative_previous.sql": "e2321c3c9cc61fe4fb51f84e059bbd510530c7009407a2b3425b2e05d254697c",
     "0028_revision_origins.sql": "55c4b8a030d8beb9750b09f47e176b62090ae2a10bad314f2130ff639bf70447",
     "0029_agent_runs.sql": "d9b00810908aef7fc0721346234837de3242ac261bc2a07e62edaa17cb6f07de",
-    "0030_content_translations.sql": "25a704ca472fe7dd07221d1482afbaeeedc3496427bd97a4802a2d676f1eb5f0"
+    "0030_content_translations.sql": "25a704ca472fe7dd07221d1482afbaeeedc3496427bd97a4802a2d676f1eb5f0",
+    "0032_publish_and_search_lookups.sql": "8af23f4e787c42e38e8445a192d890d18353d5803817b36e0c5ef9af85f9175d"
   }
 }
