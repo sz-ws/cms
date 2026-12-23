@@ -219,12 +219,13 @@ export function createTransferVerifyHandler(opts: {
       );
     }
 
-    // 用這筆訂單成立時的匯款方式:店家之後換了、或關掉匯款,之前的訂單照樣核得了帳。
+    // 用這筆訂單成立時的匯款方式:店家之後換了一個,之前的訂單照樣核得了帳。設定是空的(沒有匯款方式)照舊不收。
     const manual = (id: string) => {
       const found = id ? ctx.services.providers.getById<unknown>("payment", id) : null;
       return isManualPaymentProvider(found) ? found : null;
     };
-    const provider = manual(order.paymentProvider) ?? manual(await opts.resolveTransferProvider(ctx));
+    const current = await opts.resolveTransferProvider(ctx);
+    const provider = current ? (manual(order.paymentProvider) ?? manual(current)) : null;
     if (!provider) {
       return Response.json({ ok: false, error: "not_available" }, { status: 503 });
     }

@@ -27,6 +27,7 @@ import { shopMigrations } from "../extensions/shop/schema";
 import { db } from "../src/lib/db";
 import * as kit from "../src/ext/commerce-kit";
 import type { ShippingConfig } from "../src/ext/commerce-kit";
+import { createReturnsEngine } from "../src/ext/commerce-kit/returns-engine";
 import type { CallbackReceiver } from "../src/ext/capabilities";
 import { HookBus } from "../src/ext/hooks";
 import type { CoreServices } from "../src/ext/services";
@@ -271,11 +272,13 @@ describe("card notices", () => {
 describe("a bank transfer order", () => {
   const place = async () => (await checkout()).body.orderNo;
 
-  it("the shop changes or turns off its transfer method: orders placed before can still be confirmed", async () => {
+  it("the shop changes its transfer method: orders placed before can still be confirmed; with none set it is refused, not lost", async () => {
     const [a, b] = [await place(), await place()];
     shopSettings.transfer = "";
-    expect((await verify(a)).body).toMatchObject({ ok: true, status: "paid" });
+    expect((await verify(a)).status).toBe(503);
+    expect((await order(a))?.status).toBe("pending_payment");
     shopSettings.transfer = "otherbank";
+    expect((await verify(a)).body).toMatchObject({ ok: true, status: "paid" });
     await report(b);
     expect((await verify(b)).body).toMatchObject({ ok: true, status: "paid" });
   });
@@ -335,5 +338,50 @@ describe("a bank transfer order", () => {
     const [theirs, missing] = [await report(orderNo, { email: "x@example.com" }), await report("SONOTHERE1")];
     expect(theirs).toEqual(missing);
     expect(theirs.status).toBe(404);
+  });
+});
+
+describe("sending goods and money back", () => {
+  const actor = { id: "u1", name: "店長" };
+  const returns = () => createReturnsEngine(d1(), { ordersTable: ORDERS, prefix: "ext_shop_return" });
+
+  async function shippedOrder() {
+    await promo("HALF", "percent", 50, 5);
+    const { body } = await checkout({ promoCode: "HALF", items: [{ productId: "tea", qty: 3 }] });
+    await verify(body.orderNo);
+    await move(body.orderNo, "shipped");
+    return body.orderNo;
+  }
+
+  it("two staff refund two returns at once: never more than was paid, and the order and promo use stay as they were", async () => {
+    const orderNo = await shippedOrder();
+    expect((await order(orderNo))?.amounts.total).toBe(720);
+    const made = [];
+    for (let i = 0; i < 3; i++) made.push(await returns().create(actor, { orderNo, lines: [{ productId: "tea", qty: 1 }], reason: "defective", requestedAmount: 480 }));
+    for (const r of made) await returns().transition(actor, r.returnNo, { to: "approved" });
+    const done = await Promise.allSettled(made.map((r) => returns().transition(actor, r.returnNo, { to: "refunded", refund: { amount: 480, method: "cash" } })));
+    expect(done.filter((d) => d.status === "fulfilled")).toHaveLength(1);
+    expect((await returns().lookupOrder(orderNo))?.refunded).toBe(480);
+    expect((await order(orderNo))?.status).toBe("shipped");
+    expect((await d1().prepare(`SELECT used FROM ${PROMOS} WHERE code = 'HALF'`).first<{ used: number }>())?.used).toBe(1);
+  });
+
+  it("a refund pressed twice is one refund; the second amount does not replace the first", async () => {
+    const orderNo = await shippedOrder();
+    const r = await returns().create(actor, { orderNo, lines: [{ productId: "tea", qty: 1 }], reason: "other", requestedAmount: 240 });
+    await returns().transition(actor, r.returnNo, { to: "approved" });
+    await Promise.allSettled([240, 100].map((amount) => returns().transition(actor, r.returnNo, { to: "refunded", refund: { amount, method: "cash" } })));
+    const after = await returns().lookupOrder(orderNo);
+    const kept = (await returns().get(r.returnNo))?.refund?.amount;
+    expect([240, 100]).toContain(kept);
+    expect(after?.refunded).toBe(kept);
+  });
+
+  it("an order that never left cannot be returned; one marked refunded cannot be shipped", async () => {
+    const { body } = await checkout();
+    await expect(returns().create(actor, { orderNo: body.orderNo, lines: [{ productId: "tea", qty: 1 }], reason: "other", requestedAmount: 1 })).rejects.toMatchObject({ code: "order_not_returnable" });
+    await verify(body.orderNo);
+    await move(body.orderNo, "refunded");
+    expect((await move(body.orderNo, "shipped")).status).toBe(409);
   });
 });

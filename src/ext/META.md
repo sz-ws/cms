@@ -169,6 +169,11 @@
   - `commerce-kit/order-request.ts`: one checkout `requestId` is one order (`request_id` is a unique
     index; `placeOrder` writes the order and its promo use in one batch, before the payment session).
     A replay with other content gets `request_used` and nothing about the order.
+  - `createCommerceCheckoutHandler` takes an optional `expectedTotal` (the total on the page): a different
+    server total is 409 `total_changed` with the new `lines` and `amounts`, and no order. It is only
+    compared, never charged. A shipping rule on `regions` needs one of the shop's regions (`invalid_region`).
+  - `createTransferVerifyHandler` settles with the order's own manual provider; `resolveTransferProvider`
+    is the fallback, and nothing is settled while it answers "". `CommerceOrdersTable.transferProvider` and `listOrders({ provider })` take one id or several.
   - `commerce-kit/payment-issues.ts`: money and order disagree. `reconcilePayment` (bound to
     `payment:repeated`) and `sweepPayments` (a job) finish an order that missed its payment;
     what cannot be finished (order cancelled, second payment, manager plugin off) is recorded on the
