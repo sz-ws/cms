@@ -1,5 +1,5 @@
 import { getSetting } from "@/lib/settings";
-import { getLocale } from "@/lib/i18n/server";
+import { getSiteLocale } from "@/lib/i18n/server";
 import type { ProviderRegistry } from "@/ext/providers";
 import { isManualPaymentProvider, transferReportSpec } from "@/ext/payment-kit/manual";
 import { localizedReportSpec, type TransferReportSpec } from "@/ext/payment-kit/report-spec";
@@ -33,7 +33,7 @@ export async function shopProviders(): Promise<ProviderRegistry> {
 export async function loadTransferReportSpec(providers?: Registry): Promise<TransferReportSpec> {
   const providerId = (await getSetting<string>(TRANSFER_PROVIDER_KEY, "")).trim();
   const provider = providerId ? (providers ?? (await shopProviders())).getById<unknown>("payment", providerId) : null;
-  return localizedReportSpec(await transferReportSpec(provider), await getLocale());
+  return localizedReportSpec(await transferReportSpec(provider), await getSiteLocale());
 }
 
 /**
@@ -49,7 +49,7 @@ export async function loadTransferProviders(providers?: Registry): Promise<strin
 
 /** 插件宣告的結帳欄位(給結帳頁畫;label 是網站語言)。 */
 export async function loadCheckoutFields(providers?: Registry): Promise<PublicCheckoutField[]> {
-  return publicCheckoutFields(await listCheckoutFields(providers ?? (await shopProviders())), await getLocale());
+  return publicCheckoutFields(await listCheckoutFields(providers ?? (await shopProviders())), await getSiteLocale());
 }
 
 /** 訂單 meta 的名字 → 欄位名稱(後台訂單列表用;宣告它的插件停用了就沒有)。 */

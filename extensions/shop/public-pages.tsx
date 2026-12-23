@@ -1,5 +1,5 @@
 import { getSetting } from "@/lib/settings";
-import { getLocale } from "@/lib/i18n/server";
+import { getSiteLocale } from "@/lib/i18n/server";
 import { say } from "@/lib/i18n/localized";
 import { db } from "@/lib/db";
 import { publicSignInPage } from "@/lib/sign-in-page";
@@ -72,7 +72,7 @@ async function checkoutSignInHref(): Promise<string> {
  */
 export async function ShopCartPage({ shopHref }: { shopHref?: string; params?: Record<string, string> }) {
   const href = shopHref ?? (await defaultShopHref());
-  const t = say(await getLocale());
+  const t = say(await getSiteLocale());
   return (
     <ShopPageShell title={t("Cart", "購物車")}>
       {/* 購物車連結(?add=)。放在插槽外面:換掉購物車的站台,連結照樣有用(同一份 cart-store)。 */}

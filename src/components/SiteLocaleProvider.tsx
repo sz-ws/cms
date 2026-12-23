@@ -5,7 +5,7 @@ import { useOptionalLocale } from "@/lib/i18n/I18nProvider";
 import type { Locale } from "@/lib/i18n";
 import { say, type Say } from "@/lib/i18n/localized";
 
-// client 端的網站語言(core.locale)。同時區(DateTimeProvider)與幣別(CurrencyProvider):root layout 讀一次包在
+// client 端的網站語言(getSiteLocale:選過的 core.locale,沒選過是中文)。同時區(DateTimeProvider)與幣別(CurrencyProvider):root layout 讀一次包在
 // 最外層。公開頁沒有 I18nProvider,也不該載入整份字典,所以公開頁的元件用這裡的 useSay() 把兩種語言寫在一起。
 
 const SiteLocaleContext = createContext<Locale | null>(null);
@@ -20,7 +20,7 @@ export function useSiteLocale(): Locale {
   return useOptionalLocale() ?? site ?? "zh-Hant";
 }
 
-/** `const t = useSay()`,然後 `t("Subtotal", "小計")`。伺服器上用 `say(await getLocale())`。 */
+/** `const t = useSay()`,然後 `t("Subtotal", "小計")`。伺服器上用 `say(await getSiteLocale())`,後台頁用 `getLocale()`。 */
 export function useSay(): Say {
   const locale = useSiteLocale();
   return useMemo(() => say(locale), [locale]);

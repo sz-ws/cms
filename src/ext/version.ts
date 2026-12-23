@@ -1993,7 +1993,6 @@
 // error no longer carries its values.
 // Unversioned (2026-12-23): Settings can restore entries from an export file (POST /api/export/restore, full admin). It
 // writes entries without firing `content:*` hooks or webhooks. `meta.excludes` of the export names three more things.
-export const CORE_API_VERSION = "2.3.0";
 // 2.4.0: a plugin can add to another plugin's public detail page, and code plugins can follow the site language.
 //   `publicDetailFieldSlot(contentType)` (core-slots.ts, slot `public.detail-field.<extId>.<type>`): every field the
 //   generic public detail page shows is the default content of the slot; a fill gets `{ entry, field }`, so it needs no

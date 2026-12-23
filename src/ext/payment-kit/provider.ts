@@ -12,7 +12,7 @@ import type { CoreServices } from "../services";
 import type { GatewayUrls, PaymentGatewayAdapter } from "./types";
 import { settlePayment, TABLE_RE } from "./settle";
 import { paymentReturnPath } from "./return-page";
-import { getLocale } from "@/lib/i18n/server";
+import { getSiteLocale } from "@/lib/i18n/server";
 import { renderResultPage, type ResultOutcome } from "./result-page";
 import { formatMoney } from "../commerce-kit/money";
 
@@ -170,7 +170,7 @@ class KitPaymentProvider implements PaymentProvider, CallbackReceiver {
       getSetting<string>("core.siteTitle", ""),
       getSetting<string>("core.brandLogo", ""),
       getSetting<string>("core.currency", ""),
-      getLocale(),
+      getSiteLocale(),
     ]);
     const orderNo = parsed?.orderNo ?? "";
     const row = orderNo

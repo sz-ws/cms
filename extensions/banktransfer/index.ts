@@ -5,7 +5,7 @@ import type { CheckoutRequest, PaymentReadiness } from "@/ext/capabilities";
 import type { CoreServices } from "@/ext/services";
 import { formatMoney } from "@/ext/commerce-kit/money";
 import { say } from "@/lib/i18n/localized";
-import { getLocale } from "@/lib/i18n/server";
+import { getSiteLocale } from "@/lib/i18n/server";
 import { getSiteCurrency } from "@/lib/units-server";
 import { BankTransferAdminPage } from "./admin-page";
 import { banktransferSkills } from "./skills";
@@ -65,7 +65,7 @@ async function buildInstructions(
   services: CoreServices,
   req: CheckoutRequest,
 ): Promise<ManualInstructionsResult> {
-  const [account, currency, locale] = await Promise.all([readAccount(services), getSiteCurrency(), getLocale()]);
+  const [account, currency, locale] = await Promise.all([readAccount(services), getSiteCurrency(), getSiteLocale()]);
   if (!account) return { ok: false, error: "not_configured" };
   const { bankName, bankCode, accountNumber, accountName } = account;
   const t = say(locale);

@@ -20,6 +20,7 @@ import { Geist, Inter } from "next/font/google";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { DateTimeProvider } from "@/components/DateTimeProvider";
 import { CurrencyProvider } from "@/components/CurrencyProvider";
+import { getSiteLocale } from "@/lib/i18n/server";
 import { SiteLocaleProvider } from "@/components/SiteLocaleProvider";
 import { getSiteShell } from "@/lib/site-shell";
 import { cn } from "@/lib/utils";
@@ -73,7 +74,7 @@ export default async function RootLayout({
   // 英文念中文;宣告式插件的 script 也只能從這裡知道頁面是什麼語言。
   // 1.63.0:站台幣別(core.currency)同樣給所有 client component(useSiteCurrency / MoneyText)。
   // 網站語言也給 client component(useSiteLocale / useSay):公開頁沒有 I18nProvider。
-  const { timeZone, locale, currency } = await getSiteShell();
+  const [{ timeZone, locale, currency }, siteLocale] = await Promise.all([getSiteShell(), getSiteLocale()]);
   return (
     <html
       lang={locale}
@@ -82,7 +83,7 @@ export default async function RootLayout({
       <body>
         <DateTimeProvider timeZone={timeZone}>
           <CurrencyProvider currency={currency}>
-            <SiteLocaleProvider locale={locale}>
+            <SiteLocaleProvider locale={siteLocale}>
               <TooltipProvider>{children}</TooltipProvider>
             </SiteLocaleProvider>
           </CurrencyProvider>
