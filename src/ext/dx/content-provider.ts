@@ -824,6 +824,7 @@ export class CoreContentProvider implements ContentProvider {
       publishAt: effectivePublishAt,
       data: entry.data,
       reason: "update",
+      before: existing,
     });
     await this.hooks.doAction("content:updated", {
       type,

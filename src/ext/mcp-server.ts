@@ -60,7 +60,9 @@ export interface JsonRpcResponse {
 export interface McpSession {
   /** 這條連線能不能用 write tool(同意畫面上選了「可以查看與修改」)。 */
   canWrite: boolean;
-  /** 連線的 App 名稱(稽核用)。 */
+  /** 這條連線的 id(mcp_grants.id)。版本歷史用它分辨不同的連線。 */
+  connectionId: string;
+  /** 連線的 App 名稱(稽核與版本歷史用)。 */
   app: string;
   /** write 成功時那一行摘要的語言(站台的後台語言)。 */
   locale: Locale;
@@ -191,7 +193,11 @@ async function callTool(params: Record<string, unknown>, session: McpSession): P
   // 省略 arguments 等同空物件(同 /execute 對 args 的處理);null 不當成 {}。
   const args = params.arguments === undefined ? {} : params.arguments;
   const ctx = await session.toolCtx();
-  const outcome = await invokeAgentTool(tool, ctx, args);
+  const outcome = await invokeAgentTool(tool, ctx, args, {
+    kind: "mcp",
+    connectionId: session.connectionId,
+    app: session.app,
+  });
   await recordAgentToolRun({
     actor: ctx.user,
     toolName: tool.name,

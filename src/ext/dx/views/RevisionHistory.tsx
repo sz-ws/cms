@@ -41,6 +41,9 @@ export interface RevisionRowDTO {
   reason: "create" | "update" | "restore";
   createdAt: number;
   actorName: string | null;
+  /** 誰寫的(migrations/0028)。人與不知道(舊版本)不標;助理與 AI 連線標出來。 */
+  origin: "person" | "assistant" | "mcp" | null;
+  originApp: string | null;
 }
 
 interface RevisionDetailDTO extends RevisionRowDTO {
@@ -57,6 +60,15 @@ export interface RevisionHistoryProps {
   now: number;
   /** 1.50.0:只能檢視這一頁的角色看得到版本,不給還原。 */
   readOnly?: boolean;
+}
+
+/** AI 寫的版本標出是哪一個;人寫的不標(預設就是人)。 */
+function originLabel(row: RevisionRowDTO, t: ReturnType<typeof useT>): string | null {
+  if (row.origin === "assistant") return t("revisions.origin.assistant");
+  if (row.origin === "mcp") {
+    return t("revisions.origin.mcp", { app: row.originApp || t("aiConnect.unnamed") });
+  }
+  return null;
 }
 
 /** 任意快照值 → 一行可讀預覽(物件/陣列走 JSON,過長截斷)。 */
@@ -127,7 +139,14 @@ export function RevisionHistory({
       label: t("revisions.colWho"),
       // 查無使用者(帳號已刪 / 匿名公開建立)→ 整格留白,絕不落地內部 user id。
       render: (r) => (
-        <span className="text-[13px] text-black/55 admin:text-ink/55">{r.actorName ?? ""}</span>
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-black/55 admin:text-ink/55">
+          {r.actorName ?? ""}
+          {originLabel(r, t) && (
+            <span className="rounded-full bg-black/[0.045] px-2 py-0.5 text-[11px] font-medium text-black/55 admin:bg-ink/[0.045] admin:text-ink/55">
+              {originLabel(r, t)}
+            </span>
+          )}
+        </span>
       ),
     },
     {
@@ -319,6 +338,7 @@ function RevisionSheetBody({
           {summary.actorName
             ? t("revisions.sheetBy", { name: summary.actorName })
             : t("revisions.subtitle")}
+          {originLabel(summary, t) && ` · ${originLabel(summary, t)}`}
         </SheetDescription>
       </SheetHeader>
 
@@ -362,6 +382,10 @@ function RevisionSheetBody({
               {summary.slug}
             </span>
           </div>
+        )}
+
+        {!readOnly && !isCurrent && (
+          <p className="text-[12px] text-black/45 admin:text-ink/45">{t("revisions.restoreScope")}</p>
         )}
 
         {notice && (

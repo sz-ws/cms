@@ -1156,7 +1156,11 @@ export const en = {
   "revisions.emptySnapshot": "This version has no field values.",
   "revisions.slugLabel": "Slug",
   "revisions.restore": "Restore this version",
-  "revisions.restoreConfirm": "Restore? Current content is kept in the history.",
+  "revisions.restoreConfirm": "Restore? The current content stays in the history.",
+  "revisions.restoreScope":
+    "Restoring brings back the content only. Whether the entry is published or scheduled stays as it is now.",
+  "revisions.origin.assistant": "AI assistant",
+  "revisions.origin.mcp": "via {app}",
   "revisions.restoring": "Restoring…",
   "revisions.restored": "Restored",
   "revisions.restoreFailed": "Restore failed.",
@@ -1307,6 +1311,14 @@ export const en = {
   "agent.audit.emptyFiltered": "Nothing matches this filter.",
   "agent.audit.older": "Older",
   "agent.audit.showTool": "Only this tool",
+  "agent.audit.undo": "Undo this change",
+  "agent.audit.undoConfirm": "Undo? The entry goes back to how it was before.",
+  "agent.audit.undoing": "Undoing…",
+  "agent.audit.undone": "Undone. The entry is back to how it was before this change.",
+  "agent.audit.undoChanged":
+    "The entry has changed since, so this can't be undone here. Open the entry's history to pick a version.",
+  "agent.audit.undoGone": "The entry or the version before this change no longer exists.",
+  "agent.audit.undoFailed": "Undo failed. Nothing was changed.",
 
   // JavaScript sandbox card (spec §4.7). No confirmation button: the snippet has
   // no side effects, cannot reach this site's data and has no network. What it

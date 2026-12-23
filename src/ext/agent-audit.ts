@@ -1,6 +1,6 @@
-import { and, desc, eq, lt, or, type SQL } from "drizzle-orm";
+import { and, desc, eq, lt, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { agentAudit } from "@/lib/schema";
+import { agentAudit, contentRevisions } from "@/lib/schema";
 import type { SessionUser } from "@/lib/auth";
 import type { AgentToolKind, AgentToolResult } from "./agent-tools";
 
@@ -111,6 +111,8 @@ export async function recordAgentToolRun(entry: AgentAuditEntry): Promise<void> 
           : null,
         error: outcome.ok ? null : errorSummary(outcome),
         app: entry.app ? truncate(entry.app, AGENT_AUDIT_APP_MAX) : null,
+        revisionId: outcome.ok ? (outcome.revision?.id ?? null) : null,
+        previousRevisionId: outcome.ok ? (outcome.revision?.previousId ?? null) : null,
       });
   } catch (e) {
     console.error(`[agent-audit] failed to record "${entry.toolName}"`, e);
@@ -148,6 +150,23 @@ export interface AgentAuditCursor {
   id: string;
 }
 
+/**
+ * 復原這一列需要的東西(0028)。復原本身不在這裡:頁面拿它呼叫內容自己的還原端點
+ * (dx/crud.ts 的 revisions/:revId/restore),權限與副作用都是那一條的。
+ */
+export interface AgentAuditUndo {
+  /** 內容型別拆成兩段,組端點網址用(`<extId>.<typeName>`)。 */
+  extId: string;
+  typeName: string;
+  contentId: string;
+  /** 這次執行寫出的版本。端點用它確認「之後沒有人改過」。 */
+  revisionId: string;
+  /** 寫入前的那一版。 */
+  previousRevisionId: string;
+  /** 之後又有新的版本(有人改過,或已經復原過):不給按鈕,說明原因。 */
+  changedSince: boolean;
+}
+
 export interface AgentAuditRow {
   id: string;
   at: number;
@@ -162,6 +181,8 @@ export interface AgentAuditRow {
   error: string | null;
   /** source = "mcp" 的列才有:那個 App 的名字。 */
   app: string | null;
+  /** 改了一筆既有內容、而且前後兩版都還在才有;其餘(查詢、建立、刪除、版本已修剪)是 null。 */
+  undo: AgentAuditUndo | null;
 }
 
 export interface AgentAuditPage {
@@ -187,6 +208,49 @@ export function parseAuditCursor(raw: string | null | undefined): AgentAuditCurs
   const id = raw.slice(dot + 1);
   if (!Number.isSafeInteger(at) || at < 0 || !/^[0-9a-f-]{36}$/i.test(id)) return null;
   return { at, id };
+}
+
+/**
+ * 稽核列 id → 復原需要的東西。另開一次查詢而不是 join 進列表:版本表讀不到時,紀錄照樣看得到,
+ * 只是沒有復原。id 用 json_each 傳(D1 一句最多綁 100 個參數,一頁最多 200 列)。
+ */
+async function undoTargets(auditIds: readonly string[]): Promise<Map<string, AgentAuditUndo>> {
+  const targets = new Map<string, AgentAuditUndo>();
+  if (auditIds.length === 0) return targets;
+  try {
+    const rows = await db()
+      .select({
+        auditId: agentAudit.id,
+        revisionId: contentRevisions.id,
+        contentId: contentRevisions.contentId,
+        type: contentRevisions.type,
+        previousRevisionId: agentAudit.previousRevisionId,
+        newestId: sql<string>`(SELECT n.id FROM content_revisions n WHERE n.content_id = ${contentRevisions.contentId} ORDER BY n.created_at DESC, n.id DESC LIMIT 1)`,
+      })
+      .from(agentAudit)
+      .innerJoin(contentRevisions, eq(contentRevisions.id, agentAudit.revisionId))
+      .where(
+        and(
+          sql`${agentAudit.id} IN (SELECT value FROM json_each(${JSON.stringify(auditIds)}))`,
+          sql`EXISTS (SELECT 1 FROM content_revisions p WHERE p.id = ${agentAudit.previousRevisionId})`,
+        ),
+      );
+    for (const row of rows) {
+      const dot = row.type.indexOf(".");
+      if (dot <= 0 || !row.previousRevisionId) continue;
+      targets.set(row.auditId, {
+        extId: row.type.slice(0, dot),
+        typeName: row.type.slice(dot + 1),
+        contentId: row.contentId,
+        revisionId: row.revisionId,
+        previousRevisionId: row.previousRevisionId,
+        changedSince: row.newestId !== row.revisionId,
+      });
+    }
+  } catch (e) {
+    console.error("[agent-audit] undo lookup failed", e);
+  }
+  return targets;
 }
 
 export async function listAgentAudit(
@@ -220,7 +284,9 @@ export async function listAgentAudit(
     .orderBy(desc(agentAudit.at), desc(agentAudit.id))
     .limit(limit + 1);
 
-  const page = rows.slice(0, limit).map((r) => ({
+  const shown = rows.slice(0, limit);
+  const undo = await undoTargets(shown.filter((r) => r.previousRevisionId !== null).map((r) => r.id));
+  const page = shown.map((r) => ({
     id: r.id,
     at: r.at,
     userId: r.userId,
@@ -233,6 +299,7 @@ export async function listAgentAudit(
     result: r.result,
     error: r.error,
     app: r.app,
+    undo: undo.get(r.id) ?? null,
   }));
   const last = page[page.length - 1];
   return {

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { SessionUser } from "@/lib/auth";
 import type { Locale } from "@/lib/i18n/index";
+import { runAsAgentWrite, type AgentWriteScope, type CapturedRevision, type WriteOrigin } from "@/lib/write-origin";
 import type { AgentDisplay } from "./agent-display";
 import type { AgentPreview } from "./agent-preview";
 import type { CoreServices } from "./services";
@@ -254,7 +255,11 @@ export class AgentToolRegistryImpl implements AgentToolRegistry {
 
 /** invokeAgentTool 的結果。永不 throw,同 AiGenerateResult 哲學。 */
 export type AgentToolResult =
-  | { ok: true; result: unknown }
+  /**
+   * revision:這次執行寫出的內容版本(稽核列記下它,復原用)。沒寫內容就沒有;一次寫了不只
+   * 一筆也沒有 —— 只復原其中一筆會讓人以為整件事都退回去了。
+   */
+  | { ok: true; result: unknown; revision?: CapturedRevision }
   | { ok: false; error: string; issues?: string[] };
 
 function summarizeError(e: unknown): string {
@@ -272,6 +277,9 @@ function summarizeError(e: unknown): string {
  * 把它定在這裡,兩個端點(/chat 的 read 與 /execute 的 write)就不可能各記各的。
  * 錯誤字串截 200 字,與 ai:generate 的上游錯誤摘要慣例一致。
  *
+ * `origin`:誰在用這個 tool。省略 = 後台助理;/api/mcp 傳連線。執行期間寫的內容,版本歷史
+ * 都記在這個來源與 ctx.user 頭上(src/lib/write-origin.ts)。
+ *
  * 注意:本函式**不**檢查 kind —— 「write 不得在 loop 內執行」是呼叫端的責任,
  * 而且應該在挑 tool 的時候就擋掉(loop 只拿 list("read")),不是執行到一半才發現。
  */
@@ -279,6 +287,7 @@ export async function invokeAgentTool(
   tool: AgentTool,
   ctx: AgentToolCtx,
   args: unknown,
+  origin: WriteOrigin = { kind: "assistant" },
 ): Promise<AgentToolResult> {
   const parsed = tool.schema.safeParse(args);
   if (!parsed.success) {
@@ -291,7 +300,11 @@ export async function invokeAgentTool(
     };
   }
   try {
-    return { ok: true, result: await tool.execute(ctx, parsed.data) };
+    const scope: AgentWriteScope = { origin, actorId: ctx.user.id, revisions: [] };
+    const result = await runAsAgentWrite(scope, () => tool.execute(ctx, parsed.data));
+    return scope.revisions.length === 1
+      ? { ok: true, result, revision: scope.revisions[0] }
+      : { ok: true, result };
   } catch (e) {
     console.error(`[agent-tools] "${tool.name}" failed`, e);
     return { ok: false, error: summarizeError(e) };
