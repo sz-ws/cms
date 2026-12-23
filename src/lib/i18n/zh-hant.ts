@@ -385,6 +385,22 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "mediaUpload.dropHint": "拖放檔案或點擊瀏覽",
   "mediaUpload.hint": "圖片、影片、音訊、PDF · 每個最多 25MB",
 
+  "mediaUpload.privacyHint": "照片裡看不見的資料（拍攝地點、時間）會拿掉，畫面不變。",
+  "mediaUpload.locationUnread": "看不懂這種格式，檔案照原樣存著，可能還寫著拍攝地點：{names}",
+  "mediaGrid.mayHoldLocation": "可能寫著拍攝地點",
+
+  // MediaCleanCard
+  "mediaClean.title": "以前上傳的照片可能寫著拍攝地點",
+  "mediaClean.desc": "手機和相機會把地點、時間、機型寫進檔案裡，下載的人都讀得到。這裡會拿掉它們，連同作者、版權這類附註。照片的網址和畫質不變；別人已經存下來的檔案改不到。",
+  "mediaClean.start": "清理以前的檔案",
+  "mediaClean.stop": "停止",
+  "mediaClean.continue": "繼續",
+  "mediaClean.progress": "看過 {checked} / {total} 個檔案，拿掉了 {cleaned} 個檔案裡的資料。",
+  "mediaClean.progressNoTotal": "看過 {checked} 個檔案，拿掉了 {cleaned} 個檔案裡的資料。",
+  "mediaClean.done": "完成。看過 {checked} 個檔案，拿掉了 {cleaned} 個檔案裡的資料。",
+  "mediaClean.failed": "做到一半停了。做好的不會白費，按「繼續」接著做。",
+  "mediaClean.unknown": "有 {count} 個檔案看不懂，照原樣留著：{names}",
+
   // MediaLibrary
   "mediaLibrary.loadFailed": "無法載入更多檔案。",
   "mediaLibrary.networkError": "網路連線錯誤。",

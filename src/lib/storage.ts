@@ -1,5 +1,6 @@
 import { nanoid } from "nanoid";
 import { getStorage } from "./cf";
+import { CONTAINER_SNIFF_BYTES, sniffMetadataContainer, stripFileMetadata } from "./file-metadata";
 import { sniffImageSize, SNIFF_BYTES } from "./image-dimensions";
 import { declareVisitorFacing, wrote } from "./visitor-facing";
 // 注意:loader 以動態 import 載入,避免 storage → loader → registry → posts/api →
@@ -29,12 +30,26 @@ export interface StoredFile {
    */
   width?: number;
   height?: number;
+  /**
+   * 檔案裡看不見的資料(拍攝地點、時間、機型)查過了沒。`checked` = 查過,有的話已經拿掉;
+   * `unknown` = 檔案的結構看不懂,照原樣存著,可能還寫著拍攝地點。省略 = 沒查過(這個功能之前
+   * 上傳的舊檔案),或是這一種檔案不會寫地點。存在 customMetadata,欄位名 "loc"。
+   */
+  location?: "checked" | "unknown";
 }
 
 /** customMetadata 的欄位名。單一常數,避免各處字面值飄移。 */
 const ALT_META_KEY = "alt";
 const WIDTH_META_KEY = "w";
 const HEIGHT_META_KEY = "h";
+const LOCATION_META_KEY = "loc";
+const LOCATION_META = { checked: "1", unknown: "?" } as const;
+
+function locationOf(meta: Record<string, string> | undefined): { location?: StoredFile["location"] } {
+  const raw = meta?.[LOCATION_META_KEY];
+  if (raw === LOCATION_META.checked) return { location: "checked" };
+  return raw === LOCATION_META.unknown ? { location: "unknown" } : {};
+}
 
 /** customMetadata 的字串值 → 正整數;非法一律 undefined。 */
 function parseDim(raw: string | undefined): number | undefined {
@@ -80,6 +95,60 @@ async function sniffDims(
   } catch {
     // 嗅探絕不可以讓上傳失敗 —— 尺寸是加分項,檔案本身才是重點。
     return {};
+  }
+}
+
+/**
+ * 拿掉隱藏資料時整份要讀進記憶體;比這大的照原樣存。後台上傳上限 25 MB(media-upload.ts),
+ * 只有插件自己存的大檔會超過。
+ */
+const HIDDEN_DATA_MAX_BYTES = 40 * 1024 * 1024;
+
+/** 比這小的檔案放不下一組經緯度(光是 Exif 的 GPS 表就更長)。 */
+const LOCATION_MIN_BYTES = 64;
+
+/** 不會寫拍攝地點的圖片與影片格式(網頁素材、螢幕錄影)。 */
+const NO_LOCATION_TYPES = /^(image\/(svg\+xml|gif|bmp|x-icon|vnd\.microsoft\.icon)|video\/webm)\b/i;
+/** 瀏覽器常常不認得、送成 octet-stream 的相機檔。 */
+const CAMERA_EXTS = /\.(heic|heif|tiff?|dng|cr2|cr3|nef|arw|raf|orf|rw2|jxl|avi|mkv|mts|m2ts|3gp|mov)$/i;
+
+/** 這種檔案可能寫著拍攝地點嗎(只看名字與型別;讀不懂結構時用來決定要不要講)。 */
+function mayHideLocation(contentType: string, name: string): boolean {
+  if (NO_LOCATION_TYPES.test(contentType)) return false;
+  return /^(image\/|video\/|audio\/(mp4|m4a|x-m4a))/i.test(contentType) || CAMERA_EXTS.test(name);
+}
+
+type StoredBody = ReadableStream | ArrayBuffer | Uint8Array<ArrayBuffer> | Blob;
+
+/**
+ * 存檔之前拿掉看不見的資料(file-metadata.ts)。認格式只看檔頭,別種檔案不會被讀進記憶體。
+ * 永不 throw:處理不了就存原檔,location 說實話。
+ */
+async function withoutHiddenData(
+  body: ReadableStream | ArrayBuffer | Blob,
+  contentType: string,
+  name: string,
+): Promise<{ body: StoredBody; location?: StoredFile["location"] }> {
+  const size = body instanceof ReadableStream ? Infinity : body instanceof Blob ? body.size : body.byteLength;
+  const suspect = size >= LOCATION_MIN_BYTES && mayHideLocation(contentType, name);
+  const asIs = { body, ...(suspect ? { location: "unknown" as const } : {}) };
+  // 串流不能先看一眼再放回去。圖片夠小,收進來處理;其他串流(影片)照原樣存。
+  if (body instanceof ReadableStream) {
+    if (!suspect || !/^image\//i.test(contentType)) return asIs;
+    const buffer = await new Response(body).arrayBuffer();
+    return withoutHiddenData(buffer, contentType, name);
+  }
+  try {
+    const head = body instanceof Blob ? await body.slice(0, CONTAINER_SNIFF_BYTES).arrayBuffer() : body.slice(0, CONTAINER_SNIFF_BYTES);
+    if (sniffMetadataContainer(new Uint8Array(head)) === null || size > HIDDEN_DATA_MAX_BYTES) return asIs;
+    // 自己的一份:下面是原地修改,呼叫端手上的資料不能跟著變。
+    const own = new Uint8Array(body instanceof Blob ? await body.arrayBuffer() : body.slice(0));
+    const { outcome, bytes } = stripFileMetadata(own);
+    if (outcome === "unknown") return { body, location: "unknown" };
+    return { body: outcome === "cleaned" ? bytes : body, location: "checked" };
+  } catch (error) {
+    console.error("[storage] could not check a file for hidden data; storing it unchanged", error);
+    return asIs;
   }
 }
 
@@ -143,13 +212,15 @@ export async function putFile(
   const normalized = alt ? normalizeAlt(alt) : "";
   // 尺寸在**寫入時**嗅一次就定案:R2 不會重跑上傳,漏掉就永遠補不回來。
   const dims = await sniffDims(body, contentType);
+  const kept = await withoutHiddenData(body, contentType, filename);
   const customMetadata: Record<string, string> = {};
   if (normalized) customMetadata[ALT_META_KEY] = normalized;
   if (dims.width !== undefined && dims.height !== undefined) {
     customMetadata[WIDTH_META_KEY] = String(dims.width);
     customMetadata[HEIGHT_META_KEY] = String(dims.height);
   }
-  const obj = await getStorage().put(key, body, {
+  if (kept.location) customMetadata[LOCATION_META_KEY] = LOCATION_META[kept.location];
+  const obj = await getStorage().put(key, kept.body, {
     httpMetadata: { contentType },
     // customMetadata 只在有值時帶,免得每個物件都掛一個空欄位。
     ...(Object.keys(customMetadata).length > 0 ? { customMetadata } : {}),
@@ -160,6 +231,7 @@ export async function putFile(
     contentType,
     ...(normalized ? { alt: normalized } : {}),
     ...dims,
+    ...(kept.location ? { location: kept.location } : {}),
   };
   await invalidateStorageIndex();
   // storage:uploaded hook(03 §1:({ key, size, contentType }))。
@@ -190,6 +262,7 @@ export async function headFile(key: string): Promise<StoredFile | null> {
     contentType: obj.httpMetadata?.contentType ?? "application/octet-stream",
     ...(alt ? { alt } : {}),
     ...dimsOf(obj.customMetadata),
+    ...locationOf(obj.customMetadata),
   };
 }
 
@@ -236,6 +309,7 @@ export async function listFiles(
       contentType: o.httpMetadata?.contentType ?? "application/octet-stream",
       ...(alt ? { alt } : {}),
       ...dimsOf(o.customMetadata),
+      ...locationOf(o.customMetadata),
     };
   });
   return {
@@ -299,6 +373,93 @@ export async function updateFileAlt(
       // w / h 已經隨 customMetadata 原樣寫回(見上方 spread);回傳的 DTO 也要帶,
       // 否則 admin 端存一次 alt 就會把尺寸從畫面上抹掉。
       ...dimsOf(customMetadata),
+      ...locationOf(customMetadata),
     },
   };
+}
+
+// ---- 舊檔案:拿掉拍攝地點 ----------------------------------------------------
+// 上傳時就處理的規則(withoutHiddenData)管不到先前已經存著的檔案。媒體庫的按鈕一批一批叫
+// 這一支(/api/media/clean)。網址不變,只換內容;看過的都留下記號,中斷之後從頭再來也只會
+// 略過它們,不會重讀。
+
+/** 一批最多讀幾個檔案、幾個 byte。一次只有一份在記憶體裡。 */
+const CLEAN_BATCH_FILES = 12;
+const CLEAN_BATCH_BYTES = 30 * 1024 * 1024;
+
+export interface CleanBatch {
+  /** 這一批看過幾個檔案(含不必處理的)。 */
+  checked: number;
+  /** 拿掉了東西的有幾個。 */
+  cleaned: number;
+  /** 看不懂、照原樣留著的檔案。 */
+  unknown: string[];
+  /** 接著做要給的游標;null = 全部看完了。 */
+  cursor: string | null;
+}
+
+/** 游標是 `<這一頁從第幾個開始>:<R2 的游標>`:一頁一百個檔案,一批做不完。壞的當作從頭。 */
+function parseCleanCursor(raw: string | null): { offset: number; page: string | undefined } {
+  const match = /^(\d{1,4}):([^]*)$/.exec(raw ?? "");
+  return match ? { offset: Number(match[1]), page: match[2] || undefined } : { offset: 0, page: undefined };
+}
+
+export async function cleanStoredFiles(rawCursor: string | null): Promise<CleanBatch> {
+  const { offset, page } = parseCleanCursor(rawCursor);
+  const listing = await getStorage().list({ limit: 100, cursor: page, include: ["httpMetadata", "customMetadata"] });
+  const batch: CleanBatch = { checked: 0, cleaned: 0, unknown: [], cursor: null };
+  let files = 0;
+  let bytes = 0;
+  let index = offset;
+  for (; index < listing.objects.length; index++) {
+    const listed = listing.objects[index];
+    const known = locationOf(listed.customMetadata).location;
+    const contentType = listed.httpMetadata?.contentType ?? "";
+    if (known === undefined && mayHideLocation(contentType, listed.key)) {
+      if (files >= CLEAN_BATCH_FILES || (files > 0 && bytes + listed.size > CLEAN_BATCH_BYTES)) break;
+      files++;
+      bytes += listed.size;
+      const outcome = await cleanStoredFile(listed.key);
+      if (outcome === "cleaned") batch.cleaned++;
+      if (outcome === "unknown") batch.unknown.push(listed.key);
+    } else if (known === "unknown") {
+      batch.unknown.push(listed.key);
+    }
+    batch.checked++;
+  }
+  if (index < listing.objects.length) batch.cursor = `${index}:${page ?? ""}`;
+  else if (listing.truncated) batch.cursor = `0:${listing.cursor}`;
+  if (batch.cleaned > 0) await invalidateStorageIndex();
+  return batch;
+}
+
+/** 一個檔案。期間被換掉或刪掉(etag 不同)就不動它,也不留記號。 */
+async function cleanStoredFile(key: string): Promise<"clean" | "cleaned" | "unknown" | "skipped"> {
+  const obj = await getStorage().get(key);
+  if (!obj) return "skipped";
+  let result: ReturnType<typeof stripFileMetadata> | null = null;
+  if (obj.size <= HIDDEN_DATA_MAX_BYTES) result = stripFileMetadata(new Uint8Array(await obj.arrayBuffer()));
+  else await obj.body?.cancel();
+  // 太大的檔案不讀進來,也就不能重寫一次留記號;每次都會列出來。
+  if (!result) return "unknown";
+  const location = result.outcome === "unknown" ? "unknown" : "checked";
+  const put = await getStorage().put(key, result.bytes, {
+    httpMetadata: obj.httpMetadata,
+    customMetadata: { ...(obj.customMetadata ?? {}), [LOCATION_META_KEY]: LOCATION_META[location] },
+    onlyIf: { etagMatches: obj.etag },
+  });
+  return put ? result.outcome : "skipped";
+}
+
+/** 媒體庫有幾個檔案(清理進度的分母)。每 1000 個一次 list,超過上限回 null。 */
+export async function countStoredFiles(maxPages = 20): Promise<number | null> {
+  let total = 0;
+  let cursor: string | undefined;
+  for (let i = 0; i < maxPages; i++) {
+    const page = await getStorage().list({ cursor, limit: 1000 });
+    total += page.objects.length;
+    if (!page.truncated) return total;
+    cursor = page.cursor;
+  }
+  return null;
 }

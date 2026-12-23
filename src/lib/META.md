@@ -50,6 +50,12 @@
   and the AI upload tool. `remote-image.ts`: turns a URL (server-side fetch; http/https only,
   no credentials, no private hosts, redirects re-checked per hop, timeout, size cap) or base64
   into bytes whose image format is sniffed (`image-dimensions.ts#sniffImageFormat`).
+- `file-metadata.ts`: removes what a photo or video says about itself (place, time, device, XMP/IPTC notes) by
+  blanking it in place: no re-encoding, nothing moves, only orientation, colour and HDR data stay. JPEG, PNG,
+  WebP, AVIF/HEIC, MP4/MOV. Keep lists, not remove lists. A file it doesn't fully understand is left untouched.
+  `storage.ts#putFile` runs it on every upload (it goes by the bytes, not the declared type) and records the result
+  in the object's metadata (`loc`); `cleanStoredFiles` does the same for older files, in batches. Not covered:
+  photos inside PDFs or archives, drone subtitles, video handed over as a stream by a plugin.
 - `ai-notes.ts` (1.60.0): `core.ai.notes` key, 2000-character cap and normalisation.
 - `ai-skills.ts`: the owner's AI skills (`core.ai.skills`) and the length limits plugin skills share.
   Pure (zod only) so the settings card (`AiSkillsManager`) and the validator use one schema.

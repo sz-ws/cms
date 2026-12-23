@@ -15,7 +15,7 @@
 - `ext/[extId]/*`: extension API dispatch (auto-CRUD for declarative content).
 - `extensions/*`: extension registry API (install/uninstall).
 - `files/*`: R2-backed file streaming.
-- `media/*`: media library (upload/list/delete).
+- `media/*`: media library (upload/list/delete); `clean` removes the place from older photos, one batch per call.
 - `mcp`: AI connections' MCP endpoint (bearer from `oauth/*`); `oauth/{register,token,revoke}`
   for the apps, `oauth/authorize` for the consent screen's buttons; `ai-connections/[id]`
   disconnects from Settings (1.59.0). Discovery lives in `app/.well-known/`.

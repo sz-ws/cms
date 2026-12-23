@@ -396,6 +396,22 @@ export const en = {
   "mediaUpload.dropHint": "Drop files or click to browse",
   "mediaUpload.hint": "Images, video, audio, PDF · up to 25MB each",
 
+  "mediaUpload.privacyHint": "Hidden details such as where and when a photo was taken are removed. The picture itself doesn't change.",
+  "mediaUpload.locationUnread": "We couldn't read this format, so it was stored as it is and may still say where it was taken: {names}",
+  "mediaGrid.mayHoldLocation": "May say where it was taken",
+
+  // MediaCleanCard
+  "mediaClean.title": "Older photos may say where they were taken",
+  "mediaClean.desc": "Phones and cameras write the place, the time and the device into the file, and anyone who downloads it can read them. This removes them, along with notes such as author or copyright. Pictures keep their address and quality. Copies people already saved don't change.",
+  "mediaClean.start": "Remove from older files",
+  "mediaClean.stop": "Stop",
+  "mediaClean.continue": "Continue",
+  "mediaClean.progress": "Checked {checked} of {total}. Removed hidden details from {cleaned}.",
+  "mediaClean.progressNoTotal": "Checked {checked} so far. Removed hidden details from {cleaned}.",
+  "mediaClean.done": "Done. Checked {checked} files and removed hidden details from {cleaned}.",
+  "mediaClean.failed": "It stopped halfway. What is done stays done; press Continue to go on.",
+  "mediaClean.unknown": "{count} could not be read and were left as they are: {names}",
+
   // MediaLibrary
   "mediaLibrary.loadFailed": "Could not load more assets.",
   "mediaLibrary.networkError": "Network error.",
