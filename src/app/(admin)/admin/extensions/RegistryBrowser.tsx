@@ -806,15 +806,21 @@ export function RegistryBrowser({ open = null }: { open?: EntryRef | null } = {}
   // 1.58.0:分類、標籤、只看已安裝、搜尋字,四個條件同時成立。
   const [filter, setFilter] = useState<StoreFilter>(NO_FILTER);
   const updateFilter = (patch: Partial<StoreFilter>) => setFilter((prev) => ({ ...prev, ...patch }));
-  // 1.56.0:open —— 網址帶的插件(上新通知的「查看」)。換了一個就直接打開它的詳情。
-  const [selected, setSelected] = useState<EntryRef | null>(open);
-  const [openedFrom, setOpenedFrom] = useState<EntryRef | null>(open);
-  if (open && (open.source !== openedFrom?.source || open.id !== openedFrom?.id)) {
-    setOpenedFrom(open);
-    setSelected(open);
-  }
-  const setSelectedEntry = (entry: RegistryEntry | null) =>
-    setSelected(entry ? { source: entry.source, id: entry.id } : null);
+  // 打開哪一個插件的詳情由網址決定(?source=&ext=,ExtensionsManager 讀了傳進來):點進去是一筆瀏覽
+  // 紀錄,瀏覽器的上一頁回到商店列表。上新通知的「查看」用的是同一種網址。
+  const selected = open;
+  const setSelectedEntry = (entry: RegistryEntry | null) => {
+    const params = new URLSearchParams(window.location.search);
+    if (entry) {
+      params.set("tab", "browse");
+      params.set("source", entry.source);
+      params.set("ext", entry.id);
+    } else {
+      params.delete("source");
+      params.delete("ext");
+    }
+    window.history.pushState(null, "", `?${params}`);
+  };
 
   useEffect(() => {
     let cancelled = false;

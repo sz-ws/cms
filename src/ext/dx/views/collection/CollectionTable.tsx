@@ -143,7 +143,8 @@ export function CollectionTable({
                 <th
                   key={col.key}
                   className={cn(
-                    "px-4 py-2.5",
+                    // 中文可以在任何字中間斷行:旁邊有長標題時,「封面」會被擠成一字一行。
+                    "px-4 py-2.5 whitespace-nowrap",
                     col.align === "right" && "text-right",
                   )}
                 >
@@ -162,7 +163,7 @@ export function CollectionTable({
                   )}
                 </th>
               ))}
-              <th className="px-4 py-2.5 text-right">
+              <th className="px-4 py-2.5 text-right whitespace-nowrap">
                 <span className="text-[12px] font-medium text-black/45 admin:text-ink/45">
                   {t("collection.statusColumn")}
                 </span>
