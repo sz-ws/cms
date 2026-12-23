@@ -94,9 +94,9 @@ const CONTENTS_DDL =
   "CREATE TABLE IF NOT EXISTS contents (id TEXT PRIMARY KEY, type TEXT NOT NULL, locale TEXT NOT NULL DEFAULT 'en', translation_group TEXT NOT NULL DEFAULT '', slug TEXT, status TEXT NOT NULL DEFAULT 'draft', publish_at INTEGER, data TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);";
 const USERS_DDL =
   "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'editor', created_at INTEGER NOT NULL, avatar_key TEXT, staff_role_id TEXT);";
-// 與 migrations/0010 一字不差(含 FK 子句),讓測試跑的是真的那張表。
+// 與 migrations/0010 + 0028 的欄位相同(含 FK 子句),讓測試跑的是真的那張表。
 const REVISIONS_DDL =
-  "CREATE TABLE IF NOT EXISTS content_revisions (id TEXT PRIMARY KEY, content_id TEXT NOT NULL REFERENCES contents(id) ON DELETE CASCADE, type TEXT NOT NULL, slug TEXT, status TEXT NOT NULL, publish_at INTEGER, data TEXT NOT NULL, actor_id TEXT REFERENCES users(id) ON DELETE SET NULL, reason TEXT NOT NULL, created_at INTEGER NOT NULL);";
+  "CREATE TABLE IF NOT EXISTS content_revisions (id TEXT PRIMARY KEY, content_id TEXT NOT NULL REFERENCES contents(id) ON DELETE CASCADE, type TEXT NOT NULL, slug TEXT, status TEXT NOT NULL, publish_at INTEGER, data TEXT NOT NULL, actor_id TEXT REFERENCES users(id) ON DELETE SET NULL, reason TEXT NOT NULL, created_at INTEGER NOT NULL, origin TEXT, origin_id TEXT, origin_app TEXT);";
 
 const DEF = {
   type: TYPE,
@@ -422,24 +422,16 @@ describe("restoreRevision", () => {
     expect(publicCache.reasons).toEqual([`content:${TYPE}`]);
   });
 
-  it("還原到已發佈的版本(目前是草稿)也通知;草稿還原到草稿不通知", async () => {
+  it("草稿還原不通知頁面快取,還原到發佈過的版本也一樣(仍是草稿)", async () => {
     await setSettings({ "core.revisions.coalesceMs": 0 });
     const p = await newProvider();
-    const entry = await p.create(TYPE, { title: "Hello", body: "draft v1" });
-    const draftRev = (await listRevisions(entry.id)).slice(-1)[0];
-    await p.update(TYPE, entry.id, { body: "draft v2" });
-
-    publicCache.reasons = [];
-    await restoreRevision(entry.id, draftRev.id, { actorId: BOB.id });
-    expect(publicCache.reasons).toEqual([]);
-
-    await p.update(TYPE, entry.id, { status: "published" });
+    const entry = await p.create(TYPE, { title: "Hello", status: "published" });
     const publishedRev = (await listRevisions(entry.id))[0];
     await p.update(TYPE, entry.id, { status: "draft" });
 
     publicCache.reasons = [];
     await restoreRevision(entry.id, publishedRev.id, { actorId: BOB.id });
-    expect(publicCache.reasons).toEqual([`content:${TYPE}`]);
+    expect(publicCache.reasons).toEqual([]);
   });
 
   it("還原本身也留一筆 reason=restore,壞掉的版本仍留在歷史裡", async () => {
@@ -478,7 +470,7 @@ describe("restoreRevision", () => {
     expect(hit?.n).toBe(1);
   });
 
-  it("還原也會恢復 status", async () => {
+  it("還原不改發佈狀態:下架的內容還原成發佈過的版本,仍是草稿", async () => {
     await setSettings({ "core.revisions.coalesceMs": 0 });
     const p = await newProvider();
     const entry = await p.create(TYPE, { title: "Hello", status: "published" });
@@ -487,7 +479,7 @@ describe("restoreRevision", () => {
 
     await restoreRevision(entry.id, first.id, { actorId: ALICE.id });
     const after = await p.get(TYPE, entry.id);
-    expect(after?.status).toBe("published");
+    expect(after?.status).toBe("draft");
   });
 
   it("舊 slug 已被別的項目佔用時沿用目前的 slug,而不是整個還原失敗", async () => {

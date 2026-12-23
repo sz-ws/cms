@@ -241,8 +241,17 @@ export const contentRevisions = sqliteTable(
       enum: ["create", "update", "restore"],
     }).notNull(),
     createdAt: integer("created_at").notNull(),
+    // migrations/0028:誰寫的(人 / 後台助理 / AI 連線)。NULL = 不知道(0028 之前的版本,
+    // 或沒有登入者的寫入)。originId 是 mcp_grants.id(刻意無 FK),originApp 是當時 App 的名字。
+    origin: text("origin", { enum: ["person", "assistant", "mcp"] }),
+    originId: text("origin_id"),
+    originApp: text("origin_app"),
   },
-  (t) => [index("content_revisions_content").on(t.contentId, t.createdAt)],
+  (t) => [
+    index("content_revisions_content").on(t.contentId, t.createdAt),
+    // migrations/0028:舊網址查詢(lib/forwarding-address.ts)。
+    index("content_revisions_type_slug").on(t.type, t.slug, t.createdAt),
+  ],
 );
 
 // core-v2 §3.2:declarative extension —— 儲存於 D1 的驗證後 manifest,request 時由 core 解讀。
@@ -397,6 +406,10 @@ export const agentAudit = sqliteTable(
     // migrations/0025:source = "mcp" 時那個 App 的名字(反正規化,連線撤銷後仍讀得懂);
     // 其餘來源為 NULL。
     app: text("app"),
+    // migrations/0028:這次執行寫出的版本,與它之前的那一版(復原 = 還原成那一版)。
+    // 沒寫內容、或一次寫了不只一筆 = NULL。無 FK:稽核列比版本活得久。
+    revisionId: text("revision_id"),
+    previousRevisionId: text("previous_revision_id"),
   },
   // 唯一的掃描路徑是「最近 N 列」。migration 的 SQL 建的是 `(at DESC)`;drizzle 的
   // index builder 型別在本版不接受欄位的排序方向,故此處只宣告欄位 —— 名稱與欄位

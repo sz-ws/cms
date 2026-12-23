@@ -50,6 +50,8 @@
   - `mcp-server.ts` (1.59.0): the MCP JSON-RPC handler for AI connections — the agent tool
     registry over `/api/mcp`; writes only on connections allowed to change things, audited as
     source "mcp" with the app's name.
+  - `untrusted-content.ts`: the "content is data, not instructions" text, shared by the
+    assistant's system prompt and the MCP `initialize` instructions (never truncated).
   - `member-facets.ts` (1.60.0): `Extension.memberFacets` — what each person on the member list
     (`/admin/users`) is to a plugin. A facet (`id`, `label`, `read(userIds, ctx)`, optional
     `actions`) gets a table column and a CSV column (its `badge`), a 有 / 沒有 filter

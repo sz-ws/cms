@@ -35,6 +35,7 @@ import {
   type ExtraFieldsSetting,
 } from "@/lib/extra-fields";
 import { getExtraFieldsSetting } from "@/lib/extra-fields-server";
+import { agentWriteScope } from "@/lib/write-origin";
 
 // docs/spec-admin-agent.md §2 最值錢的一步:每個 declarative content type 自動長出
 // list/get(read)+ create/update/delete(write)tools,schema 從 manifest fields
@@ -214,6 +215,15 @@ async function mergedExtra(
   const existing = await provider.get(type, id);
   const current = readExtraValues(existing?.data[EXTRA_KEY]);
   return coerceExtraValues(defs, { ...current, ...readExtraValues(incoming) });
+}
+
+/**
+ * 寫入的結果附上這次留下的版本 id(revisionId)。版本紀錄關著就不附。取第一筆:provider 先留版本
+ * 才派送 hook,hook 若又寫了別的內容,排在後面。
+ */
+function withRevisionId<T extends object>(result: T): T & { revisionId?: string } {
+  const captured = agentWriteScope()?.revisions[0];
+  return captured ? { ...result, revisionId: captured.id } : result;
 }
 
 /** edit_text 的一個區塊:一段純文字,或一個 Tiptap 節點。圖片認不出來的當場退回。 */
@@ -456,7 +466,7 @@ export function contentTypeAgentTools(
               if (!planned.ok) throw new Error(planned.error);
               const updated = await provider.update(def.type, args.id, { [args.field]: planned.doc });
               // 回大綱而不是整筆:下一個修改需要的是「現在有哪些區塊」,不是整篇文章再讀一次。
-              return { id: args.id, field: args.field, blocks: richtextOutline(toDoc(updated.data[args.field])) };
+              return withRevisionId({ id: args.id, field: args.field, blocks: richtextOutline(toDoc(updated.data[args.field])) });
             },
           }),
         ];
@@ -486,13 +496,14 @@ export function contentTypeAgentTools(
       },
       run: async (ctx, args) => {
         const provider = await contentProvider(ctx, def);
-        return provider.create(def.type, {
+        const created = await provider.create(def.type, {
           // 額外欄位照 crud.ts 的規則整理(沒有定義的 key 丟掉、空值丟掉)。沒有額外欄位時
           // 不碰:宣告欄位剛好叫 extra 的型別,那一格是插件自己的。
           ...(extras.length > 0 ? withCoercedExtra(extras, args.data) : args.data),
           ...(args.status ? { status: args.status } : {}),
           ...(args.slug ? { slug: args.slug } : {}),
         });
+        return withRevisionId(created);
       },
     }),
     defineAgentTool({
@@ -527,10 +538,11 @@ export function contentTypeAgentTools(
               [EXTRA_KEY]: await mergedExtra(provider, def.type, args.id, extras, args.data[EXTRA_KEY]),
             }
           : args.data;
-        return provider.update(def.type, args.id, {
+        const updated = await provider.update(def.type, args.id, {
           ...data,
           ...(args.status ? { status: args.status } : {}),
         });
+        return withRevisionId(updated);
       },
     }),
     ...editTextTools,

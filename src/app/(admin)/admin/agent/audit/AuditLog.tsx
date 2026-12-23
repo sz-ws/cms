@@ -12,6 +12,7 @@ import { StatusDot } from "@/components/admin/dashboard/StatusDot";
 import { toolLeaf, toolNamespace } from "@/components/admin/agent/tools";
 import type { AgentAuditRow } from "@/ext/agent-audit";
 import { auditHref, type AuditView } from "./audit-filter";
+import { AuditUndo } from "./AuditUndo";
 
 // 稽核列表。視覺沿用面板內的 ToolCallsSection(同一種資料,同一種讀法):白底
 // rounded-[calc(12px*var(--admin-radius-scale,1))] 容器、每列一個 ring-dot、tool 名 mono 兩段色、失敗紅字。
@@ -153,6 +154,7 @@ export function AuditLog({ rows, now, view, tool, empty }: AuditLogProps) {
                 {!row.ok && row.error && (
                   <Block label={t("agent.audit.error")} body={row.error} danger />
                 )}
+                {row.undo && <AuditUndo undo={row.undo} />}
               </div>
             )}
           </li>

@@ -1132,6 +1132,9 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "revisions.slugLabel": "網址代稱",
   "revisions.restore": "還原成這個版本",
   "revisions.restoreConfirm": "確定還原？目前的內容仍會留在版本紀錄裡。",
+  "revisions.restoreScope": "還原只會帶回內容，是否發佈與排程都維持現在的狀態。",
+  "revisions.origin.assistant": "AI 小幫手",
+  "revisions.origin.mcp": "從 {app}",
   "revisions.restoring": "還原中…",
   "revisions.restored": "已還原",
   "revisions.restoreFailed": "還原失敗。",
@@ -1278,6 +1281,13 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "agent.audit.emptyFiltered": "這個篩選下沒有紀錄。",
   "agent.audit.older": "更早的",
   "agent.audit.showTool": "只看這個工具",
+  "agent.audit.undo": "復原這次變更",
+  "agent.audit.undoConfirm": "確定復原？這筆內容會回到變更前的樣子。",
+  "agent.audit.undoing": "復原中…",
+  "agent.audit.undone": "已復原，這筆內容回到這次變更前的樣子。",
+  "agent.audit.undoChanged": "這筆內容之後又有變更，不能從這裡復原。請到內容的版本紀錄挑選版本。",
+  "agent.audit.undoGone": "這筆內容或變更前的版本已經不在了。",
+  "agent.audit.undoFailed": "復原失敗，內容沒有變動。",
 
   // JS 沙盒卡(spec §4.7)。沒有確認按鈕:那段程式碼沒有副作用、碰不到站上的資料、
   // 也沒有網路。它需要的不是「被批准」,是**被看見** —— 所以程式碼原文攤在卡上。

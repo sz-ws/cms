@@ -27,6 +27,14 @@
   enabled extension ids and every `declarative_extensions` row in one D1 batch. The
   settings memo and the extension loader use it only when its stamps equal the
   request's; invalidation drops it.
+- `revisions.ts` (capture, prune, list) and `revision-restore.ts`: content version history.
+  A version knows its origin (person, assistant, one MCP connection); only a person's own
+  quick saves merge. People's and agents' versions are kept in separate quotas, plus the
+  newest version of each published slug. Restoring brings back content, never the published
+  state or the schedule; `onlyIfLatest` undoes one write and refuses once the entry changed.
+- `write-origin.ts`: who is writing (AsyncLocalStorage). Opened only by `invokeAgentTool`;
+  no scope means a person, or a job.
+- `forwarding-address.ts`: a slug an entry was published under → its present slug.
 - `rate-limit.ts`: shared `hitRateLimit` (D1 KV-style table).
 - `mcp/` (1.59.0): AI connections — the OAuth 2.1 authorization server behind `/api/mcp`.
   `site.ts` (switch `core.mcp.enabled`, origin, discovery documents, CORS/OAuth responses),

@@ -419,23 +419,27 @@ export function buildCrudRoutes(
     {
       // 還原。權限與一般編輯相同(dispatch 的 requireAuth 預設 editor 以上)——
       // 能編輯這筆內容的人本來就能手動改回去,還原只是把它變成一次點擊。
+      // ?onlyIfLatest=<版本 id>:復原某一次寫入(助理的活動紀錄用)。那一版之後有人改過 → 409
+      // changed_since,什麼都不動。
       method: "POST",
       path: `${typeName}/:id/revisions/:revId/restore`,
-      handler: async (_req, params, ctx) => {
+      handler: async (req, params, ctx) => {
         try {
           const p = await provider(ctx, def);
           const existing = await p.get(def.type, params.id);
           if (!existing)
             return Response.json({ error: "not_found" }, { status: 404 });
+          const onlyIfLatest = new URL(req.url).searchParams.get("onlyIfLatest") ?? undefined;
           const result = await restoreRevision(params.id, params.revId, {
             actorId: ctx.user.id,
+            onlyIfLatest,
           });
           return Response.json({ restored: result });
         } catch (e) {
           if (e instanceof RevisionRestoreError) {
             return Response.json(
               { error: e.code },
-              { status: e.code === "not_found" ? 404 : 400 },
+              { status: e.code === "not_found" ? 404 : e.code === "changed_since" ? 409 : 400 },
             );
           }
           return errResponse(e);

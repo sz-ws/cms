@@ -130,6 +130,7 @@ export async function POST(req: Request): Promise<Response> {
 
   const outcome = await handleMcpBody(body, parsed, {
     canWrite,
+    connectionId: caller.grantId,
     app: caller.app,
     locale,
     siteTitle: typeof siteTitle === "string" ? siteTitle.trim() : "",
