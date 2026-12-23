@@ -73,7 +73,7 @@ type TestEnv = { DB: D1Database };
 const d1 = () => (env as TestEnv).DB;
 
 const AI_USAGE_DDL =
-  "CREATE TABLE IF NOT EXISTS ai_usage (id TEXT PRIMARY KEY, at INTEGER NOT NULL, feature TEXT NOT NULL, mode TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER, user_id TEXT NOT NULL, user_email TEXT NOT NULL, ok INTEGER NOT NULL, error TEXT);";
+  "CREATE TABLE IF NOT EXISTS ai_usage (id TEXT PRIMARY KEY, at INTEGER NOT NULL, feature TEXT NOT NULL, mode TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, user_id TEXT NOT NULL, user_email TEXT NOT NULL, ok INTEGER NOT NULL, error TEXT);";
 
 const ADMIN = {
   id: "u-admin",
@@ -210,6 +210,17 @@ describe("usage 解析 —— 非串流", () => {
       expect(res.usage).toEqual({ inputTokens: 12, outputTokens: 34 });
     });
 
+    it("cached_tokens 是 prompt_tokens 的一部分,不再加一次", async () => {
+      fetchMock.mockResolvedValueOnce(
+        reply({ prompt_tokens: 1200, completion_tokens: 34, prompt_tokens_details: { cached_tokens: 1024 } }),
+      );
+      expect((await provider.chat(ASK)).usage).toEqual({
+        inputTokens: 1200,
+        outputTokens: 34,
+        cacheReadTokens: 1024,
+      });
+    });
+
     it("上游整個沒回報 usage → 這個鍵不存在(不是 0)", async () => {
       fetchMock.mockResolvedValueOnce(reply(undefined));
       const res = await provider.chat(ASK);
@@ -276,6 +287,23 @@ describe("usage 解析 —— 非串流", () => {
       expect((await provider.chat(ASK)).usage).toEqual({
         inputTokens: 25,
         outputTokens: 42,
+      });
+    });
+
+    it("開了快取:input_tokens 只剩沒進快取的那段,要把三個數字加回整份 prompt", async () => {
+      fetchMock.mockResolvedValueOnce(
+        reply({
+          input_tokens: 25,
+          cache_read_input_tokens: 9000,
+          cache_creation_input_tokens: 500,
+          output_tokens: 42,
+        }),
+      );
+      expect((await provider.chat(ASK)).usage).toEqual({
+        inputTokens: 9525,
+        outputTokens: 42,
+        cacheReadTokens: 9000,
+        cacheWriteTokens: 500,
       });
     });
 

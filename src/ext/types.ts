@@ -737,6 +737,9 @@ const agentToolSchema = lazySchema(() => z.object({
   // —— 它的回傳值另有一道守門(agent-loop 對每次呼叫的產物跑 agentDisplaySchema),
   // 而那道守門才是真正決定畫不畫的地方。這裡只確保宣告的欄位不是一個字串。
   display: fn().optional(),
+  // write tool 的風險(AgentTool.risk):三個字之一,或一個函式。打錯字在載入時就要看得到,
+  // 執行時它只會安靜地被當成 sensitive。
+  risk: z.union([z.enum(["draft", "live", "sensitive"]), fn()]).optional(),
 }));
 
 const manifestSchema = lazySchema(() => z

@@ -14,9 +14,11 @@ import type { CoreServices } from "./services";
 // (同 defineExtension 對重複 id、ProviderRegistry 對重複 provider id 的態度)。
 //
 // `kind` 是 spec §1 安全模型的載體,不是分類標籤:read 可在 agent loop 內直接執行,
-// write **永遠**只能變成待人工確認的提案。Phase A 只負責讓每個 tool 帶上這個標注;
-// 「loop 內不執行 write」由 Phase C 的 /chat 落實 —— 那條路徑目前根本不存在,
-// 要加就得先改 spec 重新拍板(§1.2:自動核可不是預設關閉,是不存在的功能)。
+// write 要人核可。原本的規則是「write 永遠只能變成提案,自動核可是不存在的功能」;
+// 這條規則是**刻意**改窄的:人在面板選了「草稿自己動手」之後,而且 server 當下判定這
+// 一次的風險是 `draft`(訪客看不到、改得回來),才會直接執行。`live` 與 `sensitive` 沒有
+// 任何模式可以自動執行。理由:一次處理二十篇草稿時,逐張確認只會讓人閉著眼睛按下去,
+// 而草稿存檔有稽核、有版本可以退。風險見下面的 AgentToolRisk。
 
 /**
  * tool 執行時拿得到的東西。形狀刻意與 ApiCtx(types.ts)對齊 —— 讓 extension 之後
@@ -30,6 +32,23 @@ export interface AgentToolCtx {
 }
 
 export type AgentToolKind = "read" | "write";
+
+/**
+ * 一次 write 的風險,由輕到重:
+ *   draft     —— 訪客看不到,而且改得回來(建草稿、改一筆未發布的草稿)
+ *   live      —— 訪客看得到(發布、改已發布的內容、一般設定)
+ *   sensitive —— 錢、刪除、權限、寄信、腳本
+ *
+ * **由 server 依當下的資料判定**(resolveToolRisk),不看模型怎麼說。
+ */
+export type AgentToolRisk = "draft" | "live" | "sensitive";
+
+const RISK_ORDER: Record<AgentToolRisk, number> = { draft: 0, live: 1, sensitive: 2 };
+
+/** a 比 b 更重嗎。 */
+export function isRiskier(a: AgentToolRisk, b: AgentToolRisk): boolean {
+  return RISK_ORDER[a] > RISK_ORDER[b];
+}
 
 export interface AgentTool {
   /** 全域唯一。慣例見 AGENT_TOOL_NAME_RE 與 spec §2 例子(content.<type>.list)。 */
@@ -46,6 +65,12 @@ export interface AgentTool {
    * read tool 忽略這個欄位。
    */
   destructive?: boolean;
+  /**
+   * write tool 這一次的風險(見 AgentToolRisk)。省略 = `sensitive` —— 沒說的就當最重。
+   * 函式版拿得到 ctx 與參數,用來回答「這一筆現在是草稿還是已發布」;它 throw 或回了
+   * 不認得的值,一樣當 `sensitive`。read tool 忽略這個欄位。
+   */
+  risk?: AgentToolRisk | ((ctx: AgentToolCtx, args: unknown) => Promise<AgentToolRisk>);
   /** args 驗證。Phase B 會轉成 JSON Schema 餵給 LLM。 */
   schema: z.ZodType;
   execute(ctx: AgentToolCtx, args: unknown): Promise<unknown>;
@@ -156,6 +181,8 @@ export function defineAgentTool<S extends z.ZodType>(def: {
   kind: AgentToolKind;
   /** 見 AgentTool.destructive。 */
   destructive?: boolean;
+  /** 見 AgentTool.risk。函式版收到的是驗過 schema 的參數(resolveToolRisk 先 parse)。 */
+  risk?: AgentTool["risk"];
   schema: S;
   run: (ctx: AgentToolCtx, args: z.output<S>) => Promise<unknown>;
   /**
@@ -183,6 +210,7 @@ export function defineAgentTool<S extends z.ZodType>(def: {
     // 回傳型別寫著 Promise,呼叫端就有權只用 .catch()/await 攔錯。
     execute: async (ctx, args) => def.run(ctx, def.schema.parse(args)),
     ...(def.destructive === undefined ? {} : { destructive: def.destructive }),
+    ...(def.risk === undefined ? {} : { risk: def.risk }),
     ...(def.summarize ? { summarize: def.summarize } : {}),
     ...(def.display ? { display: def.display } : {}),
     ...(def.preview
@@ -252,6 +280,34 @@ export class AgentToolRegistryImpl implements AgentToolRegistry {
   }
 }
 
+/**
+ * 這一次呼叫的風險。**唯一的判定點**:loop 決定要不要直接執行、確認卡顯示什麼、按下核可
+ * 之後真的執行前的複查,都問這一支。
+ *
+ * 保守是設計的重點:沒宣告、參數過不了 schema、判定函式 throw、回了不認得的字,
+ * 一律 `sensitive`。永不 throw。
+ */
+export async function resolveToolRisk(
+  tool: AgentTool,
+  ctx: AgentToolCtx,
+  args: unknown,
+): Promise<AgentToolRisk> {
+  const declared = tool.risk;
+  if (declared === undefined) return "sensitive";
+  let risk: unknown = declared;
+  if (typeof declared === "function") {
+    const parsed = tool.schema.safeParse(args);
+    if (!parsed.success) return "sensitive";
+    try {
+      risk = await declared(ctx, parsed.data);
+    } catch (e) {
+      console.error(`[agent-tools] "${tool.name}".risk failed`, e);
+      return "sensitive";
+    }
+  }
+  return risk === "draft" || risk === "live" ? risk : "sensitive";
+}
+
 /** invokeAgentTool 的結果。永不 throw,同 AiGenerateResult 哲學。 */
 export type AgentToolResult =
   | { ok: true; result: unknown }
@@ -272,8 +328,8 @@ function summarizeError(e: unknown): string {
  * 把它定在這裡,兩個端點(/chat 的 read 與 /execute 的 write)就不可能各記各的。
  * 錯誤字串截 200 字,與 ai:generate 的上游錯誤摘要慣例一致。
  *
- * 注意:本函式**不**檢查 kind —— 「write 不得在 loop 內執行」是呼叫端的責任,
- * 而且應該在挑 tool 的時候就擋掉(loop 只拿 list("read")),不是執行到一半才發現。
+ * 注意:本函式**不**檢查 kind 與 risk —— 「這個 write 現在可不可以執行」是呼叫端的責任
+ * (agent-loop.ts 的 runWrite 與 agent-runs.ts 的 executeChangeSet),而且要在叫到這裡之前就決定。
  */
 export async function invokeAgentTool(
   tool: AgentTool,
