@@ -73,6 +73,13 @@
     text: it never changes which tools exist or what needs approval.
   - `agent-tool-search.ts`: `findAgentTools(tools, query, { limit, kind })`, a pure ranked search over tool
     names and descriptions (English words, Chinese character pairs), and the `core.tools.find` tool over it.
+  - `agent-tools-sections.ts`: the section builder, `core.section.get / draft / install / update`. The model
+    writes a `SiteSection` (`dx/site-section.ts`), never a manifest. `draft` only validates; the two writes are
+    `panelOnly` and check everything again when they run. Rows are stored through the same
+    `dx/install-commit.ts` as a registry install, with source `site`: `installVerdict` asks before a registry
+    install replaces one, and the builder refuses any row whose source is not `site`.
+  - `AgentTool.panelOnly`: not listed to AI connections (MCP) and refused when called there. For writes a
+    person must see a preview of first; a write-scope connection runs a write as soon as it is called.
   - `dashboard-widgets.ts` (1.62.0): the dashboard contract — `Extension.dashboardWidgets` (cards of
     kind number / timeseries / proportion / list with `load(ctx)`, optional `unit`, `metric`,
     `period`, `href`) and `Extension.metrics` (shared numbers `<namespace>.<name>` with a unit and

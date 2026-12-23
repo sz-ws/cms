@@ -22,6 +22,9 @@ import type { LocalizedString } from "@/lib/i18n/localized";
 export const IDENTITY_RE = /^[a-z0-9]+(?:[.-][a-z0-9]+)*\/[a-z][a-z0-9-]{1,30}$/;
 export const IDENTITY_MAX = 96;
 
+/** declarative_extensions.source:站上自製的區塊(dx/site-section.ts),不是從 registry 裝的。 */
+export const SITE_SOURCE = "site";
+
 export function isIdentity(value: unknown): value is string {
   return typeof value === "string" && value.length <= IDENTITY_MAX && IDENTITY_RE.test(value);
 }
@@ -124,6 +127,8 @@ export function requirementTargets(
  *   - 已安裝的沒有 identity(1.50.0 之前裝的):同一個來源照舊更新(新版帶了 identity 就
  *     從此記下)。
  *   - 開發模式的 inline 安裝(source 為 null)或當初沒有記來源:不比來源。
+ *   - 已安裝的是站上自製的區塊(source = SITE_SOURCE):誰來都要確認,inline 安裝也一樣。
+ *     反過來(自製的區塊換掉裝來的插件)沒有確認這條路,agent-tools-sections.ts 直接拒絕。
  */
 export type InstallVerdict =
   | { ok: true }
@@ -139,7 +144,7 @@ export function installVerdict(
   if (installed.identity && incoming.identity !== installed.identity) {
     return { ok: false, error: "identity_mismatch", installed: installed.identity, incoming: incoming.identity ?? null };
   }
-  if (incoming.source === null || installed.source === null) return { ok: true };
+  if (installed.source !== SITE_SOURCE && (incoming.source === null || installed.source === null)) return { ok: true };
   if (installed.source === incoming.source || confirmedSource === installed.source) return { ok: true };
   return { ok: false, error: "source_changed", installedSource: installed.source };
 }
