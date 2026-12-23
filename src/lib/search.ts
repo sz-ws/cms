@@ -219,6 +219,11 @@ export async function removeContentIndex(id: string): Promise<void> {
   }
 }
 
+/** 連內容一起移除插件之後:它的文字也不留在索引裡(搜尋查不到,但字還在資料庫)。 */
+export async function removeExtensionIndex(extId: string): Promise<void> {
+  await getDB().prepare("DELETE FROM content_fts WHERE type_key LIKE ?1").bind(`${extId}.%`).run();
+}
+
 /** drizzle 把 D1 的錯誤包在 cause 裡,所以沿著 cause 找。 */
 function isMissingRowTable(error: unknown): boolean {
   for (let e: unknown = error; e instanceof Error; e = e.cause) {

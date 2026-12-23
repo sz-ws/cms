@@ -1977,4 +1977,6 @@
 // and requires a listed region when the chosen shipping method has region rules (422 `invalid_region`). Confirming a
 // transfer uses the order's own manual provider. `listOrders({ provider })` and `CommerceOrdersTable.transferProvider`
 // accept several ids; `CommerceOrdersTable` accepts `emptyText`.
+// Unversioned (2026-12-23): `ContentProvider.update` without `expectedUpdatedAt` applies its fields to the newest copy
+// of the entry; it throws `ContentConflictError` only when it loses to other writers ten times in a row.
 export const CORE_API_VERSION = "2.3.0";

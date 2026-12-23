@@ -17,6 +17,8 @@ import { sentry } from "./sentry";
 import "./gallery-enhance";
 
 // 同一個 repo 的 blog 給 AI 助理的技能(agent-skills.ts registerAgentSkills)。
+// 合併升級時這裡衝突:你的 import 都留下,只有 `import "./blog/layout"` 不要留 —— 後台表單版面改由
+// src/ext/dx/extension-layouts.ts 載入,留在這裡公開頁也會下載編輯器。
 import "./blog/skills";
 
 // 03 §3:Registry。唯一需要「手動維護」的檔案。

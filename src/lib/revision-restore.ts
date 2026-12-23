@@ -122,7 +122,8 @@ export async function restoreRevision(
     }
   }
 
-  const now = opts.now ?? Date.now();
+  // updatedAt 也是版本號,一定要往前(同 content-provider 的 update)。
+  const now = Math.max(opts.now ?? Date.now(), row.updatedAt + 1);
 
   // slug 佔用檢查(見 doc comment)。
   let slug = revision.slug;
