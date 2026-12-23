@@ -38,6 +38,8 @@ export interface ContentProblem {
   /** richtext 的第幾塊(edit_text 的 index)。 */
   block?: number;
   message: string;
+  /** 出問題的那個連結、圖片 key 或關聯 id:編輯頁用自己的話講(publish-check.ts)。 */
+  subject: string;
 }
 
 interface LinkRef { field: string; block: number; href: string }
@@ -236,12 +238,12 @@ export async function checkContent(
       const at = { field: link.field, block: link.block };
       const shown = link.href.slice(0, 200);
       if (!DRAWN_LINK.test(link.href)) {
-        return [{ kind: "hidden_link", ...at, message: `The link "${shown}" shows as plain text on the site: it needs a full address (https://…).` }];
+        return [{ kind: "hidden_link", ...at, message: `The link "${shown}" shows as plain text on the site: it needs a full address (https://…).`, subject: shown }];
       }
       const target = targets.get(link.href);
       const state = target ? slugs.get(pair(target.type, target.slug)) : undefined;
-      if (state === "none") return [{ kind: "broken_link", ...at, message: `The link ${shown} goes to a page that does not exist.` }];
-      if (state === "draft") return [{ kind: "unpublished_link", ...at, message: `The link ${shown} goes to an entry that is still a draft, so visitors can't open it.` }];
+      if (state === "none") return [{ kind: "broken_link", ...at, message: `The link ${shown} goes to a page that does not exist.`, subject: shown }];
+      if (state === "draft") return [{ kind: "unpublished_link", ...at, message: `The link ${shown} goes to an entry that is still a draft, so visitors can't open it.`, subject: shown }];
       return [];
     }),
     ...r.images.flatMap((image): ContentProblem[] =>
@@ -251,12 +253,13 @@ export async function checkContent(
             field: image.field,
             ...(image.block === undefined ? {} : { block: image.block }),
             message: `The picture ${image.key} has no alt text. Set it with core.media.set_alt.`,
+            subject: image.key,
           }]
         : [],
     ),
     ...r.relations.flatMap((rel): ContentProblem[] =>
       ids.get(pair(rel.type, rel.id)) === false
-        ? [{ kind: "deleted_relation", field: rel.field, message: `Points at ${rel.type} "${rel.id}", which no longer exists.` }]
+        ? [{ kind: "deleted_relation", field: rel.field, message: `Points at ${rel.type} "${rel.id}", which no longer exists.`, subject: rel.id }]
         : [],
     ),
   ]);

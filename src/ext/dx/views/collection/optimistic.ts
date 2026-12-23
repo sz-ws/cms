@@ -12,6 +12,8 @@ export type BulkAction =
 export interface BulkTarget {
   id: string;
   status: string;
+  /** 排定的發佈時間(只有草稿有)。 */
+  publishAt?: number | null;
   /** 樂觀套上、server 還沒確認。 */
   pending?: boolean;
 }
@@ -23,6 +25,9 @@ export function applyBulkAction<R extends BulkTarget>(
   const ids = new Set(action.ids);
   if (action.kind === "delete") return rows.filter((r) => !ids.has(r.id));
   return rows.map((r) =>
-    ids.has(r.id) ? { ...r, status: action.status, pending: true } : r,
+    ids.has(r.id)
+      ? // 發佈就沒有排程了(同 provider.update)。
+        { ...r, status: action.status, ...(action.status === "published" ? { publishAt: null } : {}), pending: true }
+      : r,
   );
 }

@@ -18,8 +18,13 @@
     save and on sign-out), and leaving with unsaved changes asks first (`leave-guard.ts`).
     `enter-submit.ts`: Enter in an input does not save. `AdminFormSurface` re-mounts the form
     when the page brings a newer entry and nothing is unsaved.
+    `PublishCheck` sits under the status in both editors; custom layouts pass it their `build`.
+    `StatusBadge` (saved state, with the scheduled time) and `DuplicateButton` are on the page, above
+    whichever editor it shows.
     Public mode marks every empty required field at once and moves focus (first error, new step, thank-you
     heading); server codes are translated by `fieldErrorText`, never shown raw to a visitor.
+  - `TrashView` + `TrashTable` (`<list>/trash`, entries and inbox alike): restore, or delete for good.
+    `TrashLink` is the way in, on the list and the inbox.
   - `ListView` (public list, with previous / next links when there are more pages).
   - `DetailView` (public detail). `forwardOrNotFound()` replaces `notFound()` for a slug with
     no published entry: 307 to the entry's present address, else 404. Overrides use it too.

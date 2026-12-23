@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { createDeleteTables } from "./content-tables";
 
 // 2.0 頁面快取:宣告式內容(CoreContentProvider)的寫入改變訪客看得到的東西時,通知
 // publicContentChanged("content:<type>"),存起來的公開頁才會在下一次造訪時重算。
@@ -74,6 +75,7 @@ beforeAll(async () => {
     "CREATE TABLE IF NOT EXISTS content_revisions (id TEXT PRIMARY KEY, content_id TEXT NOT NULL, type TEXT NOT NULL, slug TEXT, status TEXT NOT NULL, publish_at INTEGER, data TEXT NOT NULL, actor_id TEXT, reason TEXT NOT NULL, created_at INTEGER NOT NULL, origin TEXT, origin_id TEXT, origin_app TEXT);",
   );
 });
+beforeAll(createDeleteTables);
 
 beforeEach(async () => {
   await d1().exec("DELETE FROM contents;");

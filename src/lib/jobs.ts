@@ -7,6 +7,7 @@ import { runInRequestScope } from "./request-scope";
 import { clearWake, SAFETY_INTERVAL_MS, wokenAt } from "./wake";
 import { indexContentEntry } from "./search";
 import { wrote } from "./visitor-facing";
+import { purgeTrash } from "./content-trash";
 
 // Core jobs surface（v1）+ scheduled publishing。
 //
@@ -562,12 +563,19 @@ const storageProbeJob: CoreJob = {
   },
 };
 
-// ---- core-jobs registry(publish-due + ext-jobs + license-checkin + storage-probe)──
+// ---- trash-purge:垃圾桶裡放滿期限的內容真的刪掉(./content-trash.ts)。走索引,沒有就是一次空刪。
+const trashPurgeJob: CoreJob = {
+  id: "trash-purge",
+  run: async (now) => ({ ok: true, processed: await purgeTrash(now) }),
+};
+
+// ---- core-jobs registry(publish-due + ext-jobs + license-checkin + storage-probe + trash-purge)──
 const CORE_JOBS: readonly CoreJob[] = [
   publishDueJob,
   extJobsJob,
   licenseCheckinJob,
   storageProbeJob,
+  trashPurgeJob,
 ];
 
 /**
@@ -596,7 +604,7 @@ async function runJobs(now: number): Promise<JobRunReport[]> {
     bookkeeping[lastRunKey(job.id)] = now;
     reports.push({ id: job.id, ...result });
   }
-  // 四支 job 的 lastRun 一句 upsert 寫完。心跳表不在任何版本戳裡,寫它不會讓
+  // 每支 job 的 lastRun 一句 upsert 寫完。心跳表不在任何版本戳裡,寫它不會讓
   // settings 快取失效(migrations/0018)。
   // bookkeeping 仍是 best-effort：失敗不改變各 job 的真實執行結果。
   try {

@@ -41,6 +41,8 @@ import { agentWriteScope, type CapturedRevision } from "./write-origin";
 //    restore 也一定新開一筆:還原不銷毀歷史,被還原掉的那個壞版本仍留在列表裡,
 //    直到被保留數修掉為止(也就是 undo 可以 redo)。
 //
+// 刪除內容時整份版本紀錄跟著搬進垃圾桶,還原時搬回來(./content-trash.ts)。
+//
 // ── publish-due(排程發佈)刻意不留版本 ────────────────────────────────────
 // src/lib/jobs.ts 的 publish-due 是機器驅動的狀態翻轉:它只把到期的 draft 改成
 // published 並清掉 publish_at,**不動 data 一個位元組**。人類上一次編輯時的快照已經
@@ -187,7 +189,7 @@ async function readSetting(
  * 或未登入(public:true 的匿名建立)→ null。cookies() 在 request scope 外會 throw,
  * 故整段包 try/catch —— 取不到寫入者不該讓寫入失敗。
  */
-async function currentActorId(): Promise<string | null> {
+export async function currentActorId(): Promise<string | null> {
   try {
     const user = await getSessionUser();
     return user?.id ?? null;
@@ -387,17 +389,6 @@ export async function captureRevision(input: CaptureInput): Promise<CapturedRevi
     // 見檔頭:歷史寫失敗絕不連累內容寫入。
     console.error("[revisions] capture failed", input.contentId, e);
     return null;
-  }
-}
-
-/** content row 被刪除時一併清歷史(不倚賴 D1 是否開啟 FK enforcement)。best-effort。 */
-export async function deleteRevisionsFor(contentId: string): Promise<void> {
-  try {
-    await db()
-      .delete(contentRevisions)
-      .where(eq(contentRevisions.contentId, contentId));
-  } catch (e) {
-    console.error("[revisions] delete failed", contentId, e);
   }
 }
 

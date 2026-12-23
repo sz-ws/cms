@@ -49,6 +49,7 @@ import {
 } from "./fields/richtext-edit";
 import type { JSONContent } from "@tiptap/core";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
+import { TRASH_KEEP_DAYS } from "@/lib/trash-window";
 import type { ExtraFieldDef, ExtraFieldsSetting } from "@/lib/extra-fields";
 import { getExtraFieldsSetting } from "@/lib/extra-fields-server";
 
@@ -436,7 +437,8 @@ export function contentTypeAgentTools(
   const deleteTool = defineAgentTool({
     name: `content.${slug}.delete`,
     description:
-      `Permanently delete one "${label}" (${def.type}) ${noun} by id. This cannot be undone.`,
+      `Move one "${label}" (${def.type}) ${noun} to the trash by id. It disappears from the site and from every tool at once. ` +
+      `A person can restore it from the trash in the admin for ${TRASH_KEEP_DAYS} days (it comes back as a draft); after that it is gone for good.`,
     kind: "write",
     risk: "sensitive",
     subject: async (ctx, args) => entrySubject(ct, await (await providerFor(ctx)).get(def.type, args.id)),
@@ -445,14 +447,14 @@ export function contentTypeAgentTools(
       const l = localizedTypeLabel(type, locale);
       const id = readStringArg(args, "id");
       if (locale === "zh-Hant") {
-        // 「無法復原」留在最後:確認卡只有一行,最重的那句話要在句尾被讀到。
+        // 還原期限留在最後:確認卡只有一行,最重的那句話要在句尾被讀到。
         return id
-          ? `永久刪除一筆「${l}」(id: ${id})—— 無法復原`
-          : `永久刪除一筆「${l}」—— 無法復原`;
+          ? `把一筆「${l}」移到垃圾桶(id: ${id})—— ${TRASH_KEEP_DAYS} 天內可以還原`
+          : `把一筆「${l}」移到垃圾桶 —— ${TRASH_KEEP_DAYS} 天內可以還原`;
       }
       return id
-        ? `Permanently delete one "${l}" entry (id: ${id}) — cannot be undone`
-        : `Permanently delete one "${l}" entry — cannot be undone`;
+        ? `Move one "${l}" entry (id: ${id}) to the trash — can be restored for ${TRASH_KEEP_DAYS} days`
+        : `Move one "${l}" entry to the trash — can be restored for ${TRASH_KEEP_DAYS} days`;
     },
     run: async (ctx, args) => {
       const provider = await providerFor(ctx);
@@ -461,7 +463,7 @@ export function contentTypeAgentTools(
       // 而其實什麼都沒發生 —— 對確認制而言,那是最糟的一種回報。
       if (!existing) throw new Error(`not_found: ${args.id}`);
       await provider.delete(def.type, args.id);
-      return { deleted: args.id };
+      return { deleted: args.id, inTrashForDays: TRASH_KEEP_DAYS };
     },
   });
 

@@ -10,6 +10,9 @@
 - `richtext-schema.ts`: Tiptap doc validator + plain-text extractor.
 - `richtext-markdown.ts`: rich text ↔ Markdown, for the agent tools. Every node and mark the editor allows
   must survive a round trip (test/richtext-markdown.test.ts); a new node or mark needs a rule there.
+- `richtext-image-paste.ts` + `upload-image.ts`: pasted and dropped pictures. Uploads are shown as decorations,
+  never as nodes, so no saved document can hold a data:, blob: or outside address; `ImagePasteNotice.tsx`
+  shows progress and failures and holds back a save until the uploads are done.
 - `ExtraFieldsPanel.tsx`: the admin's additional fields (`data.extra`, lib/extra-fields.ts)
   drawn with the leaf components above; shared by FormView and custom layouts (blog).
 - Adding a new field type:

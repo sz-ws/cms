@@ -1,4 +1,5 @@
 import { getContentProvider, toTypeDef } from "../runtime";
+import { getPublishTimes } from "../content-provider";
 import type {
   DeclarativeContentType,
   DeclarativeField,
@@ -11,12 +12,13 @@ import { resolveLocalizedString } from "@/lib/i18n/localized";
 import type { LocalizedString } from "@/lib/i18n/localized";
 import { renderCell } from "./collection/cell-renderers";
 import { parseState, toFilter } from "./collection/params";
-import { CollectionTable, CollectionGrid, CollectionToolbar, CollectionPagination, CollectionHeader } from "./lazy";
+import { CollectionTable, CollectionGrid, CollectionToolbar, CollectionPagination, CollectionHeader, TrashLink } from "./lazy";
 import type { ColumnMeta, RowData } from "./collection/CollectionTable";
 import type { GridCard } from "./collection/CollectionGrid";
 import { CollectionStackedList } from "./collection/CollectionStackedList";
 import { inferCardConfig } from "./collection/card-config";
 import { EmptyState } from "./collection/EmptyState";
+import { countTrash } from "@/lib/content-trash";
 import { canEditCurrentPage } from "@/lib/access-guards";
 
 // core-v2 §3.3:generic admin collection view。分頁·排序·filter 全部住在 URL
@@ -83,12 +85,17 @@ export async function CollectionView({
   });
   const filter = toFilter(state);
   const provider = await getContentProvider();
-  const { items, total } = await provider.query(def.type, {
-    filter,
-    sort: state.sort ?? { field: "updatedAt", dir: "desc" },
-    page: state.page,
-    perPage: state.perPage,
-  });
+  const [{ items, total }, trashed] = await Promise.all([
+    provider.query(def.type, {
+      filter,
+      sort: state.sort ?? { field: "updatedAt", dir: "desc" },
+      page: state.page,
+      perPage: state.perPage,
+    }),
+    countTrash(def.type),
+  ]);
+  // 草稿排了發佈時間就是「已排程」;時間不在 ContentEntry 上,這一頁的草稿一次查完。
+  const publishTimes = await getPublishTimes(items.filter((e) => e.status === "draft").map((e) => e.id));
 
   const base = `/admin/ext/${extId}${adminSlug ? `/${adminSlug}` : ""}`;
   const editHref = (id?: string) =>
@@ -108,6 +115,7 @@ export async function CollectionView({
     : items.map((entry) => ({
         id: entry.id,
         status: entry.status,
+        publishAt: publishTimes.get(entry.id) ?? null,
         editHref: editHref(entry.id),
         cells: columns.map((f) => renderCell(f, entry.data[f.key], timeZone, locale)),
       }));
@@ -122,6 +130,7 @@ export async function CollectionView({
         return {
           id: entry.id,
           status: entry.status,
+          publishAt: publishTimes.get(entry.id) ?? null,
           editHref: editHref(entry.id),
           title: typeof titleRaw === "string" ? titleRaw : "",
           coverKey:
@@ -140,6 +149,7 @@ export async function CollectionView({
         typeLabel={typeLabel}
         total={total}
         createHref={canEdit ? editHref() : undefined}
+        aside={<TrashLink base={base} count={trashed} />}
       />
 
       <CollectionToolbar
@@ -172,6 +182,7 @@ export async function CollectionView({
             <CollectionGrid
               extId={extId}
               typeName={contentType.name}
+              editBase={editHref()}
               cards={cards}
               selectable={canEdit}
             />
@@ -181,6 +192,7 @@ export async function CollectionView({
             <CollectionTable
               extId={extId}
               typeName={contentType.name}
+              editBase={editHref()}
               columns={columnMeta}
               rows={rows}
               activeSort={state.sort}

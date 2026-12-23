@@ -27,6 +27,9 @@ const loaders = {
   pagination: () => import("./collection/CollectionPagination"),
   header: () => import("./collection/CollectionHeader"),
   relation: () => import("./collection/RelationCell"),
+  duplicate: () => import("./DuplicateButton"),
+  check: () => import("./PublishCheck"),
+  trash: () => import("./TrashTable"),
   status: () => import("./StatusBadge"),
   list: () => import("@/components/ui/stacked-list"),
 };
@@ -41,6 +44,9 @@ export const CollectionToolbar = dynamic(() => loaders.toolbar().then((m) => m.C
 export const CollectionPagination = dynamic(() => loaders.pagination().then((m) => m.CollectionPagination));
 export const CollectionHeader = dynamic(() => loaders.header().then((m) => m.CollectionHeader));
 export const RelationCell = dynamic(() => loaders.relation().then((m) => m.RelationCell));
+export const DuplicateButton = dynamic(() => loaders.duplicate().then((m) => m.DuplicateButton));
+export const TrashTable = dynamic(() => loaders.trash().then((m) => m.TrashTable));
+export const TrashLink = dynamic(() => loaders.trash().then((m) => m.TrashLink));
 export const StatusBadge = dynamic(() => loaders.status().then((m) => m.StatusBadge));
 export const StackedList = dynamic(() => loaders.list().then((m) => m.StackedList));
 export const StackedListItem = dynamic(() => loaders.list().then((m) => m.StackedListItem));

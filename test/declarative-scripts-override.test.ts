@@ -51,6 +51,7 @@ vi.mock("@/ext/loader", () => ({
 // (見 ext-runtime-safety.test.ts)。這裡測的是浮層插槽,views 換成空殼。
 vi.mock("@/ext/dx/views/CollectionView", () => ({ CollectionView: () => null }));
 vi.mock("@/ext/dx/views/InboxView", () => ({ InboxView: () => null }));
+vi.mock("@/ext/dx/views/TrashView", () => ({ TrashView: () => null }));
 vi.mock("@/ext/dx/views/FormViewPage", () => ({ FormViewPage: () => null }));
 vi.mock("@/ext/dx/views/FormView", () => ({ FormView: () => null }));
 vi.mock("@/ext/dx/views/ListView", () => ({ ListView: () => null }));

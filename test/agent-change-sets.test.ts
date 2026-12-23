@@ -1,3 +1,4 @@
+import { createDeleteTables } from "./content-tables";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:test";
 import { createAgentRunTables } from "./fixtures/agent-tables";
@@ -48,6 +49,7 @@ const provider = new CoreContentProvider(new HookBus());
 const ctx = { user: ADMIN, services: { providers: { get: () => provider } } } as unknown as AgentToolCtx;
 let registry: AgentToolRegistryImpl;
 
+beforeAll(createDeleteTables);
 beforeAll(async () => {
   await createAgentRunTables(d1());
   for (const ddl of [

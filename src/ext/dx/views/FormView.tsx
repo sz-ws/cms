@@ -32,6 +32,7 @@ import { SignInAgain } from "./SignInAgain";
 import { TextMorph } from "torph/react";
 
 // 只有後台的表單有發佈時間;它帶著日曆,公開表單不必下載。
+const PublishCheck = dynamic(() => import("./PublishCheck").then((m) => m.PublishCheck));
 const PublishScheduleControl = dynamic(() => import("./PublishScheduleControl").then((m) => m.PublishScheduleControl));
 
 // core-v2 §3.3: generic declarative form client. Admin create/edit and public
@@ -841,6 +842,7 @@ function FormViewInner(props: FormViewProps) {
                   onChange={setEntryStatusDirty}
                   m={m}
                   disabled={readOnly}
+                  scheduled={publishAt !== null}
                 />
                 {entryStatus === "draft" && (
                   <PublishScheduleControl
@@ -850,6 +852,16 @@ function FormViewInner(props: FormViewProps) {
                   />
                 )}
               </div>
+              <PublishCheck
+                extId={props.extId}
+                typeName={props.typeName}
+                fields={fields}
+                locale={props.locale}
+                m={m}
+                active={dirty && !readOnly && (entryStatus === "published" || publishAt !== null)}
+                snapshot={snapshot}
+                build={buildData}
+              />
             </div>
           </>
         ),

@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { createDeleteTables } from "./content-tables";
 
 // migrations/0028:版本記得是誰寫的(人、後台助理、哪一條 AI 連線),AI 的寫入可以復原,
 // 舊網址找得到現在的網址。binding-backed(miniflare D1),同 test/revisions.test.ts。
@@ -76,6 +77,7 @@ let provider: CoreContentProvider;
 beforeAll(async () => {
   for (const sql of TABLES) await d1().exec(sql);
 });
+beforeAll(createDeleteTables);
 
 beforeEach(async () => {
   for (const table of ["agent_audit", "content_revisions", "contents", "content_fts", "users", "settings"]) {

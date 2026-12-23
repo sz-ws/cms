@@ -1932,6 +1932,10 @@
 // never a tool name or arguments (migration 0029).
 // `ContentProvider.getMany?(type, ids)` (optional) reads many entries in one call; providers without it are read one by
 // one, as before.
+// `ContentProvider.delete` moves an entry to the trash, restorable for 30 days; pass `{ permanent: true }` to delete for
+// good. New optional `restore(type, id)`. `content:deleted` fires as before; a restore fires `content:created`.
+// `filter.status` also accepts `scheduled`, `unscheduled` and comma lists; `draft` still includes scheduled drafts.
+// Custom editor layouts can show `PublishCheck` (migration 0031).
 // Declarative public pages get their own title, description, canonical, share card and JSON-LD, and lists get
 // `<list>/page/<N>`. New: `PublicRoute.detailOf` and `siteTitle`; `overrideRegistry.register(…, { pages: true })`;
 // ListView `page`/`perPage`/`basePath`; `renderRichtext(value, { origins, dims })` (the second argument is an options

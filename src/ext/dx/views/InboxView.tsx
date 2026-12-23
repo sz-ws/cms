@@ -11,8 +11,9 @@ import {
 } from "../submission";
 import type { DeclarativeContentType } from "../manifest";
 import { displayValue, fieldLabel, pickTitleField } from "./field-utils";
-import { InboxTable } from "./lazy";
+import { InboxTable, TrashLink } from "./lazy";
 import type { InboxRowDTO, InboxFieldMeta } from "./InboxTable";
+import { countTrash } from "@/lib/content-trash";
 import { canEditCurrentPage } from "@/lib/access-guards";
 
 // 收件匣的 admin surface。CollectionView 的對照組 —— 差別不在樣式,在語意:
@@ -75,9 +76,10 @@ export async function InboxView({
   const state = parseState(searchParams.state);
   const page = Math.max(1, Number(searchParams.page ?? "1") || 1);
 
-  const [{ items, total }, counts] = await Promise.all([
+  const [{ items, total }, counts, trashed] = await Promise.all([
     listSubmissions(fullType, { state, page, perPage: PER_PAGE }),
     submissionCounts(fullType),
+    countTrash(fullType),
   ]);
 
   // 列表只放前幾個欄位(標題欄優先),完整內容留給詳情面板 —— 一封詢問的重點是
@@ -120,13 +122,16 @@ export async function InboxView({
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-black/90 admin:text-ink/90">
-          {resolvedTitle}
-        </h1>
-        <p className="text-[12px] text-black/40 admin:text-ink/40">
-          {t["inbox.subtitle"]}
-        </p>
+      <header className="flex items-end justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-black/90 admin:text-ink/90">
+            {resolvedTitle}
+          </h1>
+          <p className="text-[12px] text-black/40 admin:text-ink/40">
+            {t["inbox.subtitle"]}
+          </p>
+        </div>
+        <TrashLink base={base} count={trashed} />
       </header>
 
       <InboxTable

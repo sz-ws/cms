@@ -67,6 +67,7 @@ vi.mock("@/ext/loader", () => ({
 vi.mock("@/ext/dx/theme-scope", () => ({ ExtThemeScope: ({ children }: { children: ReactNode }) => children }));
 vi.mock("@/ext/dx/views/CollectionView", () => ({ CollectionView: () => null }));
 vi.mock("@/ext/dx/views/InboxView", () => ({ InboxView: () => null }));
+vi.mock("@/ext/dx/views/TrashView", () => ({ TrashView: () => null }));
 vi.mock("@/ext/dx/views/FormViewPage", () => ({ FormViewPage: () => null }));
 vi.mock("@/ext/dx/views/FormView", () => ({ FormView: () => null }));
 
