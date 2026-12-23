@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { JSONContent } from "@tiptap/core";
 import { isTransformableKey, variantUrl } from "@/lib/image-variants";
+import { PUBLISHED_DATE_KEYS } from "@/lib/schema";
 import { isCurrencyCode } from "@/lib/units";
 import type { ContentEntry } from "../capabilities";
 import type { DeclarativeContentType, DeclarativeField } from "./manifest";
@@ -57,7 +58,6 @@ export interface Crumb {
 const DESCRIPTION_MAX = 160;
 const SUMMARY_KEYS = ["excerpt", "summary", "description", "tagline", "subtitle"];
 const BODY_KEYS = ["body", "content"];
-const DATE_KEYS = ["publishedAt", "publishDate", "date"];
 const ARTICLE_TYPES = new Set(["post", "article", "news", "story", "blog"]);
 const PRODUCT_TYPES = new Set(["product", "goods"]);
 const SHARE_IMAGE_WIDTH = 1280;
@@ -141,7 +141,7 @@ function timestamp(value: unknown): number | null {
 
 /** 這個型別放發佈日期的欄位,依優先順序。 */
 export function publishedDateKeys(ct: DeclarativeContentType): string[] {
-  return DATE_KEYS.filter((key) => ct.fields.some((f) => f.key === key && f.type === "date"));
+  return PUBLISHED_DATE_KEYS.filter((key) => ct.fields.some((f) => f.key === key && f.type === "date"));
 }
 
 /** 店家填的發佈日期;沒有這種欄位或沒填就是 null。 */

@@ -1,4 +1,4 @@
-import { getSeoSnapshot, resolveSiteOrigin } from "@/ext/dx/seo-cache";
+import { getSitemapSnapshot, resolveSiteOrigin } from "@/ext/dx/seo-cache";
 import { escapeXml } from "@/ext/dx/seo-xml";
 
 export const dynamic = "force-dynamic";
@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 // 根端點是 sitemap index；child URL 在同一個 isolate TTL snapshot 裡取資料，所以
 // crawler 依序抓多個 child 時不會把完整 contents 掃描重做多次。
 export async function GET(): Promise<Response> {
-  const snap = await getSeoSnapshot();
+  const snap = await getSitemapSnapshot();
   const origin = await resolveSiteOrigin(snap.siteUrl);
   const sitemaps = snap.sitemapEnabled
     ? snap.sitemapPages
