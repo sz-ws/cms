@@ -33,10 +33,13 @@ export function MediaAltField({ alt, onSave }: MediaAltFieldProps) {
   const [draft, setDraft] = useState(alt ?? "");
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  // 存好或取消之後,編輯框換回這顆按鈕:焦點跟著回來,鍵盤不必從頁首重走。
+  const [edited, setEdited] = useState(false);
 
   function startEditing() {
     setDraft(alt ?? "");
     setFailed(false);
+    setEdited(true);
     setEditing(true);
   }
 
@@ -118,7 +121,7 @@ export function MediaAltField({ alt, onSave }: MediaAltFieldProps) {
           )}
         </div>
         {failed && (
-          <p className="px-1 text-[11px] text-red-700">{t("mediaAlt.failed")}</p>
+          <p role="alert" className="px-1 text-[11px] text-red-700">{t("mediaAlt.failed")}</p>
         )}
       </div>
     );
@@ -127,6 +130,7 @@ export function MediaAltField({ alt, onSave }: MediaAltFieldProps) {
   return (
     <button
       type="button"
+      autoFocus={edited}
       onClick={startEditing}
       title={alt ? t("mediaAlt.current", { alt }) : t("mediaAlt.add")}
       className="group/alt flex min-w-0 items-center gap-1 px-2.5 py-1.5 text-left outline-none shadow-[inset_0_1px_0_rgba(0,0,0,0.06)] transition-colors duration-150 ease-out hover:bg-ink/[0.02] focus-visible:bg-ink/[0.02]"

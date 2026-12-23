@@ -196,7 +196,9 @@ export function CollectionTable({
                     <td
                       key={columns[i]?.key ?? i}
                       className={cn(
+                        // 窄螢幕上表格橫向捲動,不把長標題擠成兩個字一行。
                         "px-4 py-2.5 align-middle",
+                        i === 0 ? "min-w-48" : "min-w-28",
                         columns[i]?.align === "right" && "text-right",
                       )}
                     >

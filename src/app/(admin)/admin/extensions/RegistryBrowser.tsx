@@ -968,7 +968,7 @@ export function RegistryBrowser({ open = null }: { open?: EntryRef | null } = {}
       {/* Search + installed only */}
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-[calc(10px*var(--admin-radius-scale,1))] border border-ink/10 bg-surface px-3 shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(0,0,0,0.04))] focus-within:border-ink/25">
+          <div className="flex h-10 min-w-0 shrink-0 items-center gap-2 sm:flex-1 rounded-[calc(10px*var(--admin-radius-scale,1))] border border-ink/10 bg-surface px-3 shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(0,0,0,0.04))] focus-within:border-ink/25">
             <Search className="size-4 shrink-0 text-ink/35" aria-hidden />
             <input
               type="search"
