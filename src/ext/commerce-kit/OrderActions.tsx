@@ -23,6 +23,17 @@ interface ActionDef {
   confirm?: string;
 }
 
+/** 伺服器的錯誤代碼 → 一句話(兩個人同時處理一筆訂單時最常看到)。 */
+const ERROR_TEXT: Record<string, string> = {
+  illegal_state: "這筆訂單的狀態已經變了，請重新整理。",
+  illegal_transition: "這筆訂單的狀態已經變了，請重新整理。",
+  not_found: "找不到這筆訂單，請重新整理。",
+  not_available: "這筆訂單的匯款方式沒有啟用，請先啟用那個插件。",
+  settle_failed: "找不到這筆訂單的付款紀錄，沒有標記為已付款。",
+  forbidden: "你的角色不能做這個動作。",
+};
+const FAILED = "處理失敗，請再試一次。";
+
 // 匯款訂單專屬:客人沒回報末五碼也能直接入帳(台灣無 open banking,到帳與否
 // 只有店家看得到 —— 狀態切換是人工一級公民,不以客人回報為前提)。
 const MARK_PAID: ActionDef = {
@@ -30,7 +41,7 @@ const MARK_PAID: ActionDef = {
   primary: true,
   path: (n) => `orders/${n}/verify`,
   body: { approve: true },
-  confirm: "客人尚未回報末五碼。確認銀行已入帳，直接標記為已付款？",
+  confirm: "客人尚未回報匯款。確認銀行已入帳，直接標記為已付款？",
 };
 
 const ACTIONS: Partial<Record<OrderStatus, ActionDef[]>> = {
@@ -115,9 +126,9 @@ export function OrderActions({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(action.body),
       });
-      const data = (await res.json()) as { ok: boolean; error?: string };
+      const data = (await res.json()) as { ok: boolean; error?: string; message?: string };
       if (!data.ok) {
-        setError(data.error ?? "failed");
+        setError(data.message || (ERROR_TEXT[data.error ?? ""] ?? FAILED));
         return;
       }
       router.refresh();
@@ -142,7 +153,7 @@ export function OrderActions({
         </button>
       ))}
       {error ? (
-        <span className="text-[11px] text-red-700">{error}</span>
+        <span role="alert" className="text-[11px] text-red-700">{error}</span>
       ) : null}
     </span>
   );

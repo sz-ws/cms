@@ -7,7 +7,7 @@ import { useSiteCurrency } from "@/components/CurrencyProvider";
 import { useT } from "@/lib/i18n/I18nProvider";
 import { PILL } from "../payment-kit/pills";
 import { CopyButton } from "./CopyButton";
-import { ORDER_STATUS_PILL } from "./order-pill";
+import { ORDER_STATUS_PILL, paidByTransfer } from "./order-pill";
 import { noteTrail, pieces, shipTo } from "./packing";
 import { cls, money } from "./returns-ui";
 import type { CommerceOrder } from "./types";
@@ -21,7 +21,7 @@ export interface OrderDetailLabels {
   /** 匯款回報的參考碼叫什麼(收款方式的 reportSpec().reference.label)。 */
   reference?: string;
   /** 匯款的 providerId:這種訂單的付款方式前面寫「匯款」;其餘只寫代號,和列表一樣。 */
-  transferProvider?: string;
+  transferProvider?: string | readonly string[];
 }
 
 function Row({ label, copy, children }: { label: string; copy?: string; children: ReactNode }) {
@@ -80,7 +80,7 @@ export function OrderDetail({ order, labels = {} }: { order: CommerceOrder; labe
   const address = shipTo(order);
   const meta = Object.entries(order.meta);
   const notes = noteTrail(order.note);
-  const isTransfer = labels.transferProvider === order.paymentProvider;
+  const isTransfer = paidByTransfer(labels.transferProvider, order.paymentProvider);
   const reported = order.transferReportedAt !== null || order.transferReference !== null || order.transferPayer !== null;
   return (
     <>

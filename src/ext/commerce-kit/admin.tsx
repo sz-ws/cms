@@ -12,7 +12,7 @@ import { countByStatus, countOrders, listOrders, type OrderListOptions } from ".
 import { PaymentIssuePill } from "./payment-issues-admin";
 import type { CommerceOrder, OrderStatus } from "./types";
 import { OrderActions } from "./OrderActions";
-import { ORDER_STATUS_PILL } from "./order-pill";
+import { ORDER_STATUS_PILL, paidByTransfer } from "./order-pill";
 import { StartReturnLink } from "./StartReturnLink";
 import { OrderOpenButton, OrderPackAll, OrderPackBox } from "./OrderDesk";
 import { RETURNABLE_ORDER_STATUSES } from "./returns";
@@ -130,8 +130,8 @@ export function CommerceOrdersTable({
   orders: CommerceOrder[];
   actionsEndpoint?: string;
   /** 匯款 providerId(ext.<id>.transferProvider)。命中的 pending_payment 列會多
-   *  「標記已收款」—— 台灣無 open banking,admin 直接切換狀態是常態動線。 */
-  transferProvider?: string;
+   *  「標記已收款」—— 台灣無 open banking,admin 直接切換狀態是常態動線。可以是幾個(店家換過匯款方式)。 */
+  transferProvider?: string | readonly string[];
   /**
    * 1.50.0:退貨管理頁。給了,已出貨、已完成的訂單多一個「申請退貨」。只給能在那一頁建立
    * 退貨的人(1.52.0,呼叫端用 adminPageLevels 判斷)。
@@ -204,10 +204,7 @@ export function CommerceOrdersTable({
                         endpoint={actionsEndpoint}
                         orderNo={o.orderNo}
                         status={o.status}
-                        directPaid={
-                          transferProvider !== undefined &&
-                          o.paymentProvider === transferProvider
-                        }
+                        directPaid={paidByTransfer(transferProvider, o.paymentProvider)}
                       />
                     ) : null}
                     {returnsPage && RETURNABLE_ORDER_STATUSES.includes(o.status) ? (

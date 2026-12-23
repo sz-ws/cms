@@ -325,8 +325,8 @@ function bindPlaceholders(fragment: string, args: readonly (string | number)[]):
 
 export interface OrderListOptions {
   status?: OrderStatus;
-  /** 收款的 payment providerId。 */
-  provider?: string;
+  /** 收款的 payment providerId;可以是幾個(空陣列 = 一張都沒有)。 */
+  provider?: string | readonly string[];
   search?: RecordSearch;
   /** 只要這幾張(出貨單),最多 90 張。 */
   orderNos?: readonly string[];
@@ -362,12 +362,14 @@ function orderListWhere(opts: OrderListOptions): SQL {
   const search = recordSearchClauses(ORDER_SEARCH_FIELDS, opts.search ?? {});
   const own: [string, string][] = [
     ...(opts.status ? [["status = ?", opts.status] satisfies [string, string]] : []),
-    ...(opts.provider !== undefined ? [["payment_provider = ?", opts.provider] satisfies [string, string]] : []),
+    ...(typeof opts.provider === "string" ? [["payment_provider = ?", opts.provider] satisfies [string, string]] : []),
   ];
+  const providers = Array.isArray(opts.provider) ? (opts.provider as readonly string[]) : null;
   const orderNos = opts.orderNos?.slice(0, 90);
   const only = !orderNos ? [] : orderNos.length === 0 ? ["1 = 0"] : [`order_no IN (${orderNos.map(() => "?").join(", ")})`];
-  const clauses = [...own.map(([clause]) => clause), ...only, ...search.clauses];
-  const args = [...own.map(([, arg]) => arg), ...(orderNos ?? []), ...search.args];
+  const oneOf = !providers ? [] : providers.length === 0 ? ["1 = 0"] : [`payment_provider IN (${providers.map(() => "?").join(", ")})`];
+  const clauses = [...own.map(([clause]) => clause), ...oneOf, ...only, ...search.clauses];
+  const args = [...own.map(([, arg]) => arg), ...(providers ?? []), ...(orderNos ?? []), ...search.args];
   return clauses.length ? sql`WHERE ${bindPlaceholders(clauses.join(" AND "), args)}` : sql.raw("");
 }
 

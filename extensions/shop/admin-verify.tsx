@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { getSetting } from "@/lib/settings";
 import { canEditCurrentPage } from "@/lib/access-guards";
 import {
   TransferVerifyQueue,
@@ -7,7 +6,7 @@ import {
   loadOrders,
 } from "@/ext/commerce-kit/admin";
 import { reportSubject } from "@/ext/payment-kit/report-spec";
-import { loadTransferReportSpec } from "./shop-providers";
+import { loadTransferProviders, loadTransferReportSpec } from "./shop-providers";
 
 // 商店 adminPage:對帳佇列 —— 匯款的人工閘口(人工轉帳查不到帳,到帳只有
 // 店家看得到,所以狀態切換是人工一級公民)。兩區:
@@ -50,9 +49,9 @@ function QueuePager({ label, total, page, pages, href }: {
 }
 
 export async function ShopVerifyPage({ searchParams = {} }: { searchParams?: Record<string, string> } = {}) {
-  const transferProvider = (await getSetting<string>("ext.shop.transferProvider", "")).trim();
+  const transferProviders = await loadTransferProviders();
   const reportedFilter = { status: "awaiting_verify" } as const;
-  const waitingFilter = { status: "pending_payment", provider: transferProvider } as const;
+  const waitingFilter = { status: "pending_payment", provider: transferProviders } as const;
   const [reportedTotal, waitingTotal, canEdit, spec] = await Promise.all([
     loadOrderCount(ORDERS_TABLE, reportedFilter),
     loadOrderCount(ORDERS_TABLE, waitingFilter),

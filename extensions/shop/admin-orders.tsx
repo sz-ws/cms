@@ -22,7 +22,7 @@ import { PACK_PARAM, packBatch, parsePackParam } from "@/ext/commerce-kit/packin
 import { OPEN_PARAM, hasRecordSearch, parseRecordSearch, recordSearchParams } from "@/ext/record-search";
 import { AdminPageTitle } from "@/components/admin/admin-titles";
 import { SHOP_RETURNS } from "./returns-config";
-import { loadCheckoutFieldLabels, loadCheckoutFields, loadTransferReportSpec } from "./shop-providers";
+import { loadCheckoutFieldLabels, loadCheckoutFields, loadTransferProviders, loadTransferReportSpec } from "./shop-providers";
 
 // 商店 adminPage:訂單一覽(狀態 filter pills + 動作)。積木全部來自
 // @/ext/commerce-kit/admin,本檔只剩組裝。搜尋框在頂欄(index.ts 的 search 宣告),
@@ -65,10 +65,10 @@ export async function ShopOrdersPage({
   const raw = searchParams.status ?? "";
   const status = isOrderStatus(raw) ? raw : undefined;
   const search = parseRecordSearch(new URLSearchParams(searchParams));
-  const [orders, counts, transferProvider, canEdit, levels, metaLabels, reportSpec, issues] = await Promise.all([
+  const [orders, counts, transferProviders, canEdit, levels, metaLabels, reportSpec, issues] = await Promise.all([
     loadOrders(ORDERS_TABLE, { status, limit: 100, search }),
     loadStatusCounts(ORDERS_TABLE),
-    getSetting<string>("ext.shop.transferProvider", ""),
+    loadTransferProviders(),
     canEditCurrentPage(),
     adminPageLevels(user, { verify: "shop/verify", returns: "shop/returns" }),
     // 0.9.0:結帳欄位的名稱(插件宣告的;訂單上的值在 meta)。
@@ -145,12 +145,12 @@ export async function ShopOrdersPage({
           orders={orders}
           linked={linked}
           ordersPage={ORDERS_PAGE}
-          labels={{ meta: metaLabels, reference: reportSpec.reference.label, transferProvider: transferProvider.trim() || undefined }}
+          labels={{ meta: metaLabels, reference: reportSpec.reference.label, transferProvider: transferProviders }}
         >
           <CommerceOrdersTable
             orders={orders}
             actionsEndpoint={canEdit ? "/api/ext/shop" : undefined}
-            transferProvider={transferProvider.trim() || undefined}
+            transferProvider={transferProviders}
             returnsPage={canCreateReturn ? "/admin/ext/shop/returns" : undefined}
             returned={returned}
             metaLabels={metaLabels}

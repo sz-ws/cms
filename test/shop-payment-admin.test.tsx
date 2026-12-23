@@ -8,9 +8,11 @@ vi.mock("@/lib/cf", () => ({ getEnv: () => env, getDB: () => (env as { DB: unkno
 vi.mock("@/lib/settings", () => ({
   getSetting: async (key: string, fallback?: unknown) => (key === "ext.shop.transferProvider" ? "banktransfer" : fallback),
 }));
-const access = vi.hoisted(() => ({ canEdit: true }));
+const access = vi.hoisted(() => ({ canEdit: true, transfer: ["banktransfer"] }));
 vi.mock("@/lib/access-guards", () => ({ canEditCurrentPage: async () => access.canEdit }));
-vi.mock("../extensions/shop/shop-providers", () => ({
+vi.mock("../extensions/shop/shop-providers", async (importOriginal) => ({
+  loadTransferProviders: async () => access.transfer,
+  real: (await importOriginal<typeof import("../extensions/shop/shop-providers")>()).loadTransferProviders,
   loadTransferReportSpec: async () => ({ ask: "reference", reference: { label: "帳號末五碼", digits: 5 } }),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
@@ -43,6 +45,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await d1().prepare("DELETE FROM ext_shop_orders").run();
   access.canEdit = true;
+  access.transfer = ["banktransfer"];
 });
 
 describe("transfer verification page", () => {
@@ -68,6 +71,27 @@ describe("transfer verification page", () => {
     // 頁碼超過(處理掉了幾筆)或不是數字:停在有東西的那一頁。
     expect(await verifyPage({ waiting: "99" })).toContain("第 3／3 頁");
     expect(await verifyPage({ waiting: "-1" })).toContain("第 1／3 頁");
+  });
+});
+
+describe("the shop changed its transfer method", () => {
+  it("orders waiting on the old one are still in the queue", async () => {
+    await seed("OLD", 1, "banktransfer");
+    await seed("NEW", 1, "otherbank");
+    await seed("CARD", 1, "newebpay");
+    access.transfer = ["otherbank", "banktransfer"];
+    const html = await verifyPage();
+    expect([html.includes("OLD000"), html.includes("NEW000"), html.includes("CARD000")]).toEqual([true, true, false]);
+    access.transfer = [];
+    expect(await verifyPage()).not.toContain("000</span>");
+  });
+
+  it("the methods counted as transfers: the chosen one and every manual provider that is on", async () => {
+    const providers = await import("../extensions/shop/shop-providers") as unknown as { real: (registry: unknown) => Promise<string[]> };
+    const manual = { createCheckout: async () => null, settleManual: async () => null };
+    const impls: Record<string, unknown> = { newebpay: { createCheckout: async () => null }, oldbank: manual, banktransfer: manual };
+    const registry = { list: () => Object.keys(impls).map((id) => ({ id })), getById: (_c: string, id: string) => impls[id] ?? null };
+    expect(await providers.real(registry)).toEqual(["banktransfer", "oldbank"]);
   });
 });
 
