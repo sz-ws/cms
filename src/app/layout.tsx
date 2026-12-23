@@ -16,12 +16,6 @@ import "./globals.css";
 // 站台自訂樣式。**必須排在 globals.css 之後** —— 兩者同為 :root 層級的宣告,
 // 後載入者才蓋得掉前者的 token 預設值。site.css 預設是空的。
 import "./site.css";
-// Self-hosted Chiron Hei HK (昭源黑體) TC fallback face declarations. The css
-// lives in public/ (kept out of Tailwind @source scanning) but is imported here
-// so Next bundles it; its unicode-range-sliced @font-face set means the browser
-// only fetches the woff2 slices a page actually needs. No CJK preload — Latin
-// keeps rendering via Geist/Inter.
-import "../../public/fonts/chiron-hei-hk/chiron-hei-hk.css";
 import { Geist, Inter } from "next/font/google";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { DateTimeProvider } from "@/components/DateTimeProvider";
@@ -37,6 +31,16 @@ const interHeading = Inter({
   variable: "--font-inter",
 });
 const geist = Geist({ subsets: ["latin"], variable: "--font-geist" });
+
+// Self-hosted Chiron Hei HK (昭源黑體) TC fallback face declarations. The css and its
+// unicode-range-sliced woff2 files live in public/; the browser only fetches the slices a page
+// actually needs. No CJK preload — Latin keeps rendering via Geist/Inter.
+//
+// 這份 144 條 @font-face(約 206 KB)不 import:import 的 CSS 放在 <head>,要等它下載完才會有第一次繪製。
+// 放在 <body> 最後,文字先用系統字型出現,字型照樣在同一個時間點換上(font-display: swap,跟以前一樣)。
+// 網址裡的版本是那份 css 開頭的 Version;public/_headers 讓這個資料夾長期快取,所以換字型檔時兩邊
+// (css 裡每個 url() 的 ?v= 與這裡)要一起換,scripts/font-assets.test.ts 會檢查。
+const CHIRON_CSS = "/fonts/chiron-hei-hk/chiron-hei-hk.css?v=2.609";
 
 // 2.0:根 layout 不再 force-dynamic。公開頁由 (public)/[[...slug]]/page.tsx 在第一次造訪時
 // 算好整頁存起來(dynamic = "error"),/login 也一樣((admin)/login/[[...rest]]/page.tsx);後台與首次設定各自 force-dynamic。這裡讀的站台
@@ -79,6 +83,8 @@ export default async function RootLayout({
             <TooltipProvider>{children}</TooltipProvider>
           </CurrencyProvider>
         </DateTimeProvider>
+        {/* eslint-disable-next-line @next/next/no-css-tags -- 不能擋第一次繪製,理由見 CHIRON_CSS */}
+        <link rel="stylesheet" href={CHIRON_CSS} />
       </body>
     </html>
   );
