@@ -434,7 +434,8 @@ export function contentTypeAgentTools(
     },
   });
 
-  if (isSubmission) return [...readTools, deleteTool];
+  // 訪客寫的字不進執行紀錄(AgentTool.privateText)。
+  if (isSubmission) return [...readTools, deleteTool].map((tool) => ({ ...tool, privateText: true }));
 
   // 1.70.0:有 richtext 欄位的型別多一個 edit_text —— 改內文的一部分,不必整份重寫。
   const richtextKeys = ct.fields.filter((f) => f.type === "richtext").map((f) => f.key);

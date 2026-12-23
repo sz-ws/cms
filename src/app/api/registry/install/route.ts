@@ -21,6 +21,7 @@ import { scriptsCompiledIn } from "@/ext/dx/scripts-compiled";
 import { validateStylesheet } from "@/ext/dx/stylesheet-guard";
 import { migrationHistoryChanged } from "@/ext/dx/install-contract";
 import { commitDeclarativeInstall } from "@/ext/dx/install-commit";
+import { newWebhookTargets } from "@/ext/dx/webhook-targets";
 import { contentContractChanges, hashContentChanges } from "@/ext/dx/content-contract";
 import { missingCapabilities } from "@/ext/features";
 import {
@@ -48,7 +49,7 @@ import { installVerdict, unmetRequirements } from "@/ext/plugin-ref";
 import { byId, listInstalledPlugins } from "@/ext/installed-plugins";
 
 // core-v2 §3.4:POST /api/registry/install。admin + Origin 檢查。
-// body { id, source, promptValues?, approveScripts?, approveContentChanges? }。install 與 update 共用(upsert semantics)。
+// body { id, source, promptValues?, approveScripts?, approveWebhooks?, approveContentChanges? }。install 與 update 共用(upsert semantics)。
 // promptValues:對應 manifest.installPrompts 的使用者填值(見 validatePromptValues);
 // 未宣告 installPrompts 的 manifest 忽略此欄位(空物件驗證一律通過)。
 //
@@ -75,6 +76,8 @@ const bodySchema = z
     approveScripts: z.string().regex(SCRIPTS_HASH_RE).optional(),
     // 更新會影響既有內容時,管理員看過的那份清單的 hash(@/ext/dx/content-contract)。
     approveContentChanges: z.string().regex(SCRIPTS_HASH_RE).optional(),
+    // 插件會把站上的資料送到別的伺服器時,管理員同意過的那份清單的 hash(@/ext/dx/webhook-targets)。
+    approveWebhooks: z.string().regex(SCRIPTS_HASH_RE).optional(),
     // 1.50.0:已安裝的版本是從別的來源裝的 —— 管理員確認要改用這個來源時,把當初的來源
     // 原樣送回(證明看過是誰被取代)。1.52.0 起 identity 相同也要確認(付費插件:第二個
     // registry 不能靜悄悄換掉已裝的插件)。見 @/ext/plugin-ref 的 installVerdict。
@@ -130,7 +133,7 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json({ error: "invalid_input" }, { status: 400 });
   }
 
-  const { id, promptValues, approveScripts, approveContentChanges, version } = parsed;
+  const { id, promptValues, approveScripts, approveWebhooks, approveContentChanges, version } = parsed;
   const inlineManifest = parsed.manifest;
   let { source, confirmSource } = parsed;
 
@@ -461,6 +464,20 @@ export async function POST(req: Request): Promise<Response> {
         { status: 409 },
       );
     }
+  }
+
+  // webhook 會把整個站的事件送到外面的伺服器。跟裝著的那一版比,多了一種或換了網址 → 409,列出
+  // 送什麼、送到哪裡;帶回同一份清單的 hash 才裝。原本就在送的沿用。回到上一版也一樣要問。
+  const webhooks = await newWebhookTargets(previousManifest, manifest);
+  if (webhooks && approveWebhooks !== webhooks.hash) {
+    return Response.json(
+      {
+        error: approveWebhooks === undefined ? "webhooks_review_required" : "webhooks_changed",
+        hash: webhooks.hash,
+        webhooks: webhooks.targets,
+      },
+      { status: 409 },
+    );
   }
 
   // 1.8.0 stylesheet(可選):manifest 宣告 stylesheet:"style.css" → 抓取並驗證。

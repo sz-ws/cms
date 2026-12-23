@@ -80,6 +80,9 @@
     stored in `agent_audit.summary`). `agent-prompt.ts`: the system prompt. Anything that changes between steps
     (the date, the page, the task list) goes in the notes `withNotes` adds to one request, never in the system
     prompt or the tools: a changed word there loses the provider's cache of everything after it.
+    `agent-audit.ts`: the activity log. It keeps which entry was read and how many, never what a tool returned; a
+    tool with `privateText` (messages from visitors) does not get its search words or titles logged either.
+    `purgeAgentLogs` deletes what is past its time (90 days; runs and changes 7), once a day from `lib/jobs.ts`.
     `agent-page-request.ts`: what the browser may say about the page the assistant was opened from (no imports;
     every admin page loads it).
   - `agent-tools-media.ts` (1.60.0): `core.media.list` (read), `core.media.upload` (write,

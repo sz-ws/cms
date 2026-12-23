@@ -1984,4 +1984,10 @@
 // Unversioned (2026-12-23): a visitor's message opens at `<list>?open=<id>` (`entryHref`; `DeclarativeTypeInfo.submission`).
 // New setting text `format: "origin"`. `POST /api/setup` accepts an optional `locale`. `displayValue` takes an optional
 // locale. `guardAdminPage()`: an admin-only page answers 404 to everyone else instead of an error page.
+// Unversioned (2026-12-23): `putFile` removes the place, time and device from photos and videos (nothing is re-encoded);
+// `StoredFile.location` says whether a file was checked. POST /api/registry/install answers 409
+// `webhooks_review_required` (or `webhooks_changed`) with `webhooks` and `hash` when a manifest would send site data to
+// a new address; send the hash back as `approveWebhooks`. `AgentTool.privateText`: the activity log keeps no words from
+// that tool. The log keeps ids and counts, not results, and is deleted after 90 days (migration 0037). A failed query's
+// error no longer carries its values.
 export const CORE_API_VERSION = "2.3.0";

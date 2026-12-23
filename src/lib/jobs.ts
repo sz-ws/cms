@@ -9,6 +9,7 @@ import { clearWake, SAFETY_INTERVAL_MS, wokenAt } from "./wake";
 import { indexContentEntry } from "./search";
 import { wrote } from "./visitor-facing";
 import { purgeTrash } from "./content-trash";
+import { purgeAgentLogs } from "@/ext/agent-audit";
 
 // Core jobs surface（v1）+ scheduled publishing。
 //
@@ -520,6 +521,22 @@ function formatBytes(n: number): string {
 
 const STORAGE_PROBE_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 小時
 
+/**
+ * 一天一次的清理:過了期限的執行紀錄。每次都走時間索引,只讀到要刪的那幾列。
+ *
+ * 「今天做過了沒」不另外查:storage-probe 本來就讀出上一次探測的時間,跨過一天(UTC)的那一次
+ * 順便做。失敗不影響探測,明天再試。
+ */
+async function dailyCleanup(now: number): Promise<void> {
+  try {
+    await purgeAgentLogs(now);
+  } catch (e) {
+    console.error("[jobs] the daily cleanup failed", e);
+  }
+}
+
+const utcDay = (at: number) => Math.floor(at / (24 * 60 * 60 * 1000));
+
 const storageProbeJob: CoreJob = {
   id: "storage-probe",
   async run(now: number): Promise<JobRunResult> {
@@ -529,6 +546,7 @@ const storageProbeJob: CoreJob = {
     if (typeof sizeAfter !== "number") {
       // 舊版 workerd / 未來欄位改名都可能走到這。降級成明確的觀測訊息,
       // 不 throw —— 拿不到大小不代表其他 job 該連帶失敗。
+      await dailyCleanup(now);
       return { ok: true, processed: 0, detail: "size_after 不可用" };
     }
 
@@ -541,6 +559,8 @@ const storageProbeJob: CoreJob = {
     if (latest && now - latest.at < STORAGE_PROBE_INTERVAL_MS) {
       return { ok: true, processed: 0, detail: "not_due" };
     }
+
+    if (!latest || utcDay(latest.at) !== utcDay(now)) await dailyCleanup(now);
 
     await db()
       .insert(storageHistory)

@@ -864,6 +864,7 @@ class AgentLoop {
       args: use.input,
       outcome,
       summary: plainCall(tool, use.input, this.locale),
+      privateText: tool.privateText,
     });
     if (!outcome.ok) return this.refuse(use, { error: outcome.error, issues: outcome.issues });
     if (tool.name === CORE_TOOLS_FIND) this.toolbox.load(foundNames(outcome.result));
@@ -955,6 +956,7 @@ class AgentLoop {
         args: part.args,
         outcome,
         summary: plainCall(tool, part.args, this.locale, subject),
+        privateText: tool.privateText,
       });
       if (!outcome.ok) {
         failed.push({ error: outcome.error, issues: outcome.issues, ...(parts.length > 1 ? { args: part.args } : {}) });
@@ -1052,6 +1054,7 @@ class AgentLoop {
       args: original.input,
       outcome,
       summary: plainCall(tool, original.input, this.locale),
+      privateText: tool.privateText,
     });
     if (!outcome.ok) return this.refuse(use, { error: outcome.error, issues: outcome.issues });
     const text = jsonText(outcome.result);

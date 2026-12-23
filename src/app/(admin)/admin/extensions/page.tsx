@@ -8,6 +8,7 @@ import {
 import { getExtRuntime } from "@/ext/loader";
 import { pendingCodeUpgrades } from "@/ext/manager";
 import { parseManifest } from "@/ext/dx/manifest";
+import { webhookTargets } from "@/ext/dx/webhook-targets";
 import { installedScriptsState } from "@/ext/dx/scripts-compiled";
 import { getLocale, getMessages } from "@/lib/i18n/server";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
@@ -86,6 +87,7 @@ export default async function ExtensionsPage() {
         issue: r.enabled === 1 ? (rt.unavailableById.get(r.id) ?? null) : null,
         // 1.48.0 執行中 / 已停用;1.51.0 起多一個「已編進網站」。
         scripts: await installedScriptsState(r.id, dm, r.scriptsApproval),
+        webhooks: webhookTargets(dm),
         needs: needsOf("declarative", r.id),
         previousVersion: previousById.get(r.id) ?? null,
       };

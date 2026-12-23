@@ -478,7 +478,7 @@ export const storageHistory = sqliteTable(
 
 // Admin AI agent 稽核軌跡(migrations/0016_agent_audit.sql,手寫,照 0006–0015
 // precedent)。docs/spec-admin-agent.md §1.3:每一次 agent tool 執行(read 與 write
-// 都記)一列。**append-only** —— 應用層只有 INSERT,沒有 UPDATE/DELETE 路徑
+// 都記)一列。寫下之後不改;result 只記讀了哪一筆、不記內容(migrations/0037),90 天後刪掉
 // (執行期契約見 src/ext/agent-audit.ts)。
 //
 // user_id 刻意無 FK:刪一個管理員不該連帶抹掉他做過什麼;user_email 反正規化存下

@@ -113,6 +113,11 @@ export interface AgentTool {
   split?(args: unknown): unknown[];
   /** 結果太長被截斷時,多告訴模型一種更好的讀法(read tool 用),例:只讀內文的某一段。 */
   moreHint?: string;
+  /**
+   * 這個 tool 讀的是別人寄給站方的訊息(公開表單的收件匣)。執行紀錄因此不記參數裡的字與那一筆的
+   * 標題,只記是哪一筆(agent-audit.ts)。
+   */
+  privateText?: true;
   /** args 驗證。Phase B 會轉成 JSON Schema 餵給 LLM。 */
   schema: z.ZodType;
   execute(ctx: AgentToolCtx, args: unknown): Promise<unknown>;

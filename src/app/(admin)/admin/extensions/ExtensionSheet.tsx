@@ -19,6 +19,7 @@ import {
   type Action,
 } from "./ExtensionsManager";
 import { ExtensionScripts } from "./ExtensionScripts";
+import { WebhookTargets } from "./WebhookReviewDialog";
 import { ExtensionRollback } from "./ExtensionRollback";
 
 // /admin/extensions 的詳情 sidebar(core-native「設定從側邊滑出」體例,同 UserSheet)。
@@ -186,6 +187,15 @@ function ExtensionSheetBody({
             ) : (
               <ExtensionScripts ext={ext} />
             )}
+          </div>
+        )}
+
+        {/* 會把站上的資料送到別的伺服器(manifest.on):講的跟安裝時的確認畫面一樣。 */}
+        {ext.webhooks && ext.webhooks.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <SectionLabel>{t("webhooks.section")}</SectionLabel>
+            <WebhookTargets targets={ext.webhooks} />
+            <span className="text-[11px] leading-relaxed text-ink/35">{t("webhooks.sectionNote")}</span>
           </div>
         )}
 

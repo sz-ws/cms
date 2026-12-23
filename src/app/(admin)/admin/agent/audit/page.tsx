@@ -3,7 +3,8 @@ import { ArrowLeft } from "lucide-react";
 import { guardAdminPage } from "@/lib/access-guards";
 import { getLocale, getMessages } from "@/lib/i18n/server";
 import type { Locale } from "@/lib/i18n/index";
-import { listAgentAudit, formatAuditCursor, type AgentAuditRow } from "@/ext/agent-audit";
+import { format as fmt } from "@/lib/i18n/format";
+import { AGENT_AUDIT_KEEP_DAYS, listAgentAudit, formatAuditCursor, type AgentAuditRow } from "@/ext/agent-audit";
 import { plainCall } from "@/ext/agent-tool-results";
 import { buildAgentToolRegistry } from "@/ext/agent-tools-runtime";
 import { AuditLog } from "./AuditLog";
@@ -80,7 +81,7 @@ export default async function AgentAuditPage({ searchParams }: AgentAuditPagePro
           {m["agent.audit.title"]}
         </h1>
         <p className="text-[13px] leading-relaxed text-ink/40">
-          {m["agent.audit.subtitle"]}
+          {fmt(m["agent.audit.subtitle"], { days: AGENT_AUDIT_KEEP_DAYS })}
         </p>
       </div>
 

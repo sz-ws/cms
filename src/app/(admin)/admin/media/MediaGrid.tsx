@@ -1,6 +1,7 @@
 "use client";
 
 import { FileIcon } from "lucide-react";
+import { useT } from "@/lib/i18n/I18nProvider";
 import { cn } from "@/lib/utils";
 import { MediaImage } from "@/components/ui/media-image";
 import { MediaAltField } from "./MediaAltField";
@@ -49,6 +50,7 @@ function GridItem({
   onToggle: () => void;
   onAltSave: (alt: string) => Promise<boolean>;
 }) {
+  const t = useT();
   const img = isImage(file);
   return (
     <div
@@ -129,6 +131,9 @@ function GridItem({
               </>
             )}
           </span>
+          {file.location === "unknown" && (
+            <span className="text-[11px] leading-snug text-amber-800">{t("mediaGrid.mayHoldLocation")}</span>
+          )}
         </span>
       </button>
       {img && (

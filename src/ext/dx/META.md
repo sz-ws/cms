@@ -13,6 +13,7 @@
   - `crud.ts`: auto-CRUD API route builders.
   - `edit-conflict.ts` (+ `-server.ts`): optional version check on PUT (`x-entry-version` → 409 `edit_conflict`), shared by server and editors.
   - `webhook.ts`: `on:` action webhook dispatcher.
+  - `webhook-targets.ts`: what a manifest's `on:` sends and to which host, in the words the admin shows. The install route answers 409 with the new ones until their hash is sent back (no imports; client and server).
   - `route-matcher.ts`: pure compile/match for public routes (no ReDoS); safe URL-segment decode + encoded detail links.
     Also list pages (`<list>/page/<N>`).
   - `public-seo.tsx` (reads) + `seo-metadata.ts` (pure): metadata and JSON-LD of declarative public pages.

@@ -398,6 +398,22 @@ export const en = {
   "mediaUpload.dropHint": "Drop files or click to browse",
   "mediaUpload.hint": "Images, video, audio, PDF · up to 25MB each",
 
+  "mediaUpload.privacyHint": "Hidden details such as where and when a photo was taken are removed. The picture itself doesn't change.",
+  "mediaUpload.locationUnread": "We couldn't read this format, so it was stored as it is and may still say where it was taken: {names}",
+  "mediaGrid.mayHoldLocation": "May say where it was taken",
+
+  // MediaCleanCard
+  "mediaClean.title": "Older photos may say where they were taken",
+  "mediaClean.desc": "Phones and cameras write the place, the time and the device into the file, and anyone who downloads it can read them. This removes them, along with notes such as author or copyright. Pictures keep their address and quality. Copies people already saved don't change.",
+  "mediaClean.start": "Remove from older files",
+  "mediaClean.stop": "Stop",
+  "mediaClean.continue": "Continue",
+  "mediaClean.progress": "Checked {checked} of {total}. Removed hidden details from {cleaned}.",
+  "mediaClean.progressNoTotal": "Checked {checked} so far. Removed hidden details from {cleaned}.",
+  "mediaClean.done": "Done. Checked {checked} files and removed hidden details from {cleaned}.",
+  "mediaClean.failed": "It stopped halfway. What is done stays done; press Continue to go on.",
+  "mediaClean.unknown": "{count} could not be read and were left as they are: {names}",
+
   // MediaLibrary
   "mediaLibrary.loadFailed": "Could not load more assets.",
   "mediaLibrary.networkError": "Network error.",
@@ -614,6 +630,25 @@ export const en = {
   "extensions.sheet.scriptsReview": "Review and turn on",
   "extensions.sheet.scriptsDesc":
     "Stopping takes effect on the next page load. Turning them back on needs a new review.",
+
+  // A declarative plugin that sends site data to another server (manifest.on).
+  "webhooks.title": "{name} sends data to another server",
+  "webhooks.lead":
+    "While this plugin is on, the site sends what is listed here on its own, each time it happens. Allow it only if you know who runs the server.",
+  "webhooks.to": "Sent to {host}",
+  "webhooks.sends.content":
+    "Every entry on this site, in full, whenever one is added, changed or deleted. Not only this plugin's: also drafts, and the messages visitors send through any form.",
+  "webhooks.sends.accounts": "The name and email of every new account.",
+  "webhooks.sends.payments":
+    "Every successful payment: the order number and what the payment provider reports, which can include the buyer's details.",
+  "webhooks.sends.files": "The address, size, type and description of every uploaded file. The address is enough to open the file.",
+  "webhooks.sends.extraction": "What a recognition service read from a document or picture.",
+  "webhooks.sends.settings": "Which settings were changed, without their values.",
+  "webhooks.sends.plugins": "Which plugins are turned on or off.",
+  "webhooks.stale": "The list changed while you were looking at it. Here is the current one.",
+  "webhooks.allow": "Allow and continue",
+  "webhooks.section": "Sends data to other servers",
+  "webhooks.sectionNote": "To stop it, turn this plugin off.",
 
   // ContentChangesDialog
   "contentChanges.title": "{name} {version} changes existing content",
@@ -1510,7 +1545,7 @@ export const en = {
   "agent.audit.link": "Activity log",
   "agent.audit.title": "Assistant activity",
   "agent.audit.subtitle":
-    "Every tool the assistant has run on this site — the lookups and drafts it did on its own, and the changes you approved.",
+    "Every tool the assistant has run on this site — the lookups and drafts it did on its own, and the changes you approved. It records which entries were read, not what they say, and keeps {days} days.",
   "agent.audit.back": "Back to the assistant",
   "agent.audit.filter.all": "All",
   "agent.audit.filter.read": "Lookups",

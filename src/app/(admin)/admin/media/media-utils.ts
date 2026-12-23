@@ -15,6 +15,8 @@ export interface StoredFileDTO {
    */
   width?: number;
   height?: number;
+  /** Whether hidden details (where a photo was taken) were looked for; see StoredFile in lib/storage.ts. */
+  location?: "checked" | "unknown";
 }
 
 const IMAGE_CT_RE = /^image\//;
@@ -23,6 +25,13 @@ const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|avif)$/i;
 /** Same image-detection rule as MediaPickerDialog: content-type first, extension fallback. */
 export function isImage(file: StoredFileDTO): boolean {
   return IMAGE_CT_RE.test(file.contentType) || IMAGE_EXT_RE.test(file.key);
+}
+
+const MAY_HOLD_LOCATION_RE = /^(image\/(?!gif|svg|bmp|x-icon|vnd\.)|video\/(?!webm))/;
+
+/** An older upload nobody has looked through yet: it may still say where it was taken. */
+export function isUncheckedPhoto(file: StoredFileDTO): boolean {
+  return file.location === undefined && MAY_HOLD_LOCATION_RE.test(file.contentType);
 }
 
 /** Filename portion of a storage key ("<scope>/<yyyy>/<mm>/<name>.<ext>"). */
