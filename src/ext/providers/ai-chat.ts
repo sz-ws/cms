@@ -415,6 +415,20 @@ export function parseToolArguments(raw: string | undefined): unknown {
   return parsed === null ? raw : parsed;
 }
 
+/**
+ * 重送對話時工具呼叫的參數。參數讀不出來的那一次(模型寫壞的 JSON)留著原字串,但 Anthropic 只收
+ * 物件、有些相容端點也是:原樣送,這段對話之後的每一句都會被退回。
+ */
+export function wireToolInput(input: unknown): Record<string, unknown> {
+  if (typeof input === "object" && input !== null && !Array.isArray(input)) return input as Record<string, unknown>;
+  return input === undefined || input === null ? {} : { unreadable_arguments: input };
+}
+
+/** 有些代理不給工具呼叫的 id。少了 id 的那一個照樣要做,補一個就好(撞號由 agent-loop 換掉)。 */
+export function toolCallId(id: unknown, index: number): string {
+  return typeof id === "string" && id.length > 0 ? id : `call_${index}`;
+}
+
 export function toOpenAiMessages(opts: AiChatOptions): OpenAiMessage[] {
   const out: OpenAiMessage[] = [];
   if (opts.system) out.push({ role: "system", content: opts.system });
@@ -424,7 +438,7 @@ export function toOpenAiMessages(opts: AiChatOptions): OpenAiMessage[] {
       const toolCalls: OpenAiToolCall[] = toolUsesOf(msg.content).map((b) => ({
         id: b.id,
         type: "function",
-        function: { name: b.name, arguments: JSON.stringify(b.input ?? {}) },
+        function: { name: b.name, arguments: JSON.stringify(wireToolInput(b.input)) },
       }));
       // content 與 tool_calls 皆空的 assistant 訊息會被上游拒絕,直接略過。
       if (text.length === 0 && toolCalls.length === 0) continue;
@@ -521,11 +535,9 @@ export async function chatOpenAi(
     const toolUses: AiChatToolUse[] = (
       Array.isArray(choice.message.tool_calls) ? choice.message.tool_calls : []
     )
-      .filter(
-        (c) => typeof c?.id === "string" && typeof c?.function?.name === "string",
-      )
-      .map((c) => ({
-        id: c.id,
+      .filter((c) => typeof c?.function?.name === "string")
+      .map((c, index) => ({
+        id: toolCallId(c.id, index),
         name: wire.fromWire(c.function.name),
         input: parseToolArguments(c.function.arguments),
       }));
@@ -576,19 +588,22 @@ export interface AnthropicBlock {
   cache_control?: { type: "ephemeral" };
 }
 
+/** Anthropic 的 id 只收這些字。對話裡可能有別家給的 id(例如 `functions.x:0`,站長中途換了上游)。 */
+const anthropicId = (id: string): string => id.replace(/[^a-zA-Z0-9_-]/g, "_");
+
 export function toAnthropicBlock(block: AiChatContentBlock): AnthropicBlock {
   if (block.type === "text") return { type: "text", text: block.text };
   if (block.type === "tool_use") {
     return {
       type: "tool_use",
-      id: block.id,
+      id: anthropicId(block.id),
       name: block.name,
-      input: block.input ?? {},
+      input: wireToolInput(block.input),
     };
   }
   return {
     type: "tool_result",
-    tool_use_id: block.toolUseId,
+    tool_use_id: anthropicId(block.toolUseId),
     content: block.content,
     ...(block.isError ? { is_error: true } : {}),
   };
@@ -727,11 +742,10 @@ export async function chatAnthropic(
       .filter(
         (c) =>
           c?.type === "tool_use" &&
-          typeof c.id === "string" &&
           typeof c.name === "string",
       )
-      .map((c) => ({
-        id: c.id as string,
+      .map((c, index) => ({
+        id: toolCallId(c.id, index),
         name: wire.fromWire(c.name as string),
         input: c.input ?? {},
       }));

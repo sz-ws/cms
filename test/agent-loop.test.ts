@@ -2048,3 +2048,93 @@ describe("1.71.0:太長的對話先整理再跑", () => {
     expect("compacted" in outcome).toBe(false);
   });
 });
+
+describe("2.3.0:上游回了怪東西,對話還接得下去", () => {
+  /** /chat 收 transcript 的規則(route.ts 的 bodySchema)裡會讓整段對話送不出去的那幾條。 */
+  const sendable = (messages: readonly AiChatMessage[]) => {
+    for (const message of messages) {
+      expect(message.content.length).toBeGreaterThan(0);
+      expect(message.content.length).toBeLessThanOrEqual(100);
+      for (const block of message.content) {
+        if (block.type !== "tool_use") continue;
+        for (const value of [block.id, block.name]) {
+          expect(value.length).toBeGreaterThan(0);
+          expect(value.length).toBeLessThanOrEqual(200);
+        }
+      }
+    }
+    const uses = messages.flatMap((m) => m.content.flatMap((b) => (b.type === "tool_use" ? [b.id] : [])));
+    const results = messages.flatMap((m) => m.content.flatMap((b) => (b.type === "tool_result" ? [b.toolUseId] : [])));
+    expect(results).toEqual(uses);
+    expect(new Set(uses).size).toBe(uses.length);
+  };
+  const run = async (toolUses: { id: string; name: string; input: unknown }[]) => {
+    const { chat, calls } = scriptedChat([
+      { ok: true, text: "", toolUses, stopReason: "tool_use" },
+      { ok: true, text: "好了", toolUses: [], stopReason: "end_turn" },
+    ]);
+    const outcome = await runAgentChat({ messages: USER_ASK, system: "sys", registry: makeFakes().registry, ctx: CTX, chat });
+    expect(outcome.status).toBe("text");
+    return { outcome, calls };
+  };
+
+  it("空的、太長的 id,空的和太長的名字", async () => {
+    const { outcome } = await run([
+      { id: "", name: "test.thing.list", input: {} },
+      { id: "x".repeat(300), name: "test.thing.list", input: { q: "a" } },
+      { id: "functions.list:0", name: "test.thing.list", input: { q: "b" } },
+      { id: "ok_1", name: "", input: {} },
+      { id: "ok_2", name: "n".repeat(300), input: {} },
+    ]);
+    sendable(outcome.appended);
+    expect(outcome.toolCalls.filter((call) => call.ok)).toHaveLength(3);
+  });
+
+  it("一口氣要求一百多個工具:只收前面的,並讓模型知道", async () => {
+    const { outcome, calls } = await run(
+      Array.from({ length: 130 }, (_, i) => ({ id: `c${i}`, name: "test.thing.list", input: { q: `${i}` } })),
+    );
+    sendable(outcome.appended);
+    expect(JSON.stringify(calls[1]!.messages.at(-1))).toContain("only the first");
+  });
+
+  it("模型知道今天是哪一天(站台時區);不進 system、不進對話", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 11, 23, 17, 5) });
+    try {
+      const { chat, calls } = scriptedChat([{ ok: true, text: "好", toolUses: [], stopReason: "end_turn" }]);
+      const outcome = await runAgentChat({
+        messages: USER_ASK, system: "sys", registry: makeFakes().registry, ctx: CTX, chat, timeZone: "Asia/Taipei",
+      });
+      const last = calls[0]!.messages.at(-1)!.content;
+      expect(last[0]).toEqual(USER_ASK.at(-1)!.content[0]);
+      expect(last.at(-1)).toEqual({
+        type: "text", transient: true,
+        text: "[now] Thursday, 2026-12-24 01:05 in the site's time zone (Asia/Taipei).",
+      });
+      expect(calls[0]!.system).toBe("sys");
+      expect(JSON.stringify(outcome.appended)).not.toContain("[now]");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("資料庫的錯誤不把 SQL 和裡面的值交給模型", async () => {
+    const registry = new AgentToolRegistryImpl();
+    registry.register(defineAgentTool({
+      name: "test.thing.list", description: "x", kind: "read", schema: z.object({}).strict(),
+      run: async () => {
+        throw new Error("Failed query: select * from members where email = ?\nparams: guest@example.com", {
+          cause: new Error("D1_ERROR: no such column: SQLITE_ERROR"),
+        });
+      },
+    }));
+    const { chat } = scriptedChat([
+      { ok: true, text: "", toolUses: [{ id: "a", name: "test.thing.list", input: {} }], stopReason: "tool_use" },
+      { ok: true, text: "好", toolUses: [], stopReason: "end_turn" },
+    ]);
+    const outcome = await runAgentChat({ messages: USER_ASK, system: "sys", registry, ctx: CTX, chat });
+    const sent = JSON.stringify([outcome.appended, outcome.toolCalls]);
+    expect(sent).not.toMatch(/guest@example|select \*|D1_ERROR/);
+    expect(sent).toContain("database");
+  });
+});

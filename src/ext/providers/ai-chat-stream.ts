@@ -15,6 +15,7 @@ import {
   requestDeadline,
   sendAnthropic,
   toOpenAiMessages,
+  toolCallId,
   toUsage,
   toWireChat,
 } from "./ai-chat";
@@ -235,9 +236,9 @@ export async function* chatOpenAiStream(
     // === "string")` 把殘缺的 call 濾掉;這裡的等價判準是「兩者都真的收到過」。
     const toolUses: AiChatToolUse[] = [...calls.values()]
       .sort((a, b) => a.index - b.index)
-      .filter((c) => c.id.length > 0 && c.name.length > 0)
-      .map((c) => ({
-        id: c.id,
+      .filter((c) => c.name.length > 0)
+      .map((c, index) => ({
+        id: toolCallId(c.id, index),
         name: wire.fromWire(c.name),
         input: parseToolArguments(c.args),
       }));
@@ -467,10 +468,10 @@ export async function* chatAnthropicStream(
     const toolUses: AiChatToolUse[] = ordered
       .filter(
         (b): b is Extract<AnthropicBlockAcc, { kind: "tool_use" }> =>
-          b.kind === "tool_use" && b.id.length > 0 && b.name.length > 0,
+          b.kind === "tool_use" && b.name.length > 0,
       )
-      .map((b) => ({
-        id: b.id,
+      .map((b, index) => ({
+        id: toolCallId(b.id, index),
         name: wire.fromWire(b.name),
         // 非串流版拿到的是已經是物件的 input(缺席 → {});串接起來的 JSON 字串經
         // 同一支 parseToolArguments 還原:空字串 → {},parse 失敗 → 原樣留字串

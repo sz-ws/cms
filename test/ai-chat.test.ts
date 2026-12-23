@@ -336,6 +336,25 @@ describe("CoreAiProvider.chat", () => {
       expect(res.stopReason).toBe("tool_use");
     });
 
+    it("代理沒給 id(省略、空字串、null)的工具呼叫照樣算數", async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse(200, {
+          choices: [{
+            message: { content: null, tool_calls: [
+              { type: "function", function: { name: "t", arguments: "{}" } },
+              { id: "", type: "function", function: { name: "t", arguments: "{}" } },
+              { id: null, type: "function", function: { name: "t", arguments: "{}" } },
+            ] },
+            finish_reason: "tool_calls",
+          }],
+        }),
+      );
+      const ids = (await provider.chat(ASK)).toolUses!.map((use) => use.id);
+      expect(ids).toHaveLength(3);
+      expect(new Set(ids).size).toBe(3);
+      expect(ids.every((id) => /^[a-zA-Z0-9_-]+$/.test(id))).toBe(true);
+    });
+
     it("maps finish_reason length → max_tokens and stop → end_turn", async () => {
       fetchMock.mockResolvedValueOnce(
         jsonResponse(200, {
@@ -525,6 +544,24 @@ describe("CoreAiProvider.chat", () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(bodyOf(fetchMock, 1).system).toBe("sys");
       expect(JSON.stringify(bodyOf(fetchMock, 1))).not.toContain("cache_control");
+    });
+
+    it("參數不是物件的工具呼叫:重送時換成物件,不然之後每一句都被退回", async () => {
+      const broken: AiChatOptions = {
+        tools: TOOLS,
+        messages: ROUND_TRIP.map((message) => ({
+          ...message,
+          content: message.content.map((block) => (block.type === "tool_use" ? { ...block, input: '{"type":"po' } : block)),
+        })),
+      };
+      settingsState.values["core.ai.mode"] = "anthropic";
+      await provider.chat(broken);
+      const sent = bodyOf(fetchMock).messages[1].content.find((block: { type: string }) => block.type === "tool_use");
+      expect(sent.input).toEqual({ unreadable_arguments: '{"type":"po' });
+
+      settingsState.values["core.ai.mode"] = "openai";
+      await provider.chat(broken);
+      expect(JSON.parse(bodyOf(fetchMock, 1).messages[1].tool_calls[0].function.arguments)).toEqual({ unreadable_arguments: '{"type":"po' });
     });
 
     it("marks failed tool results with is_error", async () => {
