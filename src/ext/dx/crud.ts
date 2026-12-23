@@ -1,6 +1,7 @@
 import type { ApiRoute } from "../types";
 import type { ContentEntry, ContentProvider } from "../capabilities";
-import { ContentValidationError } from "./content-provider";
+import { ContentConflictError, ContentValidationError } from "./content-provider";
+import { conflictResponse, readExpectedVersion } from "./edit-conflict-server";
 import { toTypeDef } from "./runtime";
 import type { DeclarativeContentType } from "./manifest";
 import { displayValue, pickTitleField } from "./views/field-utils";
@@ -52,7 +53,7 @@ async function protectPublicCreate(
 //   POST   /api/ext/<id>/<type>          create
 //   GET    /api/ext/<id>/<type>/options  08 §2:relation picker 用的搜尋端點(?q=&limit=)
 //   GET    /api/ext/<id>/<type>/:id      get one
-//   PUT    /api/ext/<id>/<type>/:id      update
+//   PUT    /api/ext/<id>/<type>/:id      update(帶 x-entry-version 就先比對版本,見 edit-conflict.ts)
 //   DELETE /api/ext/<id>/<type>/:id      delete
 //   GET    /api/ext/<id>/<type>/:id/revisions              版本列表(不含快照本體)
 //   GET    /api/ext/<id>/<type>/:id/revisions/:revId       單筆版本(含 JSON 快照)
@@ -360,6 +361,8 @@ export function buildCrudRoutes(
       path: `${typeName}/:id`,
       handler: async (req, params, ctx) => {
         try {
+          const expectedUpdatedAt = readExpectedVersion(req);
+          if (expectedUpdatedAt instanceof Response) return expectedUpdatedAt;
           const body = await readJson(req);
           if (body instanceof Response) return body;
           const p = await provider(ctx, def);
@@ -371,9 +374,13 @@ export function buildCrudRoutes(
             def.type,
             params.id,
             await shapeExtra(def.type, body),
+            { expectedUpdatedAt },
           );
           return Response.json({ entry });
         } catch (e) {
+          if (e instanceof ContentConflictError) {
+            return conflictResponse(ctx.services.providers.get<ContentProvider>("content"), def.type, params.id);
+          }
           return errResponse(e);
         }
       },
