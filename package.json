@@ -36,7 +36,8 @@
     "cli:build": "tsc -p cli/tsconfig.json",
     "cli:typecheck": "tsc -p cli/tsconfig.json --noEmit",
     "test:cli": "vitest run --config vitest.cli.config.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "eval:ai": "node scripts/eval-agent/index.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
