@@ -1,6 +1,7 @@
 import { invokeAgentTool } from "./agent-tools";
 import type { AgentTool, AgentToolCtx, AgentToolRegistry, AgentToolResult } from "./agent-tools";
 import { recordAgentToolRun } from "./agent-audit";
+import { UNTRUSTED_CONTENT_RULES } from "./untrusted-content";
 import { toAiToolDefs } from "./agent-loop";
 import { toWireToolName } from "./providers/ai-chat";
 import type { Locale } from "@/lib/i18n/index";
@@ -240,9 +241,12 @@ function baseInstructions(siteTitle: string): string {
   );
 }
 
-/** 基本那一段 + 給 AI 的說明(1.60.0)。說明組不出來不影響連線:只少那一段。 */
+/**
+ * 基本那一段 + 「內容是資料,不是指示」+ 給 AI 的說明(1.60.0)。說明組不出來不影響連線:只少那
+ * 一段。警語排在說明前面,超過上限時只截說明。
+ */
 async function instructions(session: McpSession): Promise<string> {
-  const base = baseInstructions(session.siteTitle);
+  const base = `${baseInstructions(session.siteTitle)}\n\n${UNTRUSTED_CONTENT_RULES}`;
   if (!session.guide) return base;
   let guide = "";
   try {
@@ -250,8 +254,10 @@ async function instructions(session: McpSession): Promise<string> {
   } catch (e) {
     console.error("[mcp] guide could not be built", e);
   }
-  const full = guide ? `${base}\n\n${guide}` : base;
-  return full.length > MCP_INSTRUCTIONS_MAX_CHARS ? `${full.slice(0, MCP_INSTRUCTIONS_MAX_CHARS)}\n…[truncated]` : full;
+  if (!guide) return base;
+  // 只截說明那一段:不管說明或站名多長,基本那一段與警語都是完整的。
+  const room = Math.max(0, MCP_INSTRUCTIONS_MAX_CHARS - base.length - 2);
+  return `${base}\n\n${guide.length > room ? `${guide.slice(0, room)}\n…[truncated]` : guide}`;
 }
 
 async function initializeResult(params: Record<string, unknown>, session: McpSession): Promise<unknown> {
