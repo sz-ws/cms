@@ -605,6 +605,9 @@ describe("listDeclarativeAgentTools", () => {
       "content.gallery_item.delete",
       "content.gallery_item.update",
       "core.media.upload",
+      "core.section.install",
+      "core.section.update",
+      "core.settings.update",
     ]);
   });
 });

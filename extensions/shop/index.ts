@@ -41,6 +41,7 @@ import { ShopCartLinkPage } from "./admin-cart-link";
 import { CUSTOMER_RETURN_DAYS_KEY, SHOP_RETURNS, SHOP_RETURNS_SEARCH, SHOP_RETURN_SETTINGS } from "./returns-config";
 import { ShopCartPage, ShopCheckoutPage } from "./public-pages";
 import { checkoutVisitorHandler } from "./checkout-visitor";
+import { shopSkills } from "./skills";
 
 // 商店 extension —— commerce-kit 的薄接線層(引擎全部來自 @/ext/commerce-kit,
 // 這裡只有:表名、settings、route 宣告、admin 頁組裝、payment:succeeded 綁定)。
@@ -127,6 +128,7 @@ export const shop = defineExtension({
   // 同一筆;取消還沒付款的訂單會還回優惠碼的用量;訂單取消後才收到的付款、第二筆付款列在訂單頁等店家處理(重新成立
   // 訂單,或自己退款之後標記),側欄的「訂單」有點;刷卡成功但訂單沒跟上的,金流再通知或每半小時自動補上。對帳佇列只列
   // 匯款訂單、可以翻頁。
+  // 0.15.0:四個給 AI 助理的技能(skills.ts:核對匯款、出貨、取消與退款、回覆客人)。core 沒有 agentSkills 的版本會忽略。
   version: "0.15.0",
   // ^1.31.0:宣告了 agentTools(1.30.0 的新表面),而那批 tool 的 write 動詞用了
   // 1.31.0 的 AgentTool.summarize(確認卡的中文摘要)。舊 core 會安靜地忽略這兩個
@@ -353,6 +355,7 @@ export const shop = defineExtension({
   // 1.48.0:最近成交(只有商品名、件數、時間),宣告式插件以
   // {{feed.shop.recentPurchases}} 取用,見 ./public-feeds.ts。
   publicFeeds: { recentPurchases },
+  agentSkills: shopSkills,
   agentTools: createCommerceAgentTools({
     extId: "shop",
     table: ORDERS_TABLE,

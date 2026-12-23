@@ -1915,4 +1915,16 @@
 // instrumentation-client.ts sets zod's `jitless` in the browser before any schema is built, so zod no longer probes
 // `new Function("")`, which both public policies reported on every visit. Server code is unchanged (on Workers zod
 // skips the probe already). No API change.
-export const CORE_API_VERSION = "2.1.0";
+// 2.3.0 (2.2.0 is taken by the admin dashboard slot): plugins can teach the assistant, and the assistant can build.
+// `agentSkills` on compiled plugins and declarative manifests (a manifest that uses it needs coreApi "^2.3.0"): up to 8
+// `{ id, title, when, instructions }`, loaded with `core.skills.load`. `registerAgentSkills` is for code that accompanies
+// a declarative plugin. `AgentTool.risk` ("draft" | "live" | "sensitive", unset = sensitive) and `AgentTool.panelOnly`
+// (never offered to an outside AI connection). `settings[].agentEditable` lets the assistant propose a change to a
+// setting that is not secret. New tools: `core.tools.find`, `core.section.get/draft/install/update`,
+// `core.settings.update`. Sections made on the site are stored with source `site`; replacing one from a registry needs
+// `confirmSource`. Additive: plugins on "^2.0.0" load unchanged.
+// Unversioned (2026-12-23): POST /api/registry/install answers 409 `content_changes_review_required` (or
+// `content_changes_changed`) with `changes` and `hash` when an update or a rollback affects existing entries; send the
+// hash back as `approveContentChanges`. `ExtensionRuntimeIssue` gains `manifest-invalid` with `error`. A rollback works
+// when the installed manifest cannot be read.
+export const CORE_API_VERSION = "2.3.0";

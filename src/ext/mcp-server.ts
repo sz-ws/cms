@@ -83,9 +83,12 @@ export interface McpSession {
 // tools
 // ---------------------------------------------------------------------------
 
-/** 這條連線看得到的 tools(只能查看 → 只有 read)。依 name 排序(registry.list 已排)。 */
-function visibleTools(registry: AgentToolRegistry, canWrite: boolean): AgentTool[] {
-  return canWrite ? registry.list() : registry.list("read");
+/**
+ * 這條連線看得到的 tools(只能查看 → 只有 read;只在後台面板提供的都不列)。依 name 排序
+ * (registry.list 已排)。
+ */
+export function visibleTools(registry: AgentToolRegistry, canWrite: boolean): AgentTool[] {
+  return (canWrite ? registry.list() : registry.list("read")).filter((tool) => !tool.panelOnly);
 }
 
 interface McpToolDef {
@@ -177,6 +180,9 @@ const READ_ONLY_REFUSAL =
   "This connection can only look things up, so nothing was changed. " +
   "To make changes, a site admin has to connect this app again and choose the option that allows changes.";
 
+const PANEL_ONLY_REFUSAL =
+  "This needs a site admin to look at a preview and approve it, so it only works in the assistant inside the site's admin. Nothing was changed.";
+
 async function callTool(params: Record<string, unknown>, session: McpSession): Promise<CallToolResult | JsonRpcError> {
   const name = params.name;
   if (typeof name !== "string" || name.length === 0 || name.length > 200) {
@@ -185,6 +191,9 @@ async function callTool(params: Record<string, unknown>, session: McpSession): P
   const registry = await session.registry();
   const tool = findTool(registry, name);
   if (!tool) return rpcError(JSONRPC_INVALID_PARAMS, `Unknown tool: ${name}`);
+  if (tool.panelOnly) {
+    return { content: [{ type: "text", text: PANEL_ONLY_REFUSAL }], isError: true };
+  }
   if (tool.kind === "write" && !session.canWrite) {
     // 沒有執行任何東西 → 不記稽核(同面板對 unknown_tool 的處理)。
     return { content: [{ type: "text", text: READ_ONLY_REFUSAL }], isError: true };
