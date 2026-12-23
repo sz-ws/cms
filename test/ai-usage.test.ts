@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { createAgentRunTables } from "./fixtures/agent-tables";
 
 // AI token 用量(CORE_API 1.34.0,docs/spec-admin-agent.md §3.2)的測試。
 //
@@ -106,6 +107,7 @@ async function usageRows(): Promise<UsageRow[]> {
 }
 
 beforeAll(async () => {
+  await createAgentRunTables(d1());
   await d1().exec(AI_USAGE_DDL);
   await d1().exec(
     "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT);",

@@ -1,12 +1,13 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { createAgentRunTables } from "./fixtures/agent-tables";
 
 // docs/spec-admin-agent.md Phase C:agent loop 的守門測試。
 //
-// 這一檔的第一個 describe 是整個 spec 的鐵律:**write tool 在 loop 內永不執行**。
-// 其餘測試都可以有取捨,那一條沒有 —— 它斷言的不是「目前沒有這條路徑」,而是
-// 「餵一個要求呼叫 write 的 LLM 回應進來,execute 不會被呼叫、DB 不會變、稽核表
-// 不會多出執行列」。
+// 這一檔的第一個 describe 是預設模式的規則:**write tool 不執行,收進待核可的變更**。
+// 它斷言的不是「目前沒有這條路徑」,而是「餵一個要求呼叫 write 的 LLM 回應進來,execute
+// 不會被呼叫、DB 不會變、稽核表不會多出執行列」。草稿模式、核可與執行、長工作各有自己的
+// 測試檔(agent-guard、agent-runs)。
 //
 // LLM 由注入的假 chat 取代(runAgentChat 的 params.chat),tool registry 由測試自己
 // 組 —— 兩者都是為了讓「execute 有沒有被呼叫」變成可以直接看見的事實(spy),而不是
@@ -40,16 +41,14 @@ vi.mock("@/ext/loader", async () => {
 });
 
 import {
-  AGENT_MAX_STEPS,
   AGENT_MAX_TOKENS,
   CORE_CODE_RUN,
   CORE_UI_ASK,
-  TOOL_RESULT_MAX_CHARS,
-  TOOL_RESULT_ROUND_MAX_CHARS,
   runAgentChat,
   toAiToolDefs,
 } from "../src/ext/agent-loop";
-import type { AgentLoopEvent } from "../src/ext/agent-loop";
+import type { AgentChatOutcome, AgentLoopEvent } from "../src/ext/agent-loop";
+import { TOOL_RESULT_MAX_CHARS, TOOL_RESULT_REQUEST_MAX } from "../src/ext/agent-tool-results";
 import {
   AgentToolRegistryImpl,
   defineAgentTool,
@@ -84,6 +83,7 @@ const ADMIN = {
 const CTX = { user: ADMIN, services: {} } as unknown as AgentToolCtx;
 
 beforeAll(async () => {
+  await createAgentRunTables(d1());
   await d1().exec(
     "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT);",
   );
@@ -197,6 +197,22 @@ function makeFakes(readResult: unknown = { hits: ["a"] }): Fakes {
   return { registry, readRun, writeRun };
 }
 
+/** loop 自己附加的工具,順序固定。 */
+const SYNTHETIC = [
+  CORE_UI_ASK,
+  CORE_CODE_RUN,
+  "core.plan.update",
+  "core.changes.review",
+  "core.results.more",
+];
+
+/** 兩次執行的 outcome 只差 runId。 */
+function withoutRunId(outcome: AgentChatOutcome): Omit<AgentChatOutcome, "runId"> {
+  const { runId, ...rest } = outcome;
+  expect(runId).toEqual(expect.any(String));
+  return rest;
+}
+
 interface ScriptedChat {
   chat: (opts: AiChatOptions) => Promise<AiChatResult>;
   calls: AiChatOptions[];
@@ -238,11 +254,12 @@ const FINAL: AiChatResult = {
 
 // =========================================================== 鐵律
 
-describe("鐵律:write tool 在 loop 內永不執行(spec §1.2)", () => {
-  it("LLM 要求呼叫 write → 回提案,execute 從未被呼叫,DB 無變化,audit 無執行列", async () => {
+describe("預設模式:write tool 不執行,收進一組待核可的變更", () => {
+  it("LLM 要求呼叫 write → 一張核可卡,execute 從未被呼叫,DB 無變化,audit 無執行列", async () => {
     const fakes = makeFakes();
     const script = scriptedChat([
       toolUseResult("test.thing.create", { id: "x1" }, "我來建一筆。"),
+      { ...FINAL, text: "準備好了。" },
     ]);
 
     const outcome = await runAgentChat({
@@ -253,14 +270,28 @@ describe("鐵律:write tool 在 loop 內永不執行(spec §1.2)", () => {
       chat: script.chat,
     });
 
-    // (a) 回應是提案
-    expect(outcome.status).toBe("proposal");
-    if (outcome.status !== "proposal") throw new Error("unreachable");
-    expect(outcome.proposal.toolName).toBe("test.thing.create");
-    expect(outcome.proposal.args).toEqual({ id: "x1" });
-    expect(outcome.proposal.toolUseId).toBe("tu-test.thing.create");
-    expect(outcome.proposal.summary).toContain("Create one thing");
-    expect(outcome.text).toBe("我來建一筆。");
+    // (a) 回應是一組變更
+    if (outcome.status !== "changes") throw new Error(outcome.status);
+    expect(outcome.changeSet.items).toEqual([
+      {
+        id: "c1",
+        toolName: "test.thing.create",
+        args: { id: "x1" },
+        summary: expect.stringContaining("Create one thing"),
+        // 這個 tool 沒說自己的風險 → 當最重的那一級。
+        risk: "sensitive",
+      },
+    ]);
+    expect(outcome.text).toBe("準備好了。");
+    expect(outcome.stop).toBeUndefined();
+    // 模型看到的那一句也說清楚還沒做。
+    const staged = outcome.appended[1]!.content[0]!;
+    expect(staged.type === "tool_result" && staged.content).toContain("NOT executed");
+    // 對話以核可卡的 tool_use 收尾,等前端補結果。
+    expect(outcome.appended.at(-1)!.content).toEqual([
+      { type: "text", text: "準備好了。" },
+      { type: "tool_use", id: outcome.toolUseId, name: "core.changes.review", input: {} },
+    ]);
 
     // (b) 該 tool 的 execute 從未被呼叫
     expect(fakes.writeRun).not.toHaveBeenCalled();
@@ -268,11 +299,9 @@ describe("鐵律:write tool 在 loop 內永不執行(spec §1.2)", () => {
     expect(await writeRowCount()).toBe(0);
     // (d) audit 無執行列
     expect(await auditRows()).toHaveLength(0);
-    // 而且 loop 就此結束 —— 沒有第二次上游呼叫
-    expect(script.calls).toHaveLength(1);
   });
 
-  it("同一回合裡 read 與 write 並存 → 一律不執行,只留被提案的那一個 tool_use", async () => {
+  it("同一回合裡 read 與好幾個 write 並存 → read 執行,每個 write 各成一項", async () => {
     const fakes = makeFakes();
     const script = scriptedChat([
       {
@@ -285,6 +314,7 @@ describe("鐵律:write tool 在 loop 內永不執行(spec §1.2)", () => {
         ],
         stopReason: "tool_use",
       },
+      FINAL,
     ]);
 
     const outcome = await runAgentChat({
@@ -295,23 +325,22 @@ describe("鐵律:write tool 在 loop 內永不執行(spec §1.2)", () => {
       chat: script.chat,
     });
 
-    expect(outcome.status).toBe("proposal");
-    if (outcome.status !== "proposal") throw new Error("unreachable");
-    // 一次只提一個 write —— 由 harness 保證,不是靠 prompt 請求
-    expect(outcome.proposal.toolUseId).toBe("tu-write");
+    if (outcome.status !== "changes") throw new Error(outcome.status);
+    expect(outcome.changeSet.items.map((item) => [item.id, item.args])).toEqual([
+      ["c1", { id: "x1" }],
+      ["c2", { id: "x2" }],
+    ]);
     expect(fakes.writeRun).not.toHaveBeenCalled();
-    // 同回合的 read 也沒跑(它的 tool_use 沒有對應的 tool_result,留著會讓
-    // transcript 壞掉,所以連同另一個 write 一起被丟掉)
-    expect(fakes.readRun).not.toHaveBeenCalled();
-    const assistant = outcome.appended[0]!;
-    const toolUseIds = assistant.content
-      .filter((b) => b.type === "tool_use")
-      .map((b) => (b.type === "tool_use" ? b.id : ""));
-    expect(toolUseIds).toEqual(["tu-write"]);
-    expect(await auditRows()).toHaveLength(0);
+    expect(fakes.readRun).toHaveBeenCalledTimes(1);
+    // 每個 tool_use 都有結果,而且全在緊接的同一則訊息裡。
+    const uses = outcome.appended[0]!.content.flatMap((b) => (b.type === "tool_use" ? [b.id] : []));
+    const results = outcome.appended[1]!.content.flatMap((b) => (b.type === "tool_result" ? [b.toolUseId] : []));
+    expect(uses).toEqual(["tu-read", "tu-write", "tu-write2"]);
+    expect(results).toEqual(uses);
+    expect((await auditRows()).map((row) => row.kind)).toEqual(["read"]);
   });
 
-  it("write tool 有 check 而且檢查不過 → 不出確認卡,原因還給模型,execute 照樣沒被呼叫", async () => {
+  it("write tool 有 check 而且檢查不過 → 不收進變更,原因還給模型,execute 照樣沒被呼叫", async () => {
     const run = vi.fn(async () => ({ done: true }));
     const registry = new AgentToolRegistryImpl();
     registry.register(
@@ -328,6 +357,7 @@ describe("鐵律:write tool 在 loop 內永不執行(spec §1.2)", () => {
       toolUseResult("test.thing.patch", { id: "missing" }),
       toolUseResult("test.thing.patch", { id: 42 }),
       toolUseResult("test.thing.patch", { id: "x1" }),
+      FINAL,
     ]);
 
     const outcome = await runAgentChat({
@@ -338,11 +368,9 @@ describe("鐵律:write tool 在 loop 內永不執行(spec §1.2)", () => {
       chat: script.chat,
     });
 
-    // 前兩次(找不到、參數形狀不對)都沒有變成卡片;第三次才提案。
-    expect(outcome.status).toBe("proposal");
-    if (outcome.status !== "proposal") throw new Error("unreachable");
-    expect(outcome.proposal.args).toEqual({ id: "x1" });
-    expect(outcome.steps).toBe(3);
+    // 前兩次(找不到、參數形狀不對)都沒有收進去;第三次才收。
+    if (outcome.status !== "changes") throw new Error(outcome.status);
+    expect(outcome.changeSet.items.map((item) => item.args)).toEqual([{ id: "x1" }]);
     const firstResult = outcome.appended[1]!.content[0]!;
     expect(firstResult).toMatchObject({ type: "tool_result", isError: true });
     expect(firstResult.type === "tool_result" && firstResult.content).toContain("not_found: missing");
@@ -350,7 +378,7 @@ describe("鐵律:write tool 在 loop 內永不執行(spec §1.2)", () => {
     expect(await auditRows()).toHaveLength(0);
   });
 
-  it("write tool 有 preview → 提案帶著它;形狀不合或 throw → 提案照出,只是沒有預覽", async () => {
+  it("write tool 有 preview → 那一項帶著它;形狀不合或 throw → 變更照出,只是沒有預覽", async () => {
     const propose = async (preview: () => unknown) => {
       const registry = new AgentToolRegistryImpl();
       registry.register(
@@ -368,10 +396,10 @@ describe("鐵律:write tool 在 loop 內永不執行(spec §1.2)", () => {
         system: "sys",
         registry,
         ctx: CTX,
-        chat: scriptedChat([toolUseResult("test.thing.patch", { id: "x1" })]).chat,
+        chat: scriptedChat([toolUseResult("test.thing.patch", { id: "x1" }), FINAL]).chat,
       });
-      if (outcome.status !== "proposal") throw new Error("unreachable");
-      return outcome.proposal;
+      if (outcome.status !== "changes") throw new Error(outcome.status);
+      return outcome.changeSet.items[0]!;
     };
     const good = { kind: "changes", lines: [{ change: "added", text: "新的一段" }] };
     expect((await propose(() => good)).preview).toEqual(good);
@@ -382,7 +410,7 @@ describe("鐵律:write tool 在 loop 內永不執行(spec §1.2)", () => {
     expect(Object.hasOwn(await propose(() => { throw new Error("boom"); }), "preview")).toBe(false);
   });
 
-  it("write tool 仍然餵給 LLM(看得到、永不執行)", async () => {
+  it("write tool 也餵給 LLM(看得到不等於做得到)", async () => {
     const fakes = makeFakes();
     const script = scriptedChat([FINAL]);
     await runAgentChat({
@@ -392,14 +420,11 @@ describe("鐵律:write tool 在 loop 內永不執行(spec §1.2)", () => {
       ctx: CTX,
       chat: script.chat,
     });
-    const names = script.calls[0]!.tools.map((t) => t.name).sort();
-    // core.ui.ask / core.code.run 不來自 registry —— 它們是 loop 合成附加的
-    // (§4.6 反問卡、§4.7 JS 沙盒)。
-    expect(names).toEqual([
-      CORE_CODE_RUN,
-      CORE_UI_ASK,
+    // core.* 這幾個不來自 registry —— 它們是 loop 合成附加的。
+    expect(script.calls[0]!.tools.map((t) => t.name)).toEqual([
       "test.thing.create",
       "test.thing.list",
+      ...SYNTHETIC,
     ]);
     expect(script.calls[0]!.system).toBe("sys");
     expect(script.calls[0]!.maxTokens).toBe(AGENT_MAX_TOKENS);
@@ -549,96 +574,6 @@ describe("read 路徑(執行 + tool_result 接回 + audit)", () => {
 // =========================================================== harness 紀律
 
 describe("harness 紀律(spec §4.5)", () => {
-  it("步數到頂 → status:max_steps,恰好跑 AGENT_MAX_STEPS 次", async () => {
-    const fakes = makeFakes();
-    // 永遠回同一個 read tool_use:模型不肯收尾。
-    const script = scriptedChat([toolUseResult("test.thing.list", {})]);
-
-    const outcome = await runAgentChat({
-      messages: [{ role: "user", content: [{ type: "text", text: "查" }] }],
-      system: "sys",
-      registry: fakes.registry,
-      ctx: CTX,
-      chat: script.chat,
-    });
-
-    expect(outcome.status).toBe("max_steps");
-    expect(outcome.steps).toBe(AGENT_MAX_STEPS);
-    expect(script.calls).toHaveLength(AGENT_MAX_STEPS);
-    expect(fakes.readRun).toHaveBeenCalledTimes(AGENT_MAX_STEPS);
-  });
-
-  // 步數提醒。釘的是**暫態**這件事:它只能出現在送出去的請求裡,不能進 transcript
-  // —— 進去了就會永遠留著,而下一次 /chat 是從第 1 步重跑的,那句「剩一步」到那時
-  // 候就是一句謊話,還會在面板上顯示成一則 admin 沒說過的訊息。
-  describe("剩最後一步的提醒", () => {
-    /** 該次請求最後一則訊息裡的 text block(提醒就長在那裡)。 */
-    const notesOf = (opts: AiChatOptions): string[] => {
-      const last = opts.messages[opts.messages.length - 1]!;
-      return last.content
-        .filter((b) => b.type === "text")
-        .map((b) => (b as { text: string }).text)
-        .filter((t) => t.startsWith("[system]"));
-    };
-
-    it("前段的每一步都沒有提醒,倒數兩步才有", async () => {
-      const fakes = makeFakes();
-      const script = scriptedChat([toolUseResult("test.thing.list", {})]);
-
-      await runAgentChat({
-        messages: [{ role: "user", content: [{ type: "text", text: "查" }] }],
-        system: "sys",
-        registry: fakes.registry,
-        ctx: CTX,
-        chat: script.chat,
-      });
-
-      expect(script.calls).toHaveLength(AGENT_MAX_STEPS);
-      for (let i = 0; i < AGENT_MAX_STEPS - 2; i++) {
-        expect(notesOf(script.calls[i]!)).toEqual([]);
-      }
-      // 倒數第二步:還剩一次工具呼叫 —— 叫它收口。
-      expect(notesOf(script.calls[AGENT_MAX_STEPS - 2]!)[0]).toContain(
-        "one tool-calling step left",
-      );
-      // 最後一步:已經沒有下一次了。
-      expect(notesOf(script.calls[AGENT_MAX_STEPS - 1]!)[0]).toContain("final step");
-    });
-
-    it("提醒不進 transcript —— appended 裡一個字都沒有", async () => {
-      const fakes = makeFakes();
-      const script = scriptedChat([toolUseResult("test.thing.list", {})]);
-
-      const outcome = await runAgentChat({
-        messages: [{ role: "user", content: [{ type: "text", text: "查" }] }],
-        system: "sys",
-        registry: fakes.registry,
-        ctx: CTX,
-        chat: script.chat,
-      });
-
-      expect(JSON.stringify(outcome.appended)).not.toContain("[system]");
-    });
-
-    it("提醒排在 tool_result 之後(Anthropic 要求 tool_result 在最前面)", async () => {
-      const fakes = makeFakes();
-      const script = scriptedChat([toolUseResult("test.thing.list", {})]);
-
-      await runAgentChat({
-        messages: [{ role: "user", content: [{ type: "text", text: "查" }] }],
-        system: "sys",
-        registry: fakes.registry,
-        ctx: CTX,
-        chat: script.chat,
-      });
-
-      const last = script.calls[AGENT_MAX_STEPS - 1]!;
-      const blocks = last.messages[last.messages.length - 1]!.content;
-      expect(blocks[0]!.type).toBe("tool_result");
-      expect(blocks[blocks.length - 1]!.type).toBe("text");
-    });
-  });
-
   it("單筆 tool_result 超過上限 → 截斷並標注", async () => {
     const huge = "x".repeat(TOOL_RESULT_MAX_CHARS * 2);
     const fakes = makeFakes(huge);
@@ -654,19 +589,19 @@ describe("harness 紀律(spec §4.5)", () => {
 
     const block = outcome.appended[1]!.content[0]!;
     if (block.type !== "tool_result") throw new Error("unreachable");
-    expect(block.content).toContain("truncated");
-    expect(block.content.length).toBeLessThan(TOOL_RESULT_MAX_CHARS + 200);
+    expect(block.content).toContain("cut off");
+    expect(block.content.length).toBeLessThan(TOOL_RESULT_MAX_CHARS + 400);
     expect(outcome.toolCalls[0]!.truncated).toBe(true);
   });
 
-  it("整輪預算用完 → 後續 tool_result 換成明確的說明", async () => {
+  it("一個請求放不下更多結果 → 後面的換成明確的說明,而且先收、不算做完", async () => {
     const chunk = "y".repeat(TOOL_RESULT_MAX_CHARS);
     const fakes = makeFakes(chunk);
-    // 一回合五次呼叫:整輪上限 16000 / 單筆 4000 → 第五筆沒有預算了。
+    // 一回合五次呼叫:整個請求 96000 / 單筆 24000 → 第五筆沒有空間了。
     const uses = Array.from({ length: 5 }, (_, i) => ({
       id: `tu-${i}`,
       name: "test.thing.list",
-      input: {},
+      input: { q: `${i}` },
     }));
     const script = scriptedChat([
       { ok: true, text: "", toolUses: uses, stopReason: "tool_use" },
@@ -685,13 +620,16 @@ describe("harness 紀律(spec §4.5)", () => {
     expect(blocks).toHaveLength(5);
     const last = blocks[4]!;
     if (last.type !== "tool_result") throw new Error("unreachable");
-    expect(last.content).toContain("budget");
+    expect(last.content).toContain("no room left");
+    expect(last.content).toContain('core.results.more with {"id":"tu-4","from":0}');
+    expect(outcome.status).toBe("paused");
+    expect(script.calls).toHaveLength(1);
     const total = blocks.reduce(
       (n, b) => n + (b.type === "tool_result" ? b.content.length : 0),
       0,
     );
     // 標注文字本身不算在預算內,但總量仍必須貼著上限,不會失控成長。
-    expect(total).toBeLessThan(TOOL_RESULT_ROUND_MAX_CHARS + 1_500);
+    expect(total).toBeLessThan(TOOL_RESULT_REQUEST_MAX + 1_500);
   });
 
   it("tool_use_not_supported 原樣透傳給前端(專屬錯誤碼,不是通用錯誤)", async () => {
@@ -736,7 +674,7 @@ describe("harness 紀律(spec §4.5)", () => {
     expect(outcome.appended).toEqual([]);
   });
 
-  it("工具呼叫的參數在輸出上限被截斷 → output_truncated,不拿半份參數去提案", async () => {
+  it("工具呼叫的參數在輸出上限被截斷 → output_truncated,不把半份參數當成一個變更", async () => {
     const fakes = makeFakes();
     const script = scriptedChat([
       {
@@ -862,9 +800,18 @@ describe("system prompt(spec §4.5 五段)", () => {
   it("帶站名、確認制自覺、工具紀律", () => {
     const prompt = promptInput();
     expect(prompt).toContain("Suko Studio");
-    expect(prompt).toContain("NEVER executed");
-    expect(prompt).toContain("Propose at most ONE write per turn");
+    expect(prompt).toContain("NOT executed when you call them");
+    expect(prompt).toContain("Stage every change the task needs");
+    expect(prompt).not.toContain("at most ONE write");
     expect(prompt).toContain("core.content.search");
+  });
+
+  it("兩種工作方式只寫人選的那一種;草稿模式也說清楚哪些仍要核可", () => {
+    expect(promptInput()).not.toContain('`status: "done"`');
+    const draft = promptInput({ mode: "draft" });
+    expect(draft).toContain('`status: "done"`');
+    expect(draft).toContain("money, deleting, access, email or scripts, always waits");
+    expect(draft).not.toContain("NOT executed when you call them");
   });
 
   it("帶 content types 與欄位摘要,也帶載不起來的 extension", () => {
@@ -921,7 +868,7 @@ describe("system prompt(spec §4.5 五段)", () => {
     // 全部,才會去呼叫 core.extensions.list。
     expect(prompt).toContain("more content types");
     expect(prompt).toContain("…and 76 more (use core.extensions.list");
-    expect(prompt.length).toBeLessThan(12_000);
+    expect(prompt.length).toBeLessThan(14_000);
   });
 
   it("硬上限是保險絲:清單預算擋不住的情況(大量載不起來的 extension)仍會被截斷", () => {
@@ -938,7 +885,7 @@ describe("system prompt(spec §4.5 五段)", () => {
       contentTypes: [TYPE_FIXTURE],
     });
     expect(prompt).toContain("site context truncated");
-    expect(prompt.length).toBeLessThan(12_000);
+    expect(prompt.length).toBeLessThan(14_000);
   });
 
   it("loadAgentSystemPrompt 讀當下站台狀態(siteTitle + declarative content types)", async () => {
@@ -985,7 +932,7 @@ describe("system prompt(spec §4.5 五段)", () => {
 // 1.31.0:proposal.summary 的來源從「description 第一句 + args 預覽」(英文)改成
 // 優先走 tool.summarize(admin 介面語言)。這一段釘住三件事:locale 真的一路傳到
 // summarize、壞掉的 summarize 不會讓提案消失、以及既有的推導版一字未改。
-describe("proposal.summary:AgentTool.summarize(1.31.0)", () => {
+describe("變更的摘要:AgentTool.summarize(1.31.0)", () => {
   const WRITE = {
     name: "test.thing.create",
     description: "Create one thing. This cannot be undone.",
@@ -1016,12 +963,12 @@ describe("proposal.summary:AgentTool.summarize(1.31.0)", () => {
       registry,
       ctx: CTX,
       ...(locale ? { locale } : {}),
-      chat: scriptedChat([toolUseResult("test.thing.create", input)]).chat,
+      chat: scriptedChat([toolUseResult("test.thing.create", input), FINAL]).chat,
     });
-    if (outcome.status !== "proposal") {
-      throw new Error(`expected proposal, got ${outcome.status}`);
+    if (outcome.status !== "changes") {
+      throw new Error(`expected changes, got ${outcome.status}`);
     }
-    return outcome.proposal.summary;
+    return outcome.changeSet.items[0]!.summary;
   }
 
   const BILINGUAL = (_args: unknown, locale: "en" | "zh-Hant") =>
@@ -1038,18 +985,7 @@ describe("proposal.summary:AgentTool.summarize(1.31.0)", () => {
     expect(await summaryOf(registryWith(BILINGUAL))).toBe("Create a new thing");
   });
 
-  it("summarize 拿到的是模型的原始 input(未經 schema 驗證)", async () => {
-    const seen: unknown[] = [];
-    const registry = registryWith((args) => {
-      seen.push(args);
-      return "ok";
-    });
-    // schema 要 id:string,這裡故意送一個過不了 parse 的形狀 —— 提案階段沒有 parse。
-    await summaryOf(registry, "en", { id: 42, bogus: true });
-    expect(seen).toEqual([{ id: 42, bogus: true }]);
-  });
-
-  it("summarize throw → 退回推導版,提案本身不受影響", async () => {
+  it("summarize throw → 退回推導版,變更本身不受影響", async () => {
     const registry = registryWith(() => {
       throw new Error("boom");
     });
@@ -1132,6 +1068,7 @@ describe("loop 過程事件(AgentChatParams.onEvent,1.32.0)", () => {
 
     expect(outcome.status).toBe("text");
     expect(events).toEqual([
+      { type: "run", id: outcome.runId },
       { type: "step", step: 1 },
       { type: "text_delta", text: "我先" },
       { type: "text_delta", text: "查一下" },
@@ -1145,7 +1082,7 @@ describe("loop 過程事件(AgentChatParams.onEvent,1.32.0)", () => {
     expect(await auditRows()).toHaveLength(1);
   });
 
-  it("write 提案:仍然是提案,而且不會發出 tool/tool_done(什麼都沒跑)", async () => {
+  it("write 在串流模式下一樣只是收進變更", async () => {
     const fakes = makeFakes();
     const script = scriptedChatStream([
       [
@@ -1155,8 +1092,8 @@ describe("loop 過程事件(AgentChatParams.onEvent,1.32.0)", () => {
           result: toolUseResult("test.thing.create", { id: "x1" }, "我來建一筆。"),
         },
       ],
+      [{ type: "result", result: FINAL }],
     ]);
-    const events: AgentLoopEvent[] = [];
 
     const outcome = await runAgentChat({
       messages: USER_ASK,
@@ -1164,11 +1101,10 @@ describe("loop 過程事件(AgentChatParams.onEvent,1.32.0)", () => {
       registry: fakes.registry,
       ctx: CTX,
       chatStream: script.chatStream,
-      onEvent: (e) => events.push(e),
+      onEvent: () => {},
     });
 
-    expect(outcome.status).toBe("proposal");
-    expect(events.map((e) => e.type)).toEqual(["step", "text_delta"]);
+    expect(outcome.status).toBe("changes");
     expect(fakes.writeRun).not.toHaveBeenCalled();
     expect(await writeRowCount()).toBe(0);
   });
@@ -1217,6 +1153,7 @@ describe("loop 過程事件(AgentChatParams.onEvent,1.32.0)", () => {
 
     expect(outcome.status).toBe("text");
     expect(events).toEqual([
+      { type: "run", id: outcome.runId },
       { type: "step", step: 1 },
       { type: "tool", name: "test.thing.list" },
       { type: "tool_done", name: "test.thing.list", ok: true },
@@ -1355,7 +1292,7 @@ describe("loop 過程事件(AgentChatParams.onEvent,1.32.0)", () => {
       onEvent: () => {},
     });
 
-    expect(withEvents).toEqual(withoutEvents);
+    expect(withoutRunId(withEvents)).toEqual(withoutRunId(withoutEvents));
   });
 });
 
@@ -1408,12 +1345,11 @@ describe("core.ui.ask:合成、不進 registry(§4.6)", () => {
     });
 
     const defs = script.calls[0]!.tools;
-    // 合成的那幾筆附在**尾端**,順序固定(ask 先於 code)。
+    // 合成的那幾筆附在**尾端**,順序固定。
     expect(defs.map((d) => d.name)).toEqual([
       "test.thing.create",
       "test.thing.list",
-      CORE_UI_ASK,
-      CORE_CODE_RUN,
+      ...SYNTHETIC,
     ]);
     const ask = defs.find((d) => d.name === CORE_UI_ASK)!;
     // JSON Schema 真的轉得出來(superRefine 之前的物件),而不是退化成 any。
@@ -1514,7 +1450,7 @@ describe("core.ui.ask:攔截(§4.6)", () => {
     expect(outcome.ask).toEqual(ASK_FIELDS);
   });
 
-  it("同回合的 read 也被丟掉(它補不了 tool_result)", async () => {
+  it("同回合排在前面的 read 照做,結果接在停下來之前", async () => {
     const fakes = makeFakes();
     const script = scriptedChat([
       {
@@ -1537,11 +1473,13 @@ describe("core.ui.ask:攔截(§4.6)", () => {
     });
 
     expect(outcome.status).toBe("ask");
-    expect(fakes.readRun).not.toHaveBeenCalled();
-    const ids = outcome.appended[0]!.content
-      .filter((b) => b.type === "tool_use")
-      .map((b) => (b.type === "tool_use" ? b.id : ""));
-    expect(ids).toEqual(["tu-ask"]);
+    expect(fakes.readRun).toHaveBeenCalledTimes(1);
+    // 查詢那一回合自成一對,停下來的那個 tool_use 單獨在最後一則。
+    expect(outcome.appended.map((m) => m.content.map((b) => (b.type === "tool_use" ? b.id : b.type)))).toEqual([
+      ["tu-read"],
+      ["tool_result"],
+      ["tu-ask"],
+    ]);
   });
 
   it("先後規則:ask 在 write 之前 → 走 ask", async () => {
@@ -1569,7 +1507,7 @@ describe("core.ui.ask:攔截(§4.6)", () => {
     expect(await writeRowCount()).toBe(0);
   });
 
-  it("先後規則:write 在 ask 之前 → 走提案(既有行為不變)", async () => {
+  it("先後規則:write 在 ask 之前 → 變更收起來,先問;問完還在", async () => {
     const fakes = makeFakes();
     const outcome = await runAgentChat({
       messages: USER_ASK,
@@ -1589,10 +1527,26 @@ describe("core.ui.ask:攔截(§4.6)", () => {
       ]).chat,
     });
 
-    expect(outcome.status).toBe("proposal");
-    if (outcome.status !== "proposal") throw new Error("unreachable");
-    expect(outcome.proposal.toolUseId).toBe("tu-write");
+    if (outcome.status !== "ask") throw new Error(outcome.status);
+    expect(outcome.toolUseId).toBe("tu-ask");
+    expect(outcome.toolCalls[0]!.change).toMatchObject({ state: "staged" });
     expect(fakes.writeRun).not.toHaveBeenCalled();
+
+    const next = await runAgentChat({
+      messages: [
+        ...USER_ASK,
+        ...outcome.appended,
+        { role: "user", content: [{ type: "tool_result", toolUseId: "tu-ask", content: "a" }] },
+      ],
+      system: "sys",
+      registry: fakes.registry,
+      ctx: CTX,
+      runId: outcome.runId,
+      startedByPerson: false,
+      chat: scriptedChat([FINAL]).chat,
+    });
+    if (next.status !== "changes") throw new Error(next.status);
+    expect(next.changeSet.items.map((item) => item.args)).toEqual([{ id: "x1" }]);
   });
 });
 
@@ -1690,6 +1644,7 @@ describe("core.ui.ask:與串流並用", () => {
 
     expect(outcome.status).toBe("ask");
     expect(events).toEqual([
+      { type: "run", id: outcome.runId },
       { type: "step", step: 1 },
       { type: "text_delta", text: "我不確定," },
       { type: "text_delta", text: "先問一下。" },
@@ -1715,7 +1670,7 @@ describe("core.ui.ask:與串流並用", () => {
       ]).chatStream,
       onEvent: () => {},
     });
-    expect(withEvents).toEqual(withoutEvents);
+    expect(withoutRunId(withEvents)).toEqual(withoutRunId(withoutEvents));
   });
 });
 
@@ -1861,7 +1816,7 @@ describe("core.code.run:攔截(§4.7)", () => {
     expect(outcome.code).toEqual({ code: "1+1" });
   });
 
-  it("同回合的 read 也被丟掉(它補不了 tool_result)", async () => {
+  it("同回合排在前面的 read 照做,結果接在停下來之前", async () => {
     const fakes = makeFakes();
     const outcome = await runAgentChat({
       messages: USER_ASK,
@@ -1882,11 +1837,13 @@ describe("core.code.run:攔截(§4.7)", () => {
     });
 
     expect(outcome.status).toBe("code");
-    expect(fakes.readRun).not.toHaveBeenCalled();
-    const ids = outcome.appended[0]!.content
-      .filter((b) => b.type === "tool_use")
-      .map((b) => (b.type === "tool_use" ? b.id : ""));
-    expect(ids).toEqual(["tu-code"]);
+    expect(fakes.readRun).toHaveBeenCalledTimes(1);
+    // 查詢那一回合自成一對,停下來的那個 tool_use 單獨在最後一則。
+    expect(outcome.appended.map((m) => m.content.map((b) => (b.type === "tool_use" ? b.id : b.type)))).toEqual([
+      ["tu-read"],
+      ["tool_result"],
+      ["tu-code"],
+    ]);
   });
 
   it("先後規則:依 block 順序,先出現的那一個勝出(code 對 write、code 對 ask)", async () => {
@@ -1930,7 +1887,7 @@ describe("core.code.run:攔截(§4.7)", () => {
     expect(askFirst.status).toBe("ask");
   });
 
-  it("write 在 code 之前 → 走提案(鐵律不受影響)", async () => {
+  it("write 在 code 之前 → 變更收起來,先交出程式碼;write 照樣沒有執行", async () => {
     const fakes = makeFakes();
     const outcome = await runAgentChat({
       messages: USER_ASK,
@@ -1949,7 +1906,8 @@ describe("core.code.run:攔截(§4.7)", () => {
         },
       ]).chat,
     });
-    expect(outcome.status).toBe("proposal");
+    expect(outcome.status).toBe("code");
+    expect(outcome.toolCalls[0]!.change).toMatchObject({ state: "staged" });
     expect(fakes.writeRun).not.toHaveBeenCalled();
     expect(await writeRowCount()).toBe(0);
   });
@@ -2023,6 +1981,7 @@ describe("core.code.run:與串流並用", () => {
 
     expect(outcome.status).toBe("code");
     expect(events).toEqual([
+      { type: "run", id: outcome.runId },
       { type: "step", step: 1 },
       { type: "text_delta", text: "我算一下" },
     ]);
@@ -2047,12 +2006,12 @@ describe("core.code.run:與串流並用", () => {
       ]).chatStream,
       onEvent: () => {},
     });
-    expect(withEvents).toEqual(withoutEvents);
+    expect(withoutRunId(withEvents)).toEqual(withoutRunId(withoutEvents));
   });
 });
 
 describe("1.71.0:太長的對話先整理再跑", () => {
-  const long: AiChatMessage[] = Array.from({ length: 22 }, (_, i) => [
+  const long: AiChatMessage[] = Array.from({ length: 32 }, (_, i) => [
     { role: "user" as const, content: [{ type: "text" as const, text: `問題 ${i}` }] },
     { role: "assistant" as const, content: [{ type: "text" as const, text: `回答 ${i}` }] },
   ]).flat();

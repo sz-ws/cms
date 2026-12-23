@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { createAgentRunTables } from "./fixtures/agent-tables";
 
 // docs/spec-admin-agent.md §5.1(CORE_API 1.33.0):agent tool 結果的卡片式呈現。
 //
@@ -7,7 +8,7 @@ import { env } from "cloudflare:test";
 //   · display 只由 tool 自己產出,而且只在 run() 成功、結果未截斷時才產出;
 //   · 它會炸的時候要有保險絲(壞掉的卡不准連累一次已經跑完的查詢);
 //   · 它回錯形狀的時候要被丟掉,而不是畫一半;
-//   · write 提案永遠沒有 display —— 那不是靠 if 擋的,是因為 write 根本沒跑。
+//   · 等待核可的 write 沒有 display —— 那不是靠 if 擋的,是因為它根本沒跑。
 //
 // 三個新的 core stats tool 對**真的 D1**跑一次:它們的賣點就是「數字來自真查詢」,
 // 用假 provider 驗過等於沒驗。
@@ -78,6 +79,7 @@ const DISPLAY: AgentDisplay = {
 };
 
 beforeAll(async () => {
+  await createAgentRunTables(d1());
   await d1().exec(
     "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT);",
   );
@@ -335,7 +337,7 @@ describe("agent-loop 的 display 接線", () => {
     expect(logs[0].display).toBeUndefined();
   });
 
-  it("write 提案的 log 永遠沒有 display —— 因為 write 在 loop 內根本沒跑", async () => {
+  it("等待核可的 write,log 沒有 display —— 因為它根本沒跑", async () => {
     const executed = vi.fn();
     const writeTool: AgentTool = defineAgentTool({
       name: "probe.write.run",
@@ -355,7 +357,7 @@ describe("agent-loop 的 display 接線", () => {
       ctx: CTX,
       ...chatCalling("probe.write.run"),
     });
-    expect(outcome.status).toBe("proposal");
+    expect(outcome.status).toBe("changes");
     expect(executed).not.toHaveBeenCalled();
     expect(outcome.toolCalls.every((c) => c.display === undefined)).toBe(true);
   });

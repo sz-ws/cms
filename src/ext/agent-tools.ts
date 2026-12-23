@@ -81,7 +81,7 @@ export interface AgentTool {
    * **按下「確認執行」之前唯一讀到的字**。對一個繁中後台來說,那一行不該是英文。
    *
    * 收到的 args 是 **LLM 的原始 input,未經 schema 驗證** —— write 在 loop 內永不
-   * 執行,所以在提案的時點根本沒有 parse 過(agent-loop.ts 的 proposal 分支)。
+   * 執行;agent-loop.ts 收下變更前會先過一次 schema,但傳進來的仍是模型送的原樣。
    * 實作必須逐欄防禦性讀取(readStringArg 之類),任何欄位缺失都要生得出一句合理的
    * 話,而且**絕不 throw**:摘要炸掉會讓 admin 面前那張卡失去它唯一的說明。
    * 真的 throw 或回空字串時,loop 會退回推導版摘要 —— 但那是保險絲,不是設計。
@@ -96,7 +96,7 @@ export interface AgentTool {
    * 那些數字(見 agent-display.ts 檔頭)。
    *
    * 與 summarize 的關鍵差別在**收到的東西可不可信**:summarize 拿到的是 LLM 的
-   * 原始 input(write 在 loop 內永不執行,所以那個時點根本沒 parse 過);display
+   * 原始 input;display
    * 拿到的是**這個 tool 自己 run() 剛回傳的結果** —— 形狀由作者自己決定,已經是
    * 可信的。但**防禦性要求一模一樣**:結果可能因為 DB 沒資料而是空的、可能因為
    * 上游改了形狀而不是預期的樣子,實作必須逐欄防禦性讀取,拿不出東西就回
@@ -111,7 +111,7 @@ export interface AgentTool {
    * 送出確認卡之前的檢查(1.70.0;write tool 用)。回一句話 = 這份參數現在執行一定失敗,
    * 原因是這句話;回 null = 可以提案。
    *
-   * 沒有它的 write tool 照舊:參數在提案時不驗,錯誤要等 admin 按下確認才出現。對「指到
+   * 沒有它的 write tool 只驗 schema,其餘的錯誤要等 admin 按下核可才出現。對「指到
    * 既有資料的某一處」這類 tool(例:改內文的第幾段),那等於讓 admin 去按一張注定失敗的
    * 卡。有 check 的 tool,loop 先問它;有問題就把那句話當成工具錯誤還給模型重來,admin
    * 看不到那張卡。**只讀、不寫**:它跑在確認之前。

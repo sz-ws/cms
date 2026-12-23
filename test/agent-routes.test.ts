@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { createAgentRunTables } from "./fixtures/agent-tables";
 
 // docs/spec-admin-agent.md §4 的兩個端點,binding-backed 整合測試(miniflare D1,
 // 同 test/ai-generate-route.test.ts / test/agent-content-tools.test.ts 慣例)。
@@ -101,6 +102,7 @@ vi.mock("@/lib/ai", () => {
 
 import { POST as chatPost } from "../src/app/api/admin/agent/chat/route";
 import { POST as executePost } from "../src/app/api/admin/agent/execute/route";
+import { POST as stopPost } from "../src/app/api/admin/agent/stop/route";
 import { invalidateSettingsCache } from "../src/lib/settings";
 
 type TestEnv = { DB: D1Database };
@@ -149,9 +151,33 @@ const chatReq = (body: unknown, origin = ORIGIN) =>
 const executeReq = (body: unknown, origin = ORIGIN) =>
   req("/api/admin/agent/execute", body, origin);
 
+const stopReq = (body: unknown, origin = ORIGIN) => req("/api/admin/agent/stop", body, origin);
+
+interface ChangesBody {
+  status: string;
+  runId: string;
+  toolUseId: string;
+  changeSet: { id: string; items: { id: string; toolName: string; args: unknown; summary: string; risk: string }[] };
+}
+
+/** 讓假模型準備幾個變更,回那張核可卡。 */
+async function stage(...uses: { name: string; input: unknown }[]): Promise<ChangesBody> {
+  aiState.calls = [];
+  aiState.results = [
+    { ok: true, text: "", toolUses: uses.map((use, i) => ({ id: `tu-${i}`, ...use })), stopReason: "tool_use" },
+    { ok: true, text: "請確認。", toolUses: [], stopReason: "end_turn" },
+  ];
+  const body = (await (await chatPost(chatReq(HELLO))).json()) as ChangesBody;
+  expect(body.status).toBe("changes");
+  return body;
+}
+
+const createItem = (title: string) => ({ name: "content.gallery_item.create", input: { data: { title } } });
+
 const HELLO = { messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] };
 
 beforeAll(async () => {
+  await createAgentRunTables(d1());
   await d1().exec(
     "CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, count INTEGER NOT NULL, window_start INTEGER NOT NULL);",
   );
@@ -262,6 +288,9 @@ describe("POST /api/admin/agent/chat — guards(spec §1.1 admin-only)", () => {
       { messages: [{ role: "user", content: [{ type: "bogus" }] }] },
       { messages: [{ role: "user", content: [{ type: "text", text: "x" }] }], nope: 1 },
       { messages: [{ role: "user", content: [{ type: "text", text: "x", extra: 1 }] }] },
+      { ...HELLO, mode: "auto" },
+      { ...HELLO, runId: "" },
+      { ...HELLO, resume: "yes" },
     ]) {
       expect((await chatPost(chatReq(body))).status).toBe(400);
     }
@@ -285,8 +314,25 @@ describe("POST /api/admin/agent/chat — guards(spec §1.1 admin-only)", () => {
     expect((await chatPost(chatReq({ messages: [{ role: "assistant", content: [] }] }))).status).toBe(400);
   });
 
+  it("模型寫得出來的長度都收得下:一次寫滿的回答不會讓對話從此送不出去", async () => {
+    aiState.results = [{ ok: true, text: "好的。", toolUses: [], stopReason: "end_turn" }];
+    // 16000 個 token 的英文大約是 64000 個字元;原本的上限是 24000,超過之後每一句話都是 400。
+    const long = "word ".repeat(13_000);
+    const res = await chatPost(
+      chatReq({
+        messages: [
+          ...HELLO.messages,
+          { role: "assistant", content: [{ type: "text", text: long }] },
+          { role: "user", content: [{ type: "text", text: "繼續" }] },
+        ],
+      }),
+    );
+    expect(res.status).toBe(200);
+  });
+
   it("429 after exceeding the rate limit", async () => {
-    for (let i = 0; i < 20; i++) {
+    aiState.results = [{ ok: true, text: "hi", toolUses: [], stopReason: "end_turn" }];
+    for (let i = 0; i < 30; i++) {
       expect((await chatPost(chatReq(HELLO))).status).toBe(200);
     }
     expect((await chatPost(chatReq(HELLO))).status).toBe(429);
@@ -296,39 +342,19 @@ describe("POST /api/admin/agent/chat — guards(spec §1.1 admin-only)", () => {
 // ============================================================ /chat 鐵律
 
 describe("POST /api/admin/agent/chat — 確認制(真 registry + 真 provider)", () => {
-  it("LLM 要求呼叫自動生成的 create tool → 提案,contents 表沒有新列,audit 沒有執行列", async () => {
-    aiState.results = [
+  it("LLM 要求呼叫自動生成的 create tool → 核可卡,contents 表沒有新列,audit 沒有執行列", async () => {
+    const body = await stage(createItem("新照片"));
+    expect(body.changeSet.items).toEqual([
       {
-        ok: true,
-        text: "好,我來建一筆。",
-        toolUses: [
-          {
-            id: "tu-1",
-            name: "content.gallery_item.create",
-            input: { data: { title: "新照片" } },
-          },
-        ],
-        stopReason: "tool_use",
+        id: "c1",
+        toolName: "content.gallery_item.create",
+        args: { data: { title: "新照片" } },
+        summary: expect.stringContaining("Create a new"),
+        risk: expect.stringMatching(/^(draft|live|sensitive)$/),
       },
-    ];
-
-    const res = await chatPost(chatReq({ messages: HELLO.messages }));
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      status: string;
-      proposal: { toolName: string; toolUseId: string; args: unknown; summary: string };
-      appended: unknown[];
-    };
-    expect(body.status).toBe("proposal");
-    expect(body.proposal.toolName).toBe("content.gallery_item.create");
-    expect(body.proposal.toolUseId).toBe("tu-1");
-    expect(body.proposal.args).toEqual({ data: { title: "新照片" } });
-    expect(body.proposal.summary).toContain("Create a new");
-
+    ]);
     expect(await countRows("contents")).toBe(0);
     expect(await auditRows()).toHaveLength(0);
-    // 只打了一次上游 —— 提案就結束,沒有續 loop
-    expect(aiState.calls).toHaveLength(1);
   });
 
   it("read tool 在 loop 內直接執行並記 audit,write tool 仍然看得到", async () => {
@@ -360,7 +386,7 @@ describe("POST /api/admin/agent/chat — 確認制(真 registry + 真 provider)"
       user_email: ADMIN.email,
     });
 
-    // 餵給 LLM 的 tools 包含 write(看得到、永不執行)與 core 內建 read
+    // 餵給 LLM 的 tools 包含 write(看得到不等於做得到)與 core 內建 read
     const names = (
       aiState.calls[0] as { tools: { name: string }[] }
     ).tools.map((t) => t.name);
@@ -383,71 +409,74 @@ describe("POST /api/admin/agent/chat — 確認制(真 registry + 真 provider)"
 // ============================================================ /execute
 
 describe("POST /api/admin/agent/execute — guards", () => {
-  const VALID = {
-    toolName: "content.gallery_item.create",
-    args: { data: { title: "確認後才建" } },
-  };
-
-  it("403 on cross-origin", async () => {
-    expect((await executePost(executeReq(VALID, "https://evil.test"))).status).toBe(403);
+  const approve = (body: ChangesBody) => ({
+    changeSetId: body.changeSet.id,
+    approve: body.changeSet.items.map((item) => item.id),
+    reject: [],
   });
 
-  it("401 unauthenticated", async () => {
+  it("403 on cross-origin / 401 未登入 / 403 editor 與 guest —— 都沒有執行", async () => {
+    const valid = approve(await stage(createItem("確認後才建")));
+    expect((await executePost(executeReq(valid, "https://evil.test"))).status).toBe(403);
     authState.user = null;
-    expect((await executePost(executeReq(VALID))).status).toBe(401);
-    expect(await countRows("contents")).toBe(0);
-  });
-
-  it("403 for editor and guest — 沒有 admin 就沒有執行", async () => {
-    authState.user = EDITOR;
-    expect((await executePost(executeReq(VALID))).status).toBe(403);
-    authState.user = GUEST;
-    expect((await executePost(executeReq(VALID))).status).toBe(403);
+    expect((await executePost(executeReq(valid))).status).toBe(401);
+    for (const user of [EDITOR, GUEST]) {
+      authState.user = user;
+      expect((await executePost(executeReq(valid))).status).toBe(403);
+    }
     expect(await countRows("contents")).toBe(0);
     expect(await auditRows()).toHaveLength(0);
   });
 
-  it("400 on malformed bodies", async () => {
-    for (const body of [{}, { toolName: "" }, { ...VALID, nope: 1 }]) {
+  it("400 on malformed bodies —— 包括想自己帶工具名、參數或風險進來的", async () => {
+    const valid = approve(await stage(createItem("x")));
+    for (const body of [
+      {},
+      { toolName: "content.gallery_item.create", args: { data: { title: "直接執行" } } },
+      { ...valid, args: { data: { title: "換掉的" } } },
+      { ...valid, risk: "draft" },
+      { ...valid, changeSetId: "nope" },
+      { ...valid, approve: ["c1", "c2"] },
+      { ...valid, approve: ["1; DROP"] },
+    ]) {
       expect((await executePost(executeReq(body))).status).toBe(400);
     }
+    expect(await countRows("contents")).toBe(0);
+  });
+
+  it("別的管理員的組、不存在的組 → 同一個 404", async () => {
+    const valid = approve(await stage(createItem("x")));
+    authState.user = { ...ADMIN, id: "u-admin-2" };
+    const theirs = await executePost(executeReq(valid));
+    expect(theirs.status).toBe(404);
+    expect(await theirs.json()).toEqual({ error: "change_set_not_found" });
+    expect((await executePost(executeReq({ ...valid, changeSetId: crypto.randomUUID() }))).status).toBe(404);
+    expect(await countRows("contents")).toBe(0);
   });
 
   it("429 after exceeding the rate limit", async () => {
-    for (let i = 0; i < 30; i++) {
-      const res = await executePost(
-        executeReq({ toolName: "content.gallery_item.list", args: {} }),
-      );
-      expect(res.status).toBe(200);
+    const missing = { changeSetId: crypto.randomUUID(), approve: [], reject: [] };
+    for (let i = 0; i < 60; i++) {
+      expect((await executePost(executeReq(missing))).status).toBe(404);
     }
-    expect(
-      (await executePost(executeReq({ toolName: "content.gallery_item.list", args: {} })))
-        .status,
-    ).toBe(429);
+    expect((await executePost(executeReq(missing))).status).toBe(429);
   });
 });
 
 describe("POST /api/admin/agent/execute — 執行與稽核", () => {
-  it("成功:寫入真的發生,audit 記 source=execute / kind=write / who", async () => {
-    const res = await executePost(
-      executeReq({
-        toolName: "content.gallery_item.create",
-        args: { data: { title: "確認後才建" } },
-      }),
-    );
+  it("核可的寫入真的發生,沒核可的沒有;audit 記 source=execute / kind=write / who;重送不會再做一次", async () => {
+    const { changeSet } = await stage(createItem("第一篇"), createItem("第二篇"), createItem("第三篇"));
+    const decision = { changeSetId: changeSet.id, approve: ["c1", "c3"], reject: [{ id: "c2", reason: "重複了" }] };
+    const res = await executePost(executeReq(decision));
     expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      ok: boolean;
-      toolName: string;
-      result: { id: string; data: Record<string, unknown> };
-    };
-    expect(body.ok).toBe(true);
-    expect(body.toolName).toBe("content.gallery_item.create");
-    expect(body.result.data.title).toBe("確認後才建");
-    expect(await countRows("contents")).toBe(1);
+    const body = (await res.json()) as { done: boolean; changed: boolean; items: { state: string }[]; content: string };
+    expect(body.done).toBe(true);
+    expect(body.items.map((item) => item.state)).toEqual(["done", "rejected", "done"]);
+    expect(body.content).toContain("重複了");
+    expect(await countRows("contents")).toBe(2);
 
     const rows = await auditRows();
-    expect(rows).toHaveLength(1);
+    expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({
       tool: "content.gallery_item.create",
       kind: "write",
@@ -456,84 +485,56 @@ describe("POST /api/admin/agent/execute — 執行與稽核", () => {
       user_id: ADMIN.id,
       user_email: ADMIN.email,
     });
+
+    const again = await executePost(executeReq({ ...decision, approve: ["c1", "c2", "c3"], reject: [] }));
+    expect(await again.json()).toEqual(body);
+    expect(await countRows("contents")).toBe(2);
+    expect(await auditRows()).toHaveLength(2);
   });
 
-  it("不存在的 tool → 400 unknown_tool,不記 audit", async () => {
-    const res = await executePost(
-      executeReq({ toolName: "content.nope.create", args: {} }),
-    );
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ ok: false, error: "unknown_tool" });
-    expect(await auditRows()).toHaveLength(0);
-  });
-
-  it("args 驗不過 → 400 invalid_args,什麼都沒寫進 contents,但 audit 記下這次嘗試", async () => {
-    const res = await executePost(
-      executeReq({
-        toolName: "content.gallery_item.create",
+  it("參數不合的不會變成一張卡:錯誤直接還給模型", async () => {
+    aiState.results = [
+      {
+        ok: true,
+        text: "",
         // title 必填、且 bogus 是幻覺欄位(schema 是 .strict())
-        args: { data: { bogus: 1 } },
-      }),
-    );
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as { ok: boolean; error: string; issues: string[] };
-    expect(body.ok).toBe(false);
-    expect(body.error).toBe("invalid_args");
-    expect(body.issues.join(" ")).toContain("data");
-    expect(await countRows("contents")).toBe(0);
-
-    const rows = await auditRows();
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.ok).toBe(0);
-    expect(rows[0]!.error).toContain("invalid_args");
+        toolUses: [{ id: "tu-1", name: "content.gallery_item.create", input: { data: { bogus: 1 } } }],
+        stopReason: "tool_use",
+      },
+      { ok: true, text: "我再試試。", toolUses: [], stopReason: "end_turn" },
+    ];
+    const body = (await (await chatPost(chatReq(HELLO))).json()) as { status: string; toolCalls: { error: string }[] };
+    expect(body.status).toBe("text");
+    expect(body.toolCalls[0]!.error).toBe("invalid_args");
   });
 
-  it("執行時失敗 → 200 透傳 ok:false,audit 記 ok=0", async () => {
-    const res = await executePost(
-      executeReq({ toolName: "content.gallery_item.delete", args: { id: "nope" } }),
-    );
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { ok: boolean; error: string };
-    expect(body.ok).toBe(false);
-    expect(body.error).toContain("not_found");
+  it("執行時失敗 → 那一項 failed,audit 記 ok=0", async () => {
+    const { changeSet } = await stage({ name: "content.gallery_item.delete", input: { id: "nope" } });
+    const res = await executePost(executeReq({ changeSetId: changeSet.id, approve: ["c1"], reject: [] }));
+    const body = (await res.json()) as { changed: boolean; items: { state: string; error: string }[] };
+    expect(body.changed).toBe(false);
+    expect(body.items[0]).toMatchObject({ state: "failed", error: expect.stringContaining("not_found") });
 
     const rows = await auditRows();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ ok: 0, kind: "write", source: "execute" });
   });
+});
 
-  it("/chat 的提案原樣送進 /execute 就會執行(前端不必改形狀)", async () => {
-    aiState.results = [
-      {
-        ok: true,
-        text: "",
-        toolUses: [
-          {
-            id: "tu-1",
-            name: "content.gallery_item.create",
-            input: { data: { title: "端到端" }, status: "published" },
-          },
-        ],
-        stopReason: "tool_use",
-      },
-    ];
-    const chatRes = await chatPost(chatReq({ messages: HELLO.messages }));
-    const chatBody = (await chatRes.json()) as {
-      proposal: { toolName: string; args: unknown };
-    };
-    expect(await countRows("contents")).toBe(0);
-
-    const execRes = await executePost(
-      executeReq({
-        toolName: chatBody.proposal.toolName,
-        args: chatBody.proposal.args,
-      }),
-    );
-    expect(execRes.status).toBe(200);
-    expect(await countRows("contents")).toBe(1);
-    const rows = await auditRows();
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.source).toBe("execute");
+describe("POST /api/admin/agent/stop", () => {
+  it("同一組守門;只停得了自己的執行", async () => {
+    const { runId } = await stage(createItem("x"));
+    expect((await stopPost(stopReq({ runId }, "https://evil.test"))).status).toBe(403);
+    authState.user = null;
+    expect((await stopPost(stopReq({ runId }))).status).toBe(401);
+    authState.user = EDITOR;
+    expect((await stopPost(stopReq({ runId }))).status).toBe(403);
+    authState.user = { ...ADMIN, id: "u-admin-2" };
+    expect((await stopPost(stopReq({ runId }))).status).toBe(404);
+    authState.user = ADMIN;
+    expect((await stopPost(stopReq({ runId: "nope" }))).status).toBe(404);
+    expect((await stopPost(stopReq({ runId, extra: 1 }))).status).toBe(400);
+    expect((await stopPost(stopReq({ runId }))).status).toBe(200);
   });
 });
 
@@ -599,6 +600,7 @@ describe("POST /api/admin/agent/chat — SSE(Accept: text/event-stream)", () => 
 
     const events = await readSse(res);
     expect(events.map((e) => e.event)).toEqual([
+      "run",
       "step",
       "text_delta",
       "tool",
@@ -607,12 +609,12 @@ describe("POST /api/admin/agent/chat — SSE(Accept: text/event-stream)", () => 
       "text_delta",
       "outcome",
     ]);
-    expect(events[0]!.data).toEqual({ type: "step", step: 1 });
-    expect(events[2]!.data).toEqual({
+    expect(events[1]!.data).toEqual({ type: "step", step: 1 });
+    expect(events[3]!.data).toEqual({
       type: "tool",
       name: "content.gallery_item.list",
     });
-    expect(events[3]!.data).toEqual({
+    expect(events[4]!.data).toEqual({
       type: "tool_done",
       name: "content.gallery_item.list",
       ok: true,
@@ -623,7 +625,7 @@ describe("POST /api/admin/agent/chat — SSE(Accept: text/event-stream)", () => 
     });
   });
 
-  it("outcome 的 payload 與 JSON 模式的 body 完全相等", async () => {
+  it("outcome 的 payload 與 JSON 模式的 body 完全相等(各自的 runId 除外)", async () => {
     aiState.results = READ_THEN_ANSWER;
     const jsonBody = await (
       await chatPost(chatReq({ messages: HELLO.messages }))
@@ -637,33 +639,18 @@ describe("POST /api/admin/agent/chat — SSE(Accept: text/event-stream)", () => 
 
     const outcome = events[events.length - 1]!;
     expect(outcome.event).toBe("outcome");
-    expect(outcome.data).toEqual(jsonBody);
+    expect(outcome.data).toEqual({ ...(jsonBody as object), runId: expect.any(String) });
   });
 
-  it("write 提案在 SSE 模式下一樣是提案 —— 鐵律與交付形式無關", async () => {
+  it("write 在 SSE 模式下一樣要核可 —— 與交付形式無關", async () => {
     aiState.results = [
-      {
-        ok: true,
-        text: "",
-        toolUses: [
-          {
-            id: "tu-1",
-            name: "content.gallery_item.create",
-            input: { data: { title: "新照片" } },
-          },
-        ],
-        stopReason: "tool_use",
-      },
+      { ok: true, text: "", toolUses: [{ id: "tu-1", ...createItem("新照片") }], stopReason: "tool_use" },
+      { ok: true, text: "請確認。", toolUses: [], stopReason: "end_turn" },
     ];
-
-    const events = await readSse(
-      await chatPost(sseChatReq({ messages: HELLO.messages })),
-    );
-    // 什麼都沒跑:沒有 tool / tool_done 事件。
-    expect(events.map((e) => e.event)).toEqual(["step", "outcome"]);
-    expect(events[1]!.data).toMatchObject({
-      status: "proposal",
-      proposal: { toolName: "content.gallery_item.create", toolUseId: "tu-1" },
+    const events = await readSse(await chatPost(sseChatReq({ messages: HELLO.messages })));
+    expect(events.at(-1)!.data).toMatchObject({
+      status: "changes",
+      changeSet: { items: [{ toolName: "content.gallery_item.create" }] },
     });
     expect(await countRows("contents")).toBe(0);
     expect(await auditRows()).toHaveLength(0);
@@ -754,7 +741,7 @@ describe("POST /api/admin/agent/chat — 反問卡(core.ui.ask)", () => {
     );
 
     // 什麼都沒跑 → 沒有 tool / tool_done。
-    expect(events.map((e) => e.event)).toEqual(["step", "text_delta", "outcome"]);
+    expect(events.map((e) => e.event)).toEqual(["run", "step", "text_delta", "outcome"]);
     expect(events[events.length - 1]!.data).toMatchObject({
       status: "ask",
       toolUseId: "tu-ask",
@@ -769,8 +756,8 @@ describe("POST /api/admin/agent/chat — 反問卡(core.ui.ask)", () => {
 // docs/spec-admin-agent.md §4.7:core.code.run 與 core.ui.ask 一樣不在 registry 裡,
 // 所以這一檔(走**真的** registry、真的 route)是它最誠實的測法。三件事:
 //   · loop 認得那個名字,所以攔得下來;
-//   · /execute 不認得它 —— 一個「在 server 上跑模型寫的程式碼」的入口在程式碼裡
-//     不存在,而不是靠某個 if 擋住;
+//   · 一個「在 server 上跑模型寫的程式碼」的入口在程式碼裡不存在:/execute 只收
+//     變更的編號,而它從來不會變成一項變更;
 //   · 從頭到尾 audit 一列都沒有。
 
 describe("POST /api/admin/agent/chat — JS 沙盒(core.code.run)", () => {
@@ -818,21 +805,12 @@ describe("POST /api/admin/agent/chat — JS 沙盒(core.code.run)", () => {
     const events = await readSse(
       await chatPost(sseChatReq({ messages: HELLO.messages })),
     );
-    expect(events.map((e) => e.event)).toEqual(["step", "text_delta", "outcome"]);
+    expect(events.map((e) => e.event)).toEqual(["run", "step", "text_delta", "outcome"]);
     expect(events[events.length - 1]!.data).toMatchObject({
       status: "code",
       toolUseId: "tu-code",
       code: CODE_INPUT,
     });
-    expect(await auditRows()).toHaveLength(0);
-  });
-
-  it("/execute 不認得它 —— server 上沒有執行模型寫的程式碼的入口", async () => {
-    const res = await executePost(
-      executeReq({ toolName: "core.code.run", args: { code: "1+1" } }),
-    );
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ ok: false, error: "unknown_tool" });
     expect(await auditRows()).toHaveLength(0);
   });
 });

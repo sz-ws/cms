@@ -1,24 +1,50 @@
-import { z } from "zod";
-import {
-  ASK_DESCRIPTION,
-  askArgsObjectSchema,
-  askArgsSchema,
-} from "./agent-ask";
+import type { z } from "zod";
+import { askArgsSchema } from "./agent-ask";
 import type { AgentAsk } from "./agent-ask";
-import { CODE_DESCRIPTION, codeArgsSchema } from "./agent-code";
+import { codeArgsSchema } from "./agent-code";
 import type { AgentCode } from "./agent-code";
-import { agentDisplaySchema } from "./agent-display";
 import type { AgentDisplay } from "./agent-display";
-import { agentPreviewSchema } from "./agent-preview";
-import type { AgentPreview } from "./agent-preview";
-import { invokeAgentTool } from "./agent-tools";
+import { invokeAgentTool, resolveToolRisk } from "./agent-tools";
 import type {
   AgentTool,
   AgentToolCtx,
   AgentToolRegistry,
+  AgentToolRisk,
 } from "./agent-tools";
 import { recordAgentToolRun } from "./agent-audit";
-import { compactTranscript } from "./agent-compact";
+import { compactTranscript, textWeight, transcriptChars } from "./agent-compact";
+import { adminUrlOf } from "./agent-admin-url";
+import {
+  CHANGE_ARGS_MAX_CHARS,
+  CHANGE_SET_MAX_ITEMS,
+  changeItemId,
+  isStopRequested,
+  issueChangeSet,
+  openRun,
+  saveRun,
+  stageChange,
+  stagedChanges,
+} from "./agent-runs";
+import type { AgentChangeSet, AgentMode, AgentPlanStep, AgentRun } from "./agent-runs";
+import { findArgsSchema, findTools, moreArgsSchema, planArgsSchema, toolGroup } from "./agent-run-tools";
+import {
+  CORE_CHANGES_REVIEW,
+  CORE_PLAN_UPDATE,
+  CORE_TOOLS_FIND,
+  CORE_UI_ASK,
+  HALTING_TOOLS,
+  Toolbox,
+} from "./agent-toolbox";
+import {
+  TOOL_RESULT_MAX_CHARS,
+  TOOL_RESULT_REQUEST_MAX,
+  boundedResult,
+  changePreview,
+  changeSummary,
+  displayArgs,
+  jsonText,
+  resolveDisplay,
+} from "./agent-tool-results";
 import { AI_USAGE_FEATURE_AGENT_CHAT, recordAiUsage } from "./ai-usage";
 import type { Locale } from "@/lib/i18n/index";
 import { toAssistantMessage } from "./providers/ai";
@@ -31,74 +57,85 @@ import type {
   AiChatStreamEvent,
   AiChatToolUse,
   AiChatUsage,
-  AiToolDef,
 } from "./providers/ai";
 
 // docs/spec-admin-agent.md §4 + §4.5:agent loop 的本體。
 //
-// 這一層是**確認制的守門層**。整份 spec 的安全主張最後收斂成本檔的一條分支:
-// 助理要求呼叫一個 kind:"write" 的 tool 時,這裡回一個提案並結束,而不是執行它。
-// 沒有旗標、沒有參數、沒有設定可以走到另一條路 —— 那條路在程式碼裡不存在
-// (§1.2:「自動核可不是預設關閉,是不存在的功能」)。
+// ── 這一層是守門層 ─────────────────────────────────────────────────────────
+// 「助理說了什麼 → 站上發生什麼」全部收斂在本檔。助理要求呼叫一個 kind:"write" 的 tool
+// 時,只有兩個去處(runWrite):
+//   1. **收進一組待核可的變更**(change set),什麼都不執行。這是預設,也是 `live` 與
+//      `sensitive` 唯一的去處 —— 沒有任何模式、設定或參數能讓它們自己執行。
+//   2. **直接執行**,只在兩個條件同時成立時:人在面板選了 `draft` 模式,而且 server 依
+//      當下的資料判定這一次的風險是 `draft`(訪客看不到、改得回來)。
+//
+// 第 2 條是**刻意**加上的,原本的規則是「write 在 loop 內永不執行,自動核可是不存在的
+// 功能」。改的理由:整理二十篇草稿時,逐張確認只會訓練人閉著眼睛按下去,真正該看的那一張
+// 反而混在裡面;而草稿存檔有稽核、有版本、訪客看不到。判斷所用的三樣東西都不在模型手上:
+// 模式是請求裡由人選的(route 的 zod enum),風險是 resolveToolRisk 從資料算的,核可只認
+// server 發出的 change set(agent-runs.ts)。工具參數、站內內容、tool_result 裡寫什麼都
+// 改不動這三樣 —— test/agent-guard.test.ts 逐一試過。
 //
 // ── 為什麼 loop 與 route 分開 ───────────────────────────────────────────────
-// route 負責 guard(same-origin / admin / rate limit / body 上限)與接線;本檔負責
-// 「LLM 說了什麼 → 站上發生什麼」的規則。分開是因為守門測試要能直接餵一個假的
-// AiProvider 回應,而不必先組出一個 HTTP request、一份 session、一組 header。
-// registry 與 services 由呼叫端注入(route 一律經 buildAgentToolRegistry,見
-// agent-tools-runtime.ts)—— 注入點也讓測試能放一個「execute 被呼叫就會被看見」
-// 的替身進來,那是鐵律測試唯一誠實的寫法。
+// route 負責 guard(same-origin / admin / rate limit / body 上限)與接線;本檔負責規則。
+// 分開是因為守門測試要能直接餵一個假的 AiProvider 回應,而不必先組出一個 HTTP request、
+// 一份 session、一組 header。registry 與 services 由呼叫端注入(route 一律經
+// buildAgentToolRegistry)—— 注入點也讓測試能放一個「execute 被呼叫就會被看見」的替身
+// 進來,那是守門測試唯一誠實的寫法。
 //
-// ── 給 LLM 的 tools 是全部,read 與 write 都給 ────────────────────────────────
-// 這與 agent-tools.ts 註解裡「loop 只拿 list("read")」的字面說法不同,值得寫清楚:
-// 那句話講的是**執行面**(loop 內不執行 write),而不是**可見面**。write tool 若對
-// LLM 不可見,它就沒有辦法提案,確認制也就沒有東西可以確認 —— 整個面板會退化成
-// 一個唯讀的問答機。正確的語意是:**write 看得到、永不執行**。
-// 「永不執行」由下面 runAgentChat 的 proposal 分支保證,不由 tools 清單保證。
+// ── 給 LLM 的 tools:read 與 write 都給 ──────────────────────────────────────
+// write tool 若對 LLM 不可見,它就沒有辦法提出變更,確認制也就沒有東西可以確認。
+// 看得到不等於做得到:做不做由上面那一段決定,不由 tools 清單決定。
+// 工具多到塞不下時(TOOLS_INLINE_MAX_CHARS),core.* 留在清單裡,其餘的由模型用
+// core.tools.find 找出來再載入。
 //
-// ── §4.6:反問卡(core.ui.ask)────────────────────────────────────────────────
-// 缺關鍵資訊時,模型的兩條舊路都不好:猜(可能猜錯,而下一步是 write),或用一段
-// 文字問完等人打字回答。第三條是本檔合成的 core.ui.ask —— 它在 tools 清單裡看起來
-// 就是一個 tool,但**永遠不執行**,呼叫它的結果是一張結構化的問題卡,答案由前端
-// 以 tool_result 接回 transcript 續跑。與 write 提案共用同一條攔截規則,見下面的
-// haltingAssistantMessage 與 loop 內的攔截段。
+// ── 合成工具 ────────────────────────────────────────────────────────────────
+// 由本檔附加、**不註冊進 registry**(理由見 CORE_UI_ASK):
+//   · core.ui.ask / core.code.run / core.changes.review —— 停下來等人(或等瀏覽器),
+//     結果由前端以 tool_result 接回;
+//   · core.plan.update / core.results.more / core.tools.find —— 不碰站上資料,當場回結果。
 //
-// ── §4.7:JS 沙盒(core.code.run)────────────────────────────────────────────
-// 第二個合成 tool,走**完全相同**的那條路:不進 registry、server 端永不執行、
-// 攔截後回一個新的 outcome 變體(status:"code")帶著程式碼原文,由面板在瀏覽器端
-// 跑完、把結果補成 tool_result 接回 transcript 續跑。
-//
-// 為什麼不在 server 上跑:那段程式碼是**模型寫的**,而模型的脈絡裡有 read tool 撈
+// 為什麼 JS 沙盒不在 server 上跑:那段程式碼是**模型寫的**,而模型的脈絡裡有 read tool 撈
 // 回來的站台內容 —— 一個被注入的模型可以寫出把資料送出去的程式碼。在 server 上跑
 // 等於讓那段程式碼站在 D1、R2、所有 binding 的旁邊;在瀏覽器的 QuickJS 裡跑,它站
 // 在一個連 fetch 都沒有的空房間裡。安全根據的完整版寫在
 // components/admin/agent/code-sandbox.worker.ts。
 //
+// ── 一次執行(run)會跨好幾個請求 ───────────────────────────────────────────
+// 一個請求最多 AGENT_MAX_STEPS 步;還沒做完就回 status:"paused",面板立刻接著送下一個
+// 請求。真正的上限記在 run 上(server 端,agent-runs.ts):步數、token、重複呼叫。撞到
+// 上限回 status:"limit" 並寫明是哪一個 —— **停在上限不能看起來像做完了**。
+//
+// 停下來的時候若有準備好、還沒給人看的變更,一律改回 status:"changes"(原本停下的原因放在
+// `stop`):已經花時間準備好的東西不能不見。
+//
 // ── 1.32.0:過程事件(AgentLoopEvent)────────────────────────────────────────
-// params.onEvent 是**唯一**的新行為開關。給了它就會邊跑邊回報(step / text_delta /
-// tool / tool_done),沒給就與 1.31.0 逐位元相同。刻意做成 callback 而不是把
-// runAgentChat 改成 generator:確認制的規則全寫在這一個函式的控制流裡,把它翻成
-// generator 等於為了顯示層重寫安全表面。
+// params.onEvent 給了就會邊跑邊回報。刻意做成 callback 而不是把 runAgentChat 改成
+// generator:守門的規則全寫在這一個檔案的控制流裡,把它翻成 generator 等於為了顯示層
+// 重寫安全表面。
 //
 // ── 1.33.0:結果卡(AgentToolCallLog.display)──────────────────────────────────
 // read tool **執行成功之後**,由 tool 自己的 display() 把那份結果轉成 widget spec
-// (見 agent-display.ts:呈現一律由 tool 宣告,不由模型宣告)。三條界線:
-//   · 只搭最後的 outcome 走,**不進 AgentLoopEvent** —— transcript 由 outcome 組裝,
-//     串流是暫態,一張畫出來又被換掉的卡片就只是閃了一下;
-//   · 失敗或被截斷的結果不附卡片(見 runReadRound 內的說明);
-//   · **write 提案永遠沒有卡片** —— 不是靠哪裡多寫一個 if,而是因為 write 在 loop
-//     內根本不執行,沒有結果可以拿來畫(§1.2)。
+// (見 agent-display.ts:呈現一律由 tool 宣告,不由模型宣告)。只搭最後的 outcome 走,
+// 不進 AgentLoopEvent;失敗或被截斷的結果不附卡片。
 //
 // ── 1.34.0:token 用量(ai_usage)────────────────────────────────────────────
 // **每一次上游呼叫之後記一列**(./ai-usage.ts),成功與失敗都記 —— 失敗的請求一樣
-// 花錢。一則訊息最多 8 次,那 8 次各記各的:合併記等於丟掉「為什麼這一則特別貴」
-// 的解析度,而那是事後唯一會問的問題。上游沒回報 usage 時仍然記一列(token 欄位
-// 為 NULL)—— 「打了一次但不知道多少」與「沒打」必須分得出來。
-// outcome 另帶一個**這一則訊息的總和**(AgentOutcomeBase.usage,見 sumUsage),
-// 那是給之後的面板用的;這一批不渲染它。
+// 花錢。合併記等於丟掉「為什麼這一則特別貴」的解析度,而那是事後唯一會問的問題。
 
-/** 步數上限(spec §4)。到頂回明確狀態,不是靜默停止。 */
+/** 一個請求最多幾步(每步 = 一次 LLM 呼叫)。到了就回 "paused",面板自己接著送。 */
 export const AGENT_MAX_STEPS = 8;
+/** 一個請求跑超過這麼久,也在步與步之間先收。 */
+export const AGENT_REQUEST_MAX_MS = 180_000;
+/** 一次執行最多幾步。人開口、按繼續、或核可一組變更之後重新算(agent-runs.ts)。 */
+export const AGENT_RUN_MAX_STEPS = 40;
+/** 一次執行最多花多少 token(折算過的,見 weighTokens)。 */
+export const AGENT_RUN_TOKEN_BUDGET = 1_000_000;
+/** 同一個工具配同一組參數:第幾次開始不做、第幾次整個停下來。 */
+export const REPEAT_REFUSE_AT = 3;
+export const REPEAT_STOP_AT = 5;
+/** 模型在寫字時,多久看一次管理員有沒有按停止。 */
+const STOP_POLL_MS = 3_000;
 /**
  * 每次 chat 呼叫的 maxTokens(1.70.0:4096 → 16000)。會思考的模型把思考也算在這個數字裡,
  * 4096 連一篇長文都寫不完。上限防的是模型失控地一直寫,不是正常的長回覆。
@@ -106,147 +143,28 @@ export const AGENT_MAX_STEPS = 8;
 export const AGENT_MAX_TOKENS = 16_000;
 /** 每次 chat 呼叫最多等多久。寫滿 16000 個 token 要幾分鐘,60 秒的共用預算不夠。 */
 export const AGENT_CHAT_TIMEOUT_MS = 240_000;
-/** 單筆 tool_result 上限(字元,spec §4.5)。 */
-export const TOOL_RESULT_MAX_CHARS = 4_000;
-/** 整輪(一次 /chat 請求內所有 tool_result 的總和)上限(字元,spec §4.5)。 */
-export const TOOL_RESULT_ROUND_MAX_CHARS = 16_000;
-/** 提案摘要上限。 */
-const PROPOSAL_SUMMARY_MAX_CHARS = 300;
-/** 提案摘要裡的參數預覽上限。 */
-const PROPOSAL_ARGS_PREVIEW_MAX_CHARS = 160;
-
-// ---------------------------------------------------------------------------
-// tools → JSON Schema
-// ---------------------------------------------------------------------------
-
-/**
- * zod → JSON Schema。zod 4 內建 `z.toJSONSchema()`,Phase A 的所有 schema 都避開了
- * pipe/transform,故無需自訂轉換器。
- *
- * `io:"input"` 是刻意的:餵給 LLM 的是它要**送進來**的形狀。`unrepresentable:"any"`
- * 讓表達不出來的節點退成 `{}`(接受任意值)而不是整份轉換失敗 —— 少一個型別約束的
- * 代價是模型可能送壞,而那由執行端的 zod 擋下並回報;整份轉換失敗的代價是這個
- * tool 對 LLM 消失,而且沒有任何錯誤訊息。
- *
- * `$schema` 濾掉:三家上游都不需要它,而某些 OpenAI-compatible 代理對未知頂層鍵
- * 會直接拒絕整份請求。
- */
-function toJsonSchema(
-  name: string,
-  schema: z.ZodType,
-): Record<string, unknown> {
-  try {
-    const raw = z.toJSONSchema(schema, {
-      io: "input",
-      unrepresentable: "any",
-    }) as Record<string, unknown>;
-    return Object.fromEntries(
-      Object.entries(raw).filter(([key]) => key !== "$schema"),
-    );
-  } catch (e) {
-    // 走到這裡代表某個 tool 的 schema 用了轉不出來的構造 —— 是 bug,要看得見。
-    // 但不讓它連累整輪對話:退成「任意物件」,args 仍由執行端的 zod 把關。
-    console.error(`[agent-loop] cannot convert schema of "${name}"`, e);
-    return { type: "object", additionalProperties: true };
-  }
-}
-
-/** registry 的 tools → 餵給 LLM 的宣告。read 與 write 都在內(見檔頭)。 */
-export function toAiToolDefs(tools: readonly AgentTool[]): AiToolDef[] {
-  return tools.map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    inputSchema: toJsonSchema(tool.name, tool.schema),
-  }));
-}
-
-// ---------------------------------------------------------------------------
-// 合成工具(spec §4.6 反問卡、§4.7 JS 沙盒)
-// ---------------------------------------------------------------------------
-
-/**
- * 反問卡的 tool 名。**不註冊進 AgentToolRegistry**,由 loop 在組 tool defs 時
- * 合成附加。
- *
- * registry 的語意是「可執行的工具」:每一筆都有 kind、有 schema、有 execute,而
- * /execute 端點認得的就是那份清單。core.ui.ask 永遠不執行 —— 它不讀資料也不寫
- * 資料,它是一次對話。註冊進去等於在「可執行清單」裡放一個永遠不能執行的成員,
- * 然後在每一個消費者(/execute、slash 選單、面板的工具清單、audit)各補一條例外。
- * 合成附加則反過來:模型看得到它,而所有把 registry 當成「這個站有哪些動作」的
- * 地方自然不會列到它 —— **那是要的效果,不是漏掉的接線**。
- */
-export const CORE_UI_ASK = "core.ui.ask";
-
-/**
- * JS 沙盒的 tool 名(§4.7)。理由與 CORE_UI_ASK 逐字相同,而且**更強**:
- * core.code.run 若真的進了 registry,/execute 就會在 server 上執行一段模型寫的
- * 程式碼 —— 那正是整個設計要避免的事。不進 registry 讓那條路在程式碼裡不存在,
- * 而不是靠某個 if 擋住。
- */
-export const CORE_CODE_RUN = "core.code.run";
-
-// 形狀與說明在 agent-ask.ts / agent-code.ts(同層,見各自的檔頭)。這裡只留
-// 「什麼時候攔、攔了怎麼辦」。
-export type { AgentAsk, AgentAskField, AgentAskOption } from "./agent-ask";
-export type { AgentCode, AgentCodeOutput, AgentCodeRun } from "./agent-code";
-
-/** 合成工具的清單:名字 + 說明 + 要轉成 JSON Schema 的那份 zod。 */
-const SYNTHETIC_TOOLS: readonly {
-  name: string;
-  description: string;
-  schema: z.ZodType;
-}[] = [
-  { name: CORE_UI_ASK, description: ASK_DESCRIPTION, schema: askArgsObjectSchema },
-  { name: CORE_CODE_RUN, description: CODE_DESCRIPTION, schema: codeArgsSchema },
-];
-
-/** registry 的 defs + 合成的那幾筆(附在**尾端**,順序即 SYNTHETIC_TOOLS)。 */
-function withSyntheticTools(defs: AiToolDef[]): AiToolDef[] {
-  const taken = new Set(defs.map((def) => def.name));
-  const synthetic: AiToolDef[] = [];
-  for (const tool of SYNTHETIC_TOOLS) {
-    // 理論上不可能(沒有人會去註冊一個 core.ui.* / core.code.* 的 tool),但真的
-    // 撞名時要讓位給註冊的那一筆:它是可執行的,而合成這一筆只會讓模型呼叫到一個
-    // 永遠停下來的東西。撞名本身是 bug,所以要吵。
-    if (taken.has(tool.name)) {
-      console.error(
-        `[agent-loop] a registered tool is named "${tool.name}"; the synthetic one stands down`,
-      );
-      continue;
-    }
-    synthetic.push({
-      name: tool.name,
-      description: tool.description,
-      inputSchema: toJsonSchema(tool.name, tool.schema),
-    });
-  }
-  return synthetic.length === 0 ? defs : [...defs, ...synthetic];
-}
-
-/** 這個名字是一個合成工具嗎(攔截規則用)。 */
-function isSyntheticTool(name: string): boolean {
-  return name === CORE_UI_ASK || name === CORE_CODE_RUN;
-}
 
 // ---------------------------------------------------------------------------
 // 對外形狀
 // ---------------------------------------------------------------------------
 
-/** 待人工確認的 write 提案(spec §4)。 */
-export interface AgentProposal {
-  toolName: string;
-  /**
-   * 對應的 tool_use.id。前端在 /execute(或取消)之後必須以這個 id 補一則
-   * tool_result 接回 transcript —— 少了它,下一次 /chat 送出的就是一份帶著懸空
-   * tool_use 的對話,上游會直接拒收。
-   */
-  toolUseId: string;
-  args: unknown;
-  /** 人話摘要(確認卡標題用)。 */
-  summary: string;
-  /** 會改動什麼(1.70.0)。tool 有提供才有;沒有時確認卡顯示參數表。 */
-  preview?: AgentPreview;
-}
+export {
+  CORE_CHANGES_REVIEW,
+  CORE_CODE_RUN,
+  CORE_PLAN_UPDATE,
+  CORE_RESULTS_MORE,
+  CORE_TOOLS_FIND,
+  CORE_UI_ASK,
+  toAiToolDefs,
+} from "./agent-toolbox";
+export type { AgentAsk, AgentAskField, AgentAskOption } from "./agent-ask";
+export type { AgentCode, AgentCodeOutput, AgentCodeRun } from "./agent-code";
+export type {
+  AgentChangeItem,
+  AgentChangeSet,
+  AgentMode,
+  AgentPlanStep,
+} from "./agent-runs";
 
 /** 這一輪實際跑過的 tool(給面板的「工具呼叫」摺疊區用)。 */
 export interface AgentToolCallLog {
@@ -259,28 +177,46 @@ export interface AgentToolCallLog {
   /**
    * 這筆結果的卡片式呈現(1.33.0)。由 tool 自己的 display() 產出、經
    * agentDisplaySchema 驗過;沒宣告 / 產不出來 / 驗不過 → 這個鍵不存在。
-   *
-   * **只搭最後的 outcome 走,不進串流事件**(AgentLoopEvent)。理由與本檔既有的
-   * 串流註解一致:transcript 只由最後的 outcome 組裝,串流是暫態 —— 一張在串流
-   * 中先畫出來、再被正式條目換掉的卡片,對使用者而言是同一張圖閃了一下。
    */
   display?: AgentDisplay;
+  /**
+   * 這是一個 write。done = 草稿模式下已經做了(面板要讓人看得見,不能只藏在摺疊區);
+   * staged = 收進待核可的變更,還沒做。
+   */
+  change?: { state: "done" | "staged"; summary: string; adminUrl?: string };
 }
+
+/**
+ * 沒做完就停下來的原因。
+ *   steps  —— 一次執行的步數用完
+ *   tokens —— 一次執行的 token 用完
+ *   repeat —— 一直重複同一個呼叫
+ *   length —— 最後一段回答寫到輸出上限被切斷
+ */
+export type AgentLimitReason = "steps" | "tokens" | "repeat" | "length";
+
+export type AgentStop =
+  | { kind: "limit"; reason: AgentLimitReason }
+  | { kind: "stopped" }
+  | { kind: "error"; error: string };
 
 interface AgentOutcomeBase {
   /** 本輪**新增**的訊息(delta,非完整 transcript)。前端接在自己那份後面。 */
   appended: AiChatMessage[];
-  /** 實際跑了幾步(每步 = 一次 LLM 呼叫)。 */
+  /** 這個請求實際跑了幾步(每步 = 一次 LLM 呼叫)。 */
   steps: number;
   toolCalls: AgentToolCallLog[];
+  /** 接續同一次執行要帶回來的 id。執行沒能開始時不存在。 */
+  runId?: string;
+  /** 目前的任務清單(模型有列才有)。 */
+  plan?: AgentPlanStep[];
   model?: string;
   /**
-   * 這一則訊息的 token 總和(1.34.0):本輪所有上游呼叫(≤ 8 次)的加總。
+   * 這個請求的 token 總和(1.34.0):所有上游呼叫的加總。
    *
    * 落庫是**逐次**的(ai_usage 一列一次呼叫,見檔頭);這一欄純粹是給呼叫端的
-   * 便利值,免得面板要顯示「這則訊息花了多少」時得回頭查表。**沒有任何一步報得
-   * 出數字時這個鍵不存在** —— 與 AiChatUsage 同一條規則:0 是「真的零」,缺席是
-   * 「不知道」。這一批不渲染它。
+   * 便利值。**沒有任何一步報得出數字時這個鍵不存在** —— 與 AiChatUsage 同一條規則:
+   * 0 是「真的零」,缺席是「不知道」。
    */
   usage?: AiChatUsage;
   /**
@@ -297,16 +233,23 @@ export type AgentChatOutcome =
       stopReason?: AiChatStopReason;
     })
   | (AgentOutcomeBase & {
-      status: "proposal";
-      /** 助理在提案之前說的話(可能為空字串)。 */
+      /**
+       * 一組等人核可的變更。appended 的最後一則 assistant 訊息以 core.changes.review 的
+       * tool_use 收尾,前端在 /execute 做完之後以 toolUseId 補一則 tool_result 接回 ——
+       * 少了它,下一次 /chat 送出的就是一份帶著懸空 tool_use 的對話,上游會直接拒收。
+       */
+      status: "changes";
+      /** 助理在這張卡之前說的話(可能為空字串)。 */
       text: string;
-      proposal: AgentProposal;
+      toolUseId: string;
+      changeSet: AgentChangeSet;
+      /** 這張卡是在什麼情況下提早送出來的。省略 = 助理自己做到這裡。 */
+      stop?: AgentStop;
     })
   | (AgentOutcomeBase & {
       /**
-       * 反問卡(spec §4.6)。形狀鏡射 proposal:appended 是 delta、其中的 assistant
-       * 訊息只保留這一個 tool_use,而**回答與關閉兩條路都必須補一則 tool_result**
-       * (前端的 applyAskResolution;懸空的 tool_use 會讓下一次 /chat 被上游拒收)。
+       * 反問卡(spec §4.6)。appended 是 delta、最後一則 assistant 訊息只有這一個 tool_use,
+       * 而**回答與關閉兩條路都必須補一則 tool_result**(前端的 applyAskResolution)。
        */
       status: "ask";
       /** 助理在反問之前說的話(可能為空字串)。 */
@@ -328,11 +271,16 @@ export type AgentChatOutcome =
       code: AgentCode;
       toolUseId: string;
     })
-  | (AgentOutcomeBase & { status: "max_steps"; text: string })
+  /** 還沒做完,只是這個請求該收了。原樣帶著 runId 再送一次就會接下去。 */
+  | (AgentOutcomeBase & { status: "paused"; text: string })
+  /** 撞到上限,沒有做完。 */
+  | (AgentOutcomeBase & { status: "limit"; text: string; reason: AgentLimitReason })
+  /** 管理員按了停止。 */
+  | (AgentOutcomeBase & { status: "stopped"; text: string })
   | (AgentOutcomeBase & {
       status: "error";
       /** "not_configured" | "timeout" | "tool_use_not_supported" | "output_truncated" |
-       *  "empty_response" | 上游摘要。 */
+       *  "empty_response" | "aborted" | "run_unavailable" | 上游摘要。 */
       error: string;
     });
 
@@ -345,20 +293,39 @@ export type AgentChatOutcome =
  * 反而是全黑的。
  */
 export type AgentLoopEvent =
-  /** 第 step 步開始(1-based)。 */
+  /** 恆為第一個:停止鈕要靠它知道停哪一次執行。 */
+  | { type: "run"; id: string }
+  /** 第 step 步開始(1-based,這個請求裡的)。 */
   | { type: "step"; step: number }
   /** 助理正在說的字(來自 provider 的 chatStream;沒有 chatStream 時不會出現)。 */
   | { type: "text_delta"; text: string }
-  /** 一個 read tool 開始執行。 */
+  /** 任務清單更新了(整份)。 */
+  | { type: "plan"; steps: AgentPlanStep[] }
+  /** 一個工具開始執行。 */
   | { type: "tool"; name: string }
   | { type: "tool_done"; name: string; ok: boolean };
 
 export interface AgentChatParams {
-  /** 前端持有的 transcript(spec §4:server stateless)。 */
+  /** 前端持有的 transcript(spec §4)。**不可信**:它只是模型的脈絡,不是任何事的證據。 */
   messages: AiChatMessage[];
   system: string;
   registry: AgentToolRegistry;
   ctx: AgentToolCtx;
+  /** 人在面板選的工作方式。省略 = "ask"(每個變更都要核可)。 */
+  mode?: AgentMode;
+  /** 接續哪一次執行。省略、或不是這位管理員的 → 新的一次。 */
+  runId?: string;
+  /**
+   * 這個請求是人叫出來的(說了一句話、按了繼續),不是面板自己接著送的。是的話上限重新算。
+   * 省略 = 是。
+   */
+  startedByPerson?: boolean;
+  /**
+   * 只給這個請求看的附註(不進 transcript),接在最後一則使用者訊息後面。
+   * 之後要帶「目前頁面」(路徑、內容類型、項目 id、選取的文字)就放這裡:由 route 驗過、
+   * 整理成一段字再傳進來。
+   */
+  notes?: readonly string[];
   /**
    * admin 介面語言,只用來挑確認卡摘要的語言(AgentTool.summarize)。省略 → "en",
    * 與 getLocale() 未設定時的回答一致 —— route 一律傳,預設值是給直接呼叫 loop 的
@@ -378,270 +345,21 @@ export interface AgentChatParams {
    */
   chatStream?: (opts: AiChatOptions) => AsyncGenerator<AiChatStreamEvent>;
   /**
-   * 過程事件的接收者(1.32.0)。**省略時 loop 的行為與 1.31.0 完全相同**:
-   * 走非串流 chat()、不發任何事件、outcome 一字不差。
+   * 過程事件的接收者(1.32.0)。省略時走非串流 chat()、不發任何事件。
    *
-   * 這個 callback throw 會被吞掉:顯示層壞掉不准連累一輪已經在跑的對話
-   * (跑到一半的 write 提案消失,比少幾行進度字嚴重得多)。
+   * 這個 callback throw 會被吞掉:顯示層壞掉不准連累一輪已經在跑的對話。
    */
   onEvent?: (event: AgentLoopEvent) => void;
   /**
-   * client 斷線時中止(route 傳 request.signal)。每一步開始前檢查一次 ——
-   * 沒有人在聽了就不要再往上游打第 5、6、7、8 次。已經送出的那一次上游呼叫
-   * 不會被中斷(它有自己的 60s 預算),但不會再有下一次。
+   * client 斷線時中止(route 傳 request.signal)。沒有人在聽了就不要再往上游打:正在等的
+   * 那一次也一起中斷。
    */
   signal?: AbortSignal;
 }
 
 // ---------------------------------------------------------------------------
-// tool_result 組裝
+// 小工具
 // ---------------------------------------------------------------------------
-
-function jsonText(value: unknown): string {
-  try {
-    return JSON.stringify(value ?? null) ?? "null";
-  } catch {
-    return '"[unserializable result]"';
-  }
-}
-
-interface BoundedText {
-  content: string;
-  truncated: boolean;
-  /** 這一筆實際佔用的整輪預算。 */
-  used: number;
-}
-
-/**
- * 把一筆結果收進上限內(spec §4.5:單筆與整輪各一個上限,超限截斷並標注)。
- *
- * 標注是重點,不是禮貌:模型看不到自己收到的是半份資料時,會把「列表只有三筆」
- * 當成事實,然後基於那個事實提案。
- */
-function boundedResult(raw: string, remaining: number): BoundedText {
-  if (remaining <= 0) {
-    return {
-      content:
-        "[omitted: this turn's tool-result budget is used up. Ask for less data — a narrower search or a smaller page — and try again.]",
-      truncated: true,
-      used: 0,
-    };
-  }
-  const limit = Math.min(TOOL_RESULT_MAX_CHARS, remaining);
-  if (raw.length <= limit) return { content: raw, truncated: false, used: raw.length };
-  return {
-    content: `${raw.slice(0, limit)}\n…[truncated: showing ${limit} of ${raw.length} characters. Narrow the query or fetch a single entry to see the rest.]`,
-    truncated: true,
-    used: limit,
-  };
-}
-
-interface ReadRoundResult {
-  blocks: AiChatContentBlock[];
-  logs: AgentToolCallLog[];
-  remaining: number;
-}
-
-/**
- * 一筆結果的卡片宣告(1.33.0)。**只在 tool 執行成功之後才呼叫**。
- *
- * 兩道關口,順序不能顛倒:
- *   1. try/catch 保險絲 —— 照 proposalSummary 的既有寫法。一個壞掉的 display()
- *      不該讓已經跑完的查詢消失;沒有卡片的答案仍然是答案,炸掉的一輪不是。
- *   2. agentDisplaySchema.safeParse —— 驗不過就丟掉並 console.error。**不截斷、
- *      不修補**:一張少了一半段落或畫著 NaN 的卡,比沒有卡更容易讓人讀錯數字,
- *      而使用者沒有任何線索知道它是壞的。錯要讓寫 tool 的人看見,不要讓看板的人
- *      承擔。
- */
-function resolveDisplay(
-  tool: AgentTool,
-  result: unknown,
-  locale: Locale,
-): AgentDisplay | undefined {
-  if (!tool.display) return undefined;
-  let raw: unknown;
-  try {
-    raw = tool.display(result, locale);
-  } catch (e) {
-    console.error(`[agent-loop] "${tool.name}".display failed`, e);
-    return undefined;
-  }
-  if (raw === undefined) return undefined;
-  const parsed = agentDisplaySchema.safeParse(raw);
-  if (!parsed.success) {
-    console.error(
-      `[agent-loop] "${tool.name}".display returned an invalid shape`,
-      parsed.error.issues.map(
-        (issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`,
-      ),
-    );
-    return undefined;
-  }
-  return parsed.data;
-}
-
-/**
- * 執行這一輪的所有 read tool_use,組出對應的 tool_result blocks。
- *
- * 全部塞進**同一則** user 訊息:上游(尤其 anthropic)要求一個 assistant 回合裡的
- * 每個 tool_use 都在緊接的那一則 user 訊息裡有對應的 tool_result。拆成多則會被
- * 判為格式錯誤。
- *
- * 失敗不中斷(spec §4.5):錯誤摘要當 tool_result 回給 LLM 續跑 —— 模型看得到失敗
- * 才會換路,而中斷整輪只會讓 admin 看到一個沒頭沒尾的錯誤。
- */
-async function runReadRound(
-  uses: readonly AiChatToolUse[],
-  params: AgentChatParams,
-  remaining: number,
-  emit: (event: AgentLoopEvent) => void,
-): Promise<ReadRoundResult> {
-  const blocks: AiChatContentBlock[] = [];
-  const logs: AgentToolCallLog[] = [];
-  let left = remaining;
-
-  for (const use of uses) {
-    emit({ type: "tool", name: use.name });
-    const tool = params.registry.get(use.name);
-    if (!tool) {
-      // 幻覺出來的 tool 名。不記 audit(什麼都沒執行),但要讓模型看見。
-      const bounded = boundedResult(
-        jsonText({ error: "unknown_tool", name: use.name }),
-        left,
-      );
-      left -= bounded.used;
-      blocks.push({
-        type: "tool_result",
-        toolUseId: use.id,
-        content: bounded.content,
-        isError: true,
-      });
-      logs.push({
-        toolName: use.name,
-        ok: false,
-        error: "unknown_tool",
-        truncated: false,
-      });
-      emit({ type: "tool_done", name: use.name, ok: false });
-      continue;
-    }
-
-    const outcome = await invokeAgentTool(tool, params.ctx, use.input);
-    // spec §1.3:read 也記。agent 讀得到站上所有內容,「查了什麼」與「改了什麼」
-    // 是同一個問題的兩半。
-    await recordAgentToolRun({
-      actor: params.ctx.user,
-      toolName: tool.name,
-      kind: tool.kind,
-      source: "chat",
-      args: use.input,
-      outcome,
-    });
-
-    const bounded = boundedResult(
-      outcome.ok
-        ? jsonText(outcome.result)
-        : jsonText({ error: outcome.error, issues: outcome.issues }),
-      left,
-    );
-    left -= bounded.used;
-    blocks.push({
-      type: "tool_result",
-      toolUseId: use.id,
-      content: bounded.content,
-      // 成功時不帶這個鍵(而不是帶 false):tool_result 是要送回上游的線上形狀,
-      // 少一個可有可無的欄位少一分與某個 provider 不相容的機會。
-      ...(outcome.ok ? {} : { isError: true }),
-    });
-    // 卡片只搭「成功而且完整」的結果:失敗時根本沒有資料可畫;被截斷時,模型
-    // 看到的是半份資料而卡片畫的是全份,兩者並排出現只會讓人不知道該信哪一個。
-    const display =
-      outcome.ok && !bounded.truncated
-        ? resolveDisplay(tool, outcome.result, params.locale ?? "en")
-        : undefined;
-    logs.push({
-      toolName: tool.name,
-      ok: outcome.ok,
-      ...(outcome.ok ? {} : { error: outcome.error }),
-      truncated: bounded.truncated,
-      ...(display ? { display } : {}),
-    });
-    emit({ type: "tool_done", name: tool.name, ok: outcome.ok });
-  }
-
-  return { blocks, logs, remaining: left };
-}
-
-// ---------------------------------------------------------------------------
-// 提案
-// ---------------------------------------------------------------------------
-
-function truncate(raw: string, max: number): string {
-  return raw.length > max ? `${raw.slice(0, max)}…` : raw;
-}
-
-/**
- * 確認卡的人話摘要。
- *
- * v1 由 code 產出,不另外要 LLM 寫:再問一次模型要多一次呼叫與多一次幻覺的機會,
- * 而確認卡是整個系統唯一「admin 據以按下確認」的字。模型自己的說法不會消失 ——
- * 它在 outcome.text 裡,面板照樣渲染在卡片上方。
- *
- * 兩條路,依序:
- *   1. tool.summarize(1.31.0):作者寫的 admin 語言短句。這是**該走的**那條。
- *   2. 退回推導:description 第一句(作者寫給人看的、必定與 tool 實際做的事一致)
- *      + args 預覽(讓「動的是哪一筆」看得見)。英文,但總比沒有好。
- *
- * summarize throw 或回空白就走 (2):一個壞掉的摘要函式不該讓提案本身消失 ——
- * 沒有摘要的確認卡等於要 admin 對著一團 JSON 按確認。
- */
-function proposalSummary(
-  tool: AgentTool,
-  input: unknown,
-  locale: Locale,
-): string {
-  if (tool.summarize) {
-    try {
-      const written = tool.summarize(input, locale);
-      // 回非字串也走這裡(.trim() 會 throw),與「回空字串」同樣退回推導版。
-      const trimmed = written.trim();
-      if (trimmed.length > 0) {
-        return truncate(trimmed, PROPOSAL_SUMMARY_MAX_CHARS);
-      }
-    } catch (e) {
-      console.error(`[agent-loop] "${tool.name}".summarize failed`, e);
-    }
-  }
-  const firstSentence = tool.description.split(". ")[0] ?? tool.description;
-  const preview = truncate(jsonText(input), PROPOSAL_ARGS_PREVIEW_MAX_CHARS);
-  return truncate(
-    `${firstSentence.trim()} — ${preview}`,
-    PROPOSAL_SUMMARY_MAX_CHARS,
-  );
-}
-
-/**
- * 停下來的那一回合的 assistant 訊息:保留文字與**被留下的那一個** tool_use,丟掉
- * 同一回合其餘的 tool_use。write 提案與兩個合成工具共用(都是「停下來等人」)。
- *
- * 為什麼要動這則訊息:一個 tool_use 沒有對應的 tool_result,transcript 就是壞的
- * (上游拒收)。留下的那一個之後會由 /execute、「取消」、或反問卡的回答/關閉補上
- * 結果;其餘的補不了 —— 它們既沒執行也不會執行。與其留下懸空的 id,不如不要留。
- *
- * 副作用是好的:這讓 §4.5「一次只提一個 write」「一次只問一張卡」從一句 prompt 裡
- * 的請求,變成 harness 保證的性質 —— 模型不遵守也改變不了結果。
- */
-function haltingAssistantMessage(
-  assistant: AiChatMessage,
-  keepToolUseId: string,
-): AiChatMessage {
-  return {
-    role: "assistant",
-    content: assistant.content.filter(
-      (block) => block.type !== "tool_use" || block.id === keepToolUseId,
-    ),
-  };
-}
 
 /** zod 的 issue → 一行一句、模型讀得懂的字串。 */
 function issueLines(error: z.ZodError<unknown>): string[] {
@@ -650,109 +368,60 @@ function issueLines(error: z.ZodError<unknown>): string[] {
   );
 }
 
-/** 合成工具的參數驗不過時,要接回 transcript 的那一組東西。 */
-interface SyntheticRetry {
-  assistantMessage: AiChatMessage;
-  resultMessage: AiChatMessage;
-  log: AgentToolCallLog;
-  /** 這一筆佔用的整輪預算。 */
-  used: number;
-}
-
-/**
- * 合成工具送壞了 → 錯誤摘要包成該 tool_use 的 tool_result 接回、續 loop
- * (§4.5 的 harness 紀律:模型看得到自己送壞了才會改)。**不把它丟給前端** ——
- * 一張畫不出來的卡片對 admin 而言就是「助理沒有反應」。
- *
- * toolCalls 也記一筆。這不是 audit(什麼都沒執行,agent_audit 不會多一列),是
- * **渲染條目的對位**:面板依「一則訊息裡有幾個 tool_result 就吃幾筆 log」對位
- * (transcript.ts 的 foldAppended),這裡少記一筆,後面每一輪的工具名都會整組錯位。
- *
- * 反問卡與 JS 沙盒共用同一支:兩者的錯誤處置逐字相同,而寫成兩份的那一天,其中
- * 一份會忘記記那筆 log。
- */
-function syntheticInvalidArgs(
-  assistant: AiChatMessage,
-  use: AiChatToolUse,
-  issues: string[],
-  remaining: number,
-): SyntheticRetry {
-  const bounded = boundedResult(jsonText({ error: "invalid_args", issues }), remaining);
-  return {
-    assistantMessage: haltingAssistantMessage(assistant, use.id),
-    resultMessage: {
-      role: "user",
-      content: [
-        {
-          type: "tool_result",
-          toolUseId: use.id,
-          content: bounded.content,
-          isError: true,
-        },
-      ],
-    },
-    log: {
-      toolName: use.name,
-      ok: false,
-      error: "invalid_args",
-      truncated: bounded.truncated,
-    },
-    used: bounded.used,
-  };
-}
-
-/**
- * 確認卡的預覽:問 tool、過 agentPreviewSchema。tool 沒有 preview、它 throw、或回的形狀
- * 不合 → undefined(卡片顯示參數表)。預覽壞掉不能擋住提案本身。
- */
-async function proposalPreview(
-  tool: AgentTool,
-  ctx: AgentToolCtx,
-  input: unknown,
-): Promise<AgentPreview | undefined> {
-  if (!tool.preview) return undefined;
-  try {
-    const parsed = agentPreviewSchema.safeParse(await tool.preview(ctx, input));
-    return parsed.success ? parsed.data : undefined;
-  } catch (e) {
-    console.error(`[agent-loop] "${tool.name}".preview failed`, e);
-    return undefined;
+/** 鍵的順序不同、內容相同的參數要算同一組。 */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([key, item]) => [key, canonical(item)]),
+    );
   }
+  return value;
 }
 
-// ---------------------------------------------------------------------------
-// loop
-// ---------------------------------------------------------------------------
+async function argsHash(value: unknown): Promise<string> {
+  const bytes = new TextEncoder().encode(jsonText(canonical(value)));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return [...digest.slice(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 /**
  * 跨呼叫的 token 加總(1.34.0)。
  *
  * 與 ai-chat.ts 的 mergeUsage(後到覆蓋先到,用於**同一次**呼叫分散在多個串流事件
- * 的情形)是兩種不同的運算,刻意分開兩支函式:這裡的每一項都是一次獨立的上游
- * 呼叫,語意就是相加。
+ * 的情形)是兩種不同的運算:這裡的每一項都是一次獨立的上游呼叫,語意就是相加。
  *
  * 缺席的處理與 AiChatUsage 一致:某一欄從頭到尾沒有任何一步報得出數字 → 那一欄
- * 不存在;有任何一步報得出來 → 只加得到的那些(把沒回報的當 0 加進去,會讓總和
- * 看起來像一個完整的帳)。兩欄互相獨立,因為上游確實可能只回其中一個。
+ * 不存在;有任何一步報得出來 → 只加得到的那些。各欄互相獨立。
  */
 function sumUsage(
   base: AiChatUsage | undefined,
   next: AiChatUsage | undefined,
 ): AiChatUsage | undefined {
   if (!next) return base;
-  if (!base) return next;
-  const inputTokens =
-    base.inputTokens === undefined && next.inputTokens === undefined
-      ? undefined
-      : (base.inputTokens ?? 0) + (next.inputTokens ?? 0);
-  const outputTokens =
-    base.outputTokens === undefined && next.outputTokens === undefined
-      ? undefined
-      : (base.outputTokens ?? 0) + (next.outputTokens ?? 0);
-  return {
-    ...(inputTokens === undefined ? {} : { inputTokens }),
-    ...(outputTokens === undefined ? {} : { outputTokens }),
-  };
+  const sum: AiChatUsage = { ...base };
+  for (const key of ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"] as const) {
+    const value = next[key];
+    if (value !== undefined) sum[key] = (sum[key] ?? 0) + value;
+  }
+  return sum;
+}
+
+/**
+ * 一次上游呼叫算多少額度。從快取讀來的只算一成(單價就是那樣),不然一件長工作會因為
+ * 重讀同一份前文而被誤判成花太多。上游沒回報就用字數估 —— 沒有數字不能等於沒有上限。
+ */
+function weighTokens(opts: AiChatOptions, res: AiChatResult): number {
+  const { inputTokens, outputTokens, cacheReadTokens = 0 } = res.usage ?? {};
+  const input =
+    inputTokens === undefined
+      ? (transcriptChars(opts.messages) + textWeight(opts.system ?? "") + JSON.stringify(opts.tools).length) / 4
+      : inputTokens - cacheReadTokens * 0.9;
+  const output =
+    outputTokens ?? (textWeight(res.text ?? "") + jsonText(res.toolUses ?? []).length) / 4;
+  return Math.max(0, Math.round(input + output));
 }
 
 async function defaultChat(opts: AiChatOptions): Promise<AiChatResult> {
@@ -775,78 +444,92 @@ async function* defaultChatStream(
  * generator 的契約是「最後一個事件恆為 result」(ai-chat.ts),但這裡不假設對方
  * 守約 —— 注入進來的 chatStream 可能是第三方的。沒收到 result 就合成一個錯誤,
  * 讓 loop 走既有的 status:"error" 路徑,而不是拿一個 undefined 往下算。
+ *
+ * `text` 是已經送到畫面上的字:中途被停下來時,那些字要留在對話裡。
  */
 async function runStreamStep(
   stream: (opts: AiChatOptions) => AsyncGenerator<AiChatStreamEvent>,
   opts: AiChatOptions,
   emit: (event: AgentLoopEvent) => void,
-): Promise<AiChatResult> {
+): Promise<{ res: AiChatResult; text: string }> {
   let result: AiChatResult | null = null;
+  let text = "";
   for await (const event of stream(opts)) {
     if (event.type === "text_delta") {
+      text += event.text;
       emit({ type: "text_delta", text: event.text });
       continue;
     }
     result = event.result;
   }
-  return result ?? { ok: false, error: "stream_ended_without_result" };
+  return { res: result ?? { ok: false, error: "stream_ended_without_result" }, text };
 }
 
 /**
- * 剩最後一步時給模型的提醒 —— **只進這一次送出去的請求,不進 transcript**。
+ * 附註 —— **只進這一次送出去的請求,不進 transcript**。
  *
- * 沒有它,模型是在毫無預警的情況下被斷頭:第 8 步它可能剛叫完一個工具,而那個
- * 結果永遠不會被用到,admin 看到的最後一則訊息是半句話。
- *
- * 三個約束決定了這段程式碼長這樣:
- *
- * **① 必須是暫態。** transcript 由前端持有、每輪原樣送回(spec §4),所以任何寫進
- * `appended` 的東西會**永遠留著** —— 而下一次 /chat 是從第 1 步重新開始的,那句
- * 「剩一步」到那時候就是一句謊話,而且會在面板上顯示成一則 admin 沒說過的訊息。
- * 因此這裡回傳的是一份改過的**副本**,`transcript` 本身一個位元都沒動。
+ * **① 必須是暫態。** transcript 由前端持有、每輪原樣送回(spec §4),任何寫進 `appended`
+ * 的東西會**永遠留著** —— 「剩一步」「準備了三項」在下一輪都是謊話,而且會在面板上顯示成
+ * 一則 admin 沒說過的訊息。因此這裡回傳一份改過的**副本**,並標上 `transient`,讓快取點
+ * 落在它前面(ai-chat.ts)。
  *
  * **② 位置不能亂插。** user 訊息夾在 assistant 的 tool_use 與它的 tool_result 之間,
  * 上游直接拒收;而 tool_result 依 Anthropic 的規則必須排在該則 user 訊息的**最前面**。
- * 所以提醒是接在最後一則 user 訊息的 content **尾端**的一個 text block —— 不新增訊息、
- * 沒有排序風險,而模型讀到它的時機正好是「剛拿到資料、要決定下一步」的那一刻。
+ * 所以附註接在最後一則 user 訊息的 content **尾端**。最後一則不是 user 就安靜跳過。
  *
- * **③ 不能讓模型自己加步數。** 這段話只說「收口」,不提供任何「請求更多」的協定 ——
- * 開口就有的話上限就不是上限了。它不需要協定:server 是 stateless、transcript 在前端,
- * 所以 admin 只要再說一句「繼續」,loop 就帶著完整脈絡從第 1 步重跑。**繼續本來就是
- * 免費的,缺的只是模型不知道**,所以提醒詞的重點是「講清楚你會怎麼接下去」。
+ * **③ 不能讓模型自己加額度。** 附註只說現況與「收口」,不提供任何「請求更多」的協定。
  */
-function withStepBudgetNote(
-  messages: readonly AiChatMessage[],
-  step: number,
-): AiChatMessage[] {
-  const left = AGENT_MAX_STEPS - step;
-  if (left > 1) return [...messages];
-
-  const last = messages[messages.length - 1];
-  // 第 1 步不可能走到這裡(left > 1),所以最後一則正常是帶 tool_result 的 user
-  // 訊息。不是的話就安靜跳過:寧可少一句提醒,不要賭一個沒見過的形狀。
-  if (!last || last.role !== "user") return [...messages];
-
-  const note =
-    left <= 0
-      ? "[system] This is your final step in this turn — no further tool calls will run. Answer now with what you already have."
-      : "[system] You have one tool-calling step left in this turn. Prefer to stop calling tools and answer now: summarise what you found and say plainly what you would do next. Running out is not a failure and not the end — the administrator can continue this exact conversation in one message, and you will start again with everything above still in context. Do not ask for a larger budget; there is no way to grant one.";
-
+function withNotes(messages: readonly AiChatMessage[], notes: readonly string[]): AiChatMessage[] {
+  const last = messages.at(-1);
+  if (notes.length === 0 || !last || last.role !== "user") return [...messages];
   return [
     ...messages.slice(0, -1),
-    { ...last, content: [...last.content, { type: "text", text: note }] },
+    {
+      ...last,
+      content: [
+        ...last.content,
+        { type: "text", text: `[system] ${notes.join("\n")}`, transient: true },
+      ],
+    },
   ];
 }
 
+const FINAL_STEP_NOTE =
+  "This is your final step in this run — no further tool calls will run. Answer now with what you already have: what is done, what is only staged, and what is left. Do not present unfinished work as finished.";
+const LAST_CALL_NOTE =
+  "You have one tool-calling step left in this run. Prefer to stop calling tools and answer now: what is done, what is only staged, and what you would do next. The administrator can let you continue with everything above still in context. Do not ask for a larger budget; there is no way to grant one.";
+
+function runNotes(run: AgentRun, staged: number, extra: readonly string[]): string[] {
+  const left = AGENT_RUN_MAX_STEPS - run.steps;
+  const open = run.plan.filter((step) => step.status !== "done");
+  return [
+    ...extra,
+    ...(run.plan.length > 0
+      ? [
+          `Your task list: ${run.plan.length - open.length} of ${run.plan.length} done.` +
+            (open.length > 0 ? ` Open: ${open.map((step) => `${step.text} (${step.status})`).join("; ")}.` : ""),
+        ]
+      : []),
+    ...(staged > 0
+      ? [`${staged} change(s) staged and NOT executed. The administrator sees them when you finish or call core.changes.review.`]
+      : []),
+    ...(left <= 0 ? [FINAL_STEP_NOTE] : left === 1 ? [LAST_CALL_NOTE] : []),
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// loop
+// ---------------------------------------------------------------------------
+
 /**
- * 跑一輪對話(spec §4)。
+ * 跑一個請求(spec §4)。
  *
  *   ai.chat(messages, tools)
- *     → 純文字             → 回前端,結束
- *     → tool_use(read)    → 執行、記 audit、tool_result 接回,續 loop
- *     → tool_use(write)   → **不執行**。回提案,結束
- *     → core.ui.ask       → 不執行、不記 audit。回反問卡,結束(§4.6)
- *     → core.code.run     → 不執行、不記 audit。回沙盒卡,結束(§4.7)
+ *     → 純文字                → 有準備好的變更就送核可卡,沒有就結束
+ *     → tool_use(read)       → 執行、記 audit、tool_result 接回,續 loop
+ *     → tool_use(write)      → 收進待核可的變更;草稿模式下的 draft 風險直接執行(見檔頭)
+ *     → core.changes.review  → 送核可卡
+ *     → core.ui.ask / core.code.run → 不執行、不記 audit。回反問卡 / 沙盒卡
  *
  * 永不 throw:上游錯誤(含 tool_use_not_supported)一律收斂成 status:"error",
  * 錯誤碼原樣透傳給前端 —— 面板要能對「這個 mode/model 不支援工具呼叫」給出專屬提示,
@@ -855,9 +538,19 @@ function withStepBudgetNote(
 export async function runAgentChat(
   params: AgentChatParams,
 ): Promise<AgentChatOutcome> {
+  let run: AgentRun;
+  try {
+    run = await openRun(params.ctx.user.id, params.runId, params.startedByPerson ?? true);
+  } catch (e) {
+    // 沒有 run 就沒有上限、也沒有地方放待核可的變更,不能將就著跑。通常是 migration 沒套用。
+    console.error("[agent-loop] cannot open a run", e);
+    return { status: "error", error: "run_unavailable", appended: [], steps: 0, toolCalls: [] };
+  }
+
   // 對話太長就先整理(1.71.0)。整理失敗不擋對話:compactTranscript 自己退回原樣或直接截短。
   const compact = await compactTranscript(params.messages, params.chat ?? defaultChat);
   if (compact.call) {
+    run.tokens += (compact.call.usage?.inputTokens ?? 0) + (compact.call.usage?.outputTokens ?? 0);
     await recordAiUsage({
       actor: params.ctx.user,
       feature: AI_USAGE_FEATURE_AGENT_CHAT,
@@ -867,239 +560,604 @@ export async function runAgentChat(
       error: compact.call.error,
     });
   }
-  const outcome = await runAgentLoop({ ...params, messages: compact.messages });
+  const loop = new AgentLoop({ ...params, messages: compact.messages }, run);
+  let outcome: AgentChatOutcome;
+  try {
+    outcome = await loop.run();
+  } catch (e) {
+    // 走到這裡是資料庫出錯(工具與上游的失敗都已經收斂過了)。跑完的那幾步仍然接得回去。
+    console.error("[agent-loop] run failed", e);
+    outcome = loop.failed("internal_error");
+  }
   return compact.compacted ? { ...outcome, compacted: compact.messages } : outcome;
 }
 
-async function runAgentLoop(
-  params: AgentChatParams,
-): Promise<AgentChatOutcome> {
-  const chat = params.chat ?? defaultChat;
-  // 合成的 core.ui.ask / core.code.run 附在最後:registry 不認得它們,LLM 認得。
-  const tools = withSyntheticTools(toAiToolDefs(params.registry.list()));
+/** 還給模型的錯誤:一個代碼,加上讓它知道怎麼辦的細節。 */
+type ToolError = { error: string } & Record<string, unknown>;
 
-  // onEvent 缺席 → emit 是 no-op、streaming 是 null,整個函式的行為與 1.31.0
-  // 逐位元相同。onEvent 自己 throw 一律吞掉(見 AgentChatParams.onEvent)。
-  const onEvent = params.onEvent;
-  const emit = onEvent
-    ? (event: AgentLoopEvent): void => {
-        try {
-          onEvent(event);
-        } catch (e) {
-          console.error("[agent-loop] onEvent threw", e);
+/** 一個 tool_use 處理完的樣子:一則結果 + 一筆 log(兩者恆為一對一,面板靠這個對位)。 */
+interface Handled {
+  block: Extract<AiChatContentBlock, { type: "tool_result" }>;
+  log: AgentToolCallLog;
+}
+
+class AgentLoop {
+  private readonly toolbox: Toolbox;
+  private readonly emit: (event: AgentLoopEvent) => void;
+  private readonly locale: Locale;
+  private readonly appended: AiChatMessage[] = [];
+  private readonly toolCalls: AgentToolCallLog[] = [];
+  private transcript: AiChatMessage[];
+  /** 這個請求還放得下多少工具結果。 */
+  private left = TOOL_RESULT_REQUEST_MAX;
+  private steps = 0;
+  private usage: AiChatUsage | undefined;
+  private model: string | undefined;
+  private lastText = "";
+  /** 已經準備好、還沒給人看的變更數。 */
+  private staged = 0;
+  private repeating = false;
+
+  constructor(
+    private readonly params: AgentChatParams,
+    private readonly agentRun: AgentRun,
+  ) {
+    this.transcript = [...params.messages];
+    this.locale = params.locale ?? "en";
+    this.toolbox = new Toolbox(params.registry, agentRun.loaded);
+    // onEvent 自己 throw 一律吞掉(見 AgentChatParams.onEvent)。
+    const onEvent = params.onEvent;
+    this.emit = onEvent
+      ? (event) => {
+          try {
+            onEvent(event);
+          } catch (e) {
+            console.error("[agent-loop] onEvent threw", e);
+          }
         }
-      }
-    : () => {};
-  const streaming = onEvent
-    ? (params.chatStream ?? (params.chat ? null : defaultChatStream))
-    : null;
+      : () => {};
+  }
 
-  const appended: AiChatMessage[] = [];
-  const toolCalls: AgentToolCallLog[] = [];
-  let transcript: AiChatMessage[] = [...params.messages];
-  let remaining = TOOL_RESULT_ROUND_MAX_CHARS;
-  let lastText = "";
-  // 本輪所有上游呼叫的總和(1.34.0)。逐次落庫是另一回事,見下面的 recordAiUsage。
-  let usage: AiChatUsage | undefined;
+  async run(): Promise<AgentChatOutcome> {
+    const { params, agentRun: run } = this;
+    this.emit({ type: "run", id: run.id });
+    // 之前用過的工具要還在清單裡,不然模型看著自己叫過的工具卻叫不到。
+    this.toolbox.load(
+      this.transcript.flatMap((message) =>
+        message.content.flatMap((block) => (block.type === "tool_use" ? [block.name] : [])),
+      ),
+    );
+    this.staged = (await stagedChanges(run.id)).length;
+    const startedAt = Date.now();
 
-  for (let step = 1; step <= AGENT_MAX_STEPS; step++) {
-    if (params.signal?.aborted) {
+    for (;;) {
       // client 走了。回一個誠實的 outcome(沒有人會讀到它)而不是繼續燒上游額度。
-      // 已經跑掉的那幾步的用量照樣帶著 —— 花掉了就是花掉了。
-      return {
-        status: "error",
-        error: "aborted",
-        appended,
-        steps: step - 1,
-        toolCalls,
-        ...(usage ? { usage } : {}),
-      };
+      if (params.signal?.aborted) return this.failed("aborted");
+      if (await isStopRequested(run.id)) return this.halt({ kind: "stopped" });
+      if (this.repeating) return this.halt({ kind: "limit", reason: "repeat" });
+      if (run.steps >= AGENT_RUN_MAX_STEPS) return this.halt({ kind: "limit", reason: "steps" });
+      if (run.tokens >= AGENT_RUN_TOKEN_BUDGET) return this.halt({ kind: "limit", reason: "tokens" });
+      if (this.staged >= CHANGE_SET_MAX_ITEMS) return this.review();
+      if (
+        this.steps >= AGENT_MAX_STEPS ||
+        this.left < TOOL_RESULT_MAX_CHARS ||
+        (this.steps > 0 && Date.now() - startedAt > AGENT_REQUEST_MAX_MS)
+      ) {
+        return { status: "paused", text: this.lastText, ...this.base() };
+      }
+      this.steps += 1;
+      run.steps += 1;
+      const outcome = await this.step();
+      await saveRun(run);
+      if (outcome) return outcome;
     }
-    emit({ type: "step", step });
+  }
 
-    const opts: AiChatOptions = {
-      messages: withStepBudgetNote(transcript, step),
-      tools,
-      system: params.system,
-      maxTokens: AGENT_MAX_TOKENS,
-      timeoutMs: AGENT_CHAT_TIMEOUT_MS,
-    };
-    const res = streaming
-      ? await runStreamStep(streaming, opts, emit)
-      : await chat(opts);
+  /** 一次模型呼叫,加上它要求的那些工具。回 null = 還要繼續。 */
+  private async step(): Promise<AgentChatOutcome | null> {
+    this.emit({ type: "step", step: this.steps });
+    const { res, text: streamed, stopped } = await this.callModel();
 
-    // 一次上游呼叫 = 一列(1.34.0)。放在 ok 判斷**之前**是刻意的:失敗的請求
-    // 一樣花錢,而拿不到 usage(res.usage 為 undefined)時這一列的兩個 token 欄位
-    // 是 NULL —— 「打了一次但不知道多少」與「沒打」因此分得出來。
-    // recordAiUsage 自己 fail-open,不會讓對話因為記不成用量而失敗。
-    await recordAiUsage({
-      actor: params.ctx.user,
-      feature: AI_USAGE_FEATURE_AGENT_CHAT,
-      model: res.model,
-      usage: res.usage,
-      ok: res.ok,
-      error: res.error,
-    });
-    usage = sumUsage(usage, res.usage);
-
-    if (!res.ok) {
-      return {
-        status: "error",
-        error: res.error ?? "unknown_error",
-        appended,
-        steps: step,
-        toolCalls,
-        ...(usage ? { usage } : {}),
-      };
+    // 停在半路:已經顯示出來的字留在對話裡,還沒執行的工具呼叫不要。
+    if (stopped) {
+      this.lastText = res.text || streamed;
+      if (this.lastText) {
+        this.append({ role: "assistant", content: [{ type: "text", text: this.lastText }] });
+      }
+      return this.halt({ kind: "stopped" });
     }
+    // 沒有人在聽了:不把準備好的變更發出去,那張卡不會有人看到。下一個請求接得回來。
+    if (this.params.signal?.aborted) return this.failed("aborted");
+    if (!res.ok) return this.halt({ kind: "error", error: res.error ?? "unknown_error" });
 
-    const uses = res.toolUses ?? [];
-    lastText = res.text ?? "";
+    const uses = this.ownIds(res.toolUses ?? []);
+    this.lastText = res.text ?? "";
+    this.model = res.model ?? this.model;
 
     // 這一步沒有可用的內容(1.69.1)。兩種情況:
     //   · 到輸出上限才停,而且手上是寫到一半的工具呼叫(參數是半份 JSON)或什麼都沒有;
     //   · 上游回了一則全空的訊息。
     // 都不接進 transcript:一則沒有內容的 assistant 訊息會讓之後每一句話在 /chat 被退回,
-    // 半份參數則會變成一張按了必定失敗的確認卡。回錯誤碼,讓面板說清楚發生了什麼。
-    const cutOff = res.stopReason === "max_tokens" && (uses.length > 0 || lastText === "");
-    if (cutOff || (uses.length === 0 && lastText === "")) {
-      return {
-        status: "error",
-        error: cutOff ? "output_truncated" : "empty_response",
-        appended,
-        steps: step,
-        toolCalls,
-        ...(usage ? { usage } : {}),
-      };
+    // 半份參數則會變成一項錯的變更。回錯誤碼,讓面板說清楚發生了什麼。
+    const cutOff = res.stopReason === "max_tokens" && (uses.length > 0 || this.lastText === "");
+    if (cutOff || (uses.length === 0 && this.lastText === "")) {
+      return this.halt({ kind: "error", error: cutOff ? "output_truncated" : "empty_response" });
     }
 
-    const assistant = toAssistantMessage(res);
-
     if (uses.length === 0) {
+      const text = { type: "text" as const, text: this.lastText };
+      const stop: AgentStop | undefined =
+        res.stopReason === "max_tokens" ? { kind: "limit", reason: "length" } : undefined;
+      if (this.staged > 0) return this.review({ lead: [text], stop });
+      this.append({ role: "assistant", content: [text] });
       return {
         status: "text",
-        text: lastText,
-        appended: [...appended, assistant],
-        steps: step,
-        toolCalls,
-        model: res.model,
-        ...(usage ? { usage } : {}),
+        text: this.lastText,
+        ...this.base(),
         ...(res.stopReason ? { stopReason: res.stopReason } : {}),
       };
     }
 
-    // ── 攔截:這一輪的第一個「非 read」 ──────────────────────────────────
-    //
-    // write → 確認卡(鐵律:write 永不在 loop 內執行);core.ui.ask → 反問卡;
-    // core.code.run → 沙盒卡。三者都是「停下來等人 / 等瀏覽器」,所以共用一條
-    // 規則:**依 block 順序**先出現的那一個勝出,同回合其餘的 tool_use 一律丟棄
-    // (haltingAssistantMessage)。
-    //
-    // 依順序而不是「write 優先」是刻意的:模型在同一回合先問後寫時,該先送到
-    // admin 面前的是那個問題 —— 它連自己要寫什麼都還沒確定。
-    const halting = uses.find(
-      (use) =>
-        isSyntheticTool(use.name) ||
-        params.registry.get(use.name)?.kind === "write",
-    );
-
-    if (halting && isSyntheticTool(halting.name)) {
-      const parsed =
-        halting.name === CORE_UI_ASK
-          ? askArgsSchema.safeParse(halting.input)
-          : codeArgsSchema.safeParse(halting.input);
-
-      if (parsed.success) {
-        // 不執行任何東西、不記 audit。
-        //
-        // ask:這是一次對話,不是一次資料存取 —— 答案本來就會以 tool_result 的
-        // 形式進 transcript,而 transcript 是使用者自己的。
-        // code:server 這一側**根本沒有執行行為可記** —— 那段程式碼跑在 admin
-        // 自己的瀏覽器裡,而且碰不到站上的任何資料(§4.7)。
-        const assistantMessage = haltingAssistantMessage(assistant, halting.id);
-        const common = {
-          text: lastText,
-          toolUseId: halting.id,
-          appended: [...appended, assistantMessage],
-          steps: step,
-          toolCalls,
-          model: res.model,
-          ...(usage ? { usage } : {}),
-        };
-        return halting.name === CORE_UI_ASK
-          ? { status: "ask", ask: parsed.data as AgentAsk, ...common }
-          : { status: "code", code: parsed.data as AgentCode, ...common };
-      }
-
-      const retry = syntheticInvalidArgs(
-        assistant,
-        halting,
-        issueLines(parsed.error),
-        remaining,
-      );
-      remaining -= retry.used;
-      toolCalls.push(retry.log);
-      appended.push(retry.assistantMessage, retry.resultMessage);
-      transcript = [...transcript, retry.assistantMessage, retry.resultMessage];
-      continue;
-    }
-
-    if (halting) {
-      const tool = params.registry.get(halting.name);
-      // 1.70.0:tool 有提案前的檢查就先問(AgentTool.check)。有問題 → 不出確認卡,把原因
-      // 當成這次工具呼叫的錯誤還給模型,續 loop。什麼都沒執行,所以不記 audit。
-      const problem = tool?.check
-        ? await tool.check(params.ctx, halting.input).catch((e: unknown) => {
-            console.error(`[agent-loop] "${halting.name}".check failed`, e);
-            return null; // 檢查自己壞了不擋提案:確認後的執行仍會完整驗一次。
-          })
-        : null;
-      if (problem) {
-        const retry = syntheticInvalidArgs(assistant, halting, [problem], remaining);
-        remaining -= retry.used;
-        toolCalls.push(retry.log);
-        appended.push(retry.assistantMessage, retry.resultMessage);
-        transcript = [...transcript, retry.assistantMessage, retry.resultMessage];
-        continue;
-      }
-      const preview = tool ? await proposalPreview(tool, params.ctx, halting.input) : undefined;
-      return {
-        status: "proposal",
-        text: lastText,
-        proposal: {
-          toolName: halting.name,
-          toolUseId: halting.id,
-          args: halting.input,
-          // tool 必定存在(halting 走到這裡是從 registry 查到 kind:"write" 才選出
-          // 來的);型別上仍可能是 null,退回 tool 名讓摘要不至於空白。
-          summary: tool
-            ? proposalSummary(tool, halting.input, params.locale ?? "en")
-            : halting.name,
-          ...(preview ? { preview } : {}),
-        },
-        appended: [...appended, haltingAssistantMessage(assistant, halting.id)],
-        steps: step,
-        toolCalls,
-        model: res.model,
-        ...(usage ? { usage } : {}),
-      };
-    }
-
-    const round = await runReadRound(uses, params, remaining, emit);
-    remaining = round.remaining;
-    toolCalls.push(...round.logs);
-    const resultMessage: AiChatMessage = { role: "user", content: round.blocks };
-    appended.push(assistant, resultMessage);
-    transcript = [...transcript, assistant, resultMessage];
+    return this.handleUses(uses);
   }
 
-  // 步數到頂(spec §4.5:回目前進度 + 明說)。
-  return {
-    status: "max_steps",
-    text: lastText,
-    appended,
-    steps: AGENT_MAX_STEPS,
-    toolCalls,
-    ...(usage ? { usage } : {}),
-  };
+  /**
+   * 依模型寫的順序處理這一回合的 tool_use。
+   *
+   * 遇到「停下來等人」的那一種(反問卡、沙盒卡、核可卡)就停:它前面的都做完並接上結果,
+   * 它自己單獨成一則 assistant 訊息,**後面的丟掉** —— 模型在問問題之後排的動作,是還不知道
+   * 答案時想的。一個 tool_use 沒有對應的 tool_result,transcript 就是壞的(上游拒收),所以
+   * 丟掉的那些連 id 都不留。參數不合的那一種不停:錯誤當成結果還給模型,續 loop。
+   */
+  private async handleUses(uses: readonly AiChatToolUse[]): Promise<AgentChatOutcome | null> {
+    const lead: AiChatContentBlock[] = this.lastText ? [{ type: "text", text: this.lastText }] : [];
+    const handled: { use: AiChatToolUse; result: Handled }[] = [];
+    let halting: AiChatToolUse | null = null;
+
+    for (const use of uses) {
+      if (HALTING_TOOLS.has(use.name) && this.toolbox.isSynthetic(use.name)) {
+        const problem = this.haltingProblem(use);
+        if (problem === null) {
+          halting = use;
+          break;
+        }
+        handled.push({ use, result: this.refuse(use, problem) });
+        continue;
+      }
+      this.emit({ type: "tool", name: use.name });
+      const result = await this.handle(use);
+      handled.push({ use, result });
+      this.emit({ type: "tool_done", name: use.name, ok: result.log.ok });
+    }
+
+    if (handled.length > 0) {
+      this.append(
+        toAssistantMessage({ ok: true, text: this.lastText, toolUses: handled.map((item) => item.use) }),
+        // 全部塞進**同一則** user 訊息:上游(尤其 anthropic)要求一個 assistant 回合裡的
+        // 每個 tool_use 都在緊接的那一則 user 訊息裡有對應的 tool_result。
+        { role: "user", content: handled.map((item) => item.result.block) },
+      );
+      this.toolCalls.push(...handled.map((item) => item.result.log));
+    }
+    if (!halting) return null;
+
+    const before = handled.length > 0 ? [] : lead;
+    if (halting.name === CORE_CHANGES_REVIEW) return this.review({ lead: before, toolUseId: halting.id });
+
+    // 不執行任何東西、不記 audit。ask 是一次對話,不是一次資料存取;code 跑在 admin 自己的
+    // 瀏覽器裡,而且碰不到站上的任何資料(§4.7)。
+    this.append({
+      role: "assistant",
+      content: [...before, { type: "tool_use", id: halting.id, name: halting.name, input: halting.input }],
+    });
+    const common = { text: this.lastText, toolUseId: halting.id, ...this.base() };
+    return halting.name === CORE_UI_ASK
+      ? { status: "ask", ask: askArgsSchema.parse(halting.input), ...common }
+      : { status: "code", code: codeArgsSchema.parse(halting.input), ...common };
+  }
+
+  /** 停下來的那三種能不能真的停。null = 可以;否則是要還給模型的錯誤。 */
+  private haltingProblem(use: AiChatToolUse): ToolError | null {
+    if (use.name === CORE_CHANGES_REVIEW) {
+      return this.staged > 0
+        ? null
+        : { error: "nothing_staged", detail: "No change is staged. Call the write tool first." };
+    }
+    const parsed = (use.name === CORE_UI_ASK ? askArgsSchema : codeArgsSchema).safeParse(use.input);
+    return parsed.success ? null : { error: "invalid_args", issues: issueLines(parsed.error) };
+  }
+
+  // ── 單一工具 ──────────────────────────────────────────────────────────────
+
+  private async handle(use: AiChatToolUse): Promise<Handled> {
+    const { registry } = this.params;
+    const run = this.agentRun;
+    // 同一個呼叫一直重來:先不做、講明白;再重來就整個停下來(run() 的檢查)。
+    const hash = await argsHash([use.name, use.input]);
+    const times = (run.calls[hash] ?? 0) + 1;
+    run.calls[hash] = times;
+    if (times >= REPEAT_STOP_AT) this.repeating = true;
+    if (times >= REPEAT_REFUSE_AT) {
+      return this.refuse(use, {
+        error: "repeated_call",
+        detail: `You already made this exact call ${times - 1} times and nothing has changed since. Use the earlier result, change the arguments, or stop and tell the administrator what is in the way.`,
+      });
+    }
+
+    if (this.toolbox.isSynthetic(use.name)) return this.handleSynthetic(use);
+
+    const tool = registry.get(use.name);
+    if (!tool) {
+      // 幻覺出來的 tool 名。不記 audit(什麼都沒執行),但要讓模型看見。
+      return this.refuse(use, {
+        error: "unknown_tool",
+        name: use.name,
+        ...(this.toolbox.shelved.length > 0 ? { detail: "Look for it with core.tools.find." } : {}),
+      });
+    }
+    this.toolbox.load([tool.name]);
+    if (tool.kind === "write") return this.runWrite(use, tool);
+
+    const outcome = await invokeAgentTool(tool, this.params.ctx, use.input);
+    // spec §1.3:read 也記。agent 讀得到站上所有內容,「查了什麼」與「改了什麼」
+    // 是同一個問題的兩半。
+    await recordAgentToolRun({
+      actor: this.params.ctx.user,
+      toolName: tool.name,
+      kind: tool.kind,
+      source: "chat",
+      args: use.input,
+      outcome,
+    });
+    if (!outcome.ok) return this.refuse(use, { error: outcome.error, issues: outcome.issues });
+    if (tool.name === CORE_TOOLS_FIND) this.toolbox.load(foundNames(outcome.result));
+    return this.answer(use, jsonText(outcome.result), { more: { id: use.id }, tool, result: outcome.result });
+  }
+
+  /**
+   * 一個 write。做不做的唯一判斷點(規則與理由見檔頭)。
+   */
+  private async runWrite(use: AiChatToolUse, tool: AgentTool): Promise<Handled> {
+    const { ctx, mode } = this.params;
+    const run = this.agentRun;
+    const parsed = tool.schema.safeParse(use.input);
+    if (!parsed.success) {
+      return this.refuse(use, { error: "invalid_args", issues: issueLines(parsed.error) });
+    }
+    // 1.70.0:tool 有事前的檢查就先問(AgentTool.check)。有問題 → 把原因當成這次呼叫的
+    // 錯誤還給模型。什麼都沒執行,所以不記 audit。檢查自己壞了不擋:執行時仍會完整驗一次。
+    const problem = tool.check
+      ? await tool.check(ctx, use.input).catch((e: unknown) => {
+          console.error(`[agent-loop] "${tool.name}".check failed`, e);
+          return null;
+        })
+      : null;
+    if (problem) return this.refuse(use, { error: "invalid_args", issues: [problem] });
+
+    const args = jsonText(use.input);
+    if (args.length > CHANGE_ARGS_MAX_CHARS) {
+      return this.refuse(use, { error: "args_too_large", detail: `At most ${CHANGE_ARGS_MAX_CHARS} characters. Split the change.` });
+    }
+    const hash = await argsHash(use.input);
+    const summary = changeSummary(tool, use.input, this.locale);
+
+    const risk = await resolveToolRisk(tool, ctx, use.input);
+    if (mode === "draft" && risk === "draft") {
+      if (run.writes[tool.name] === hash) {
+        return this.refuse(use, { error: "already_done", detail: "This exact change has just been made in this run. It was not made again." });
+      }
+      // 按了停止之後不能再動站上的東西,哪怕是同一回合裡排在後面的。
+      if (await isStopRequested(run.id)) {
+        return this.refuse(use, { error: "stopped", detail: "The administrator pressed stop. Nothing was executed." });
+      }
+      const outcome = await invokeAgentTool(tool, ctx, use.input);
+      await recordAgentToolRun({
+        actor: ctx.user,
+        toolName: tool.name,
+        kind: tool.kind,
+        source: "chat",
+        args: use.input,
+        outcome,
+      });
+      if (!outcome.ok) return this.refuse(use, { error: outcome.error, issues: outcome.issues });
+      run.writes[tool.name] = hash;
+      run.calls = {}; // 站上變了,同樣的查詢現在是新的問題。
+      const adminUrl = adminUrlOf(outcome.result);
+      return this.answer(use, jsonText({ status: "done", result: outcome.result ?? null }), {
+        change: { state: "done", summary, ...(adminUrl ? { adminUrl } : {}) },
+      });
+    }
+
+    const staged = await stagedChanges(run.id);
+    const canonicalArgs = jsonText(canonical(use.input));
+    const same = staged.find((row) => row.tool === tool.name && row.args === canonicalArgs);
+    if (same) {
+      return this.refuse(use, { error: "already_staged", item: changeItemId(same), detail: "This exact change is already staged. It will not be staged twice." });
+    }
+    if (staged.length >= CHANGE_SET_MAX_ITEMS) {
+      return this.refuse(use, { error: "change_set_full", detail: `${CHANGE_SET_MAX_ITEMS} changes are waiting for review. Call this again after the administrator has decided.` });
+    }
+    const row = await stageChange(run, { tool: tool.name, args: canonicalArgs, risk });
+    this.staged = staged.length + 1;
+    return this.answer(
+      use,
+      jsonText({
+        status: "staged",
+        item: changeItemId(row),
+        note: "NOT executed. It waits for the administrator's approval together with your other staged changes. Carry on with the next one.",
+      }),
+      { change: { state: "staged", summary } },
+    );
+  }
+
+  private async handleSynthetic(use: AiChatToolUse): Promise<Handled> {
+    if (use.name === CORE_PLAN_UPDATE) {
+      const parsed = planArgsSchema.safeParse(use.input);
+      if (!parsed.success) return this.refuse(use, { error: "invalid_args", issues: issueLines(parsed.error) });
+      this.agentRun.plan = parsed.data.steps;
+      this.emit({ type: "plan", steps: parsed.data.steps });
+      return this.answer(use, jsonText({ ok: true }));
+    }
+    if (use.name === CORE_TOOLS_FIND) {
+      const parsed = findArgsSchema.safeParse(use.input);
+      if (!parsed.success) return this.refuse(use, { error: "invalid_args", issues: issueLines(parsed.error) });
+      const found = findTools(this.toolbox.shelved, parsed.data.query);
+      this.toolbox.load(found.map((tool) => tool.name));
+      return this.answer(
+        use,
+        jsonText(
+          found.length > 0
+            ? {
+                tools: found.map((tool) => ({ name: tool.name, kind: tool.kind, description: tool.description.slice(0, 200) })),
+                note: "These are in your tool list from your next step on.",
+              }
+            : { tools: [], groups: [...new Set(this.toolbox.shelved.map((tool) => toolGroup(tool.name)))] },
+        ),
+      );
+    }
+    return this.readMore(use);
+  }
+
+  /**
+   * core.results.more:把被截斷的那一次 read 重跑一次,給下一段。
+   *
+   * 重跑而不是把全文存起來:結果可能很大,而 read 本來就隨時可以再做。transcript 來自瀏覽器,
+   * 所以這裡只認 registry 裡 kind:"read" 的工具 —— 偽造一則 tool_use 頂多讓它查一次資料。
+   */
+  private async readMore(use: AiChatToolUse): Promise<Handled> {
+    const parsed = moreArgsSchema.safeParse(use.input);
+    if (!parsed.success) return this.refuse(use, { error: "invalid_args", issues: issueLines(parsed.error) });
+    const { id, from } = parsed.data;
+    const original = [...this.transcript]
+      .reverse()
+      .flatMap((message) => message.content)
+      .find((block) => block.type === "tool_use" && block.id === id);
+    const tool = original?.type === "tool_use" ? this.params.registry.get(this.toolbox.resolve(original.name)) : null;
+    if (!original || original.type !== "tool_use" || !tool || tool.kind !== "read") {
+      return this.refuse(use, { error: "result_not_available", detail: "That call is no longer in the conversation. Call the read tool again." });
+    }
+    const outcome = await invokeAgentTool(tool, this.params.ctx, original.input);
+    await recordAgentToolRun({
+      actor: this.params.ctx.user,
+      toolName: tool.name,
+      kind: tool.kind,
+      source: "chat",
+      args: original.input,
+      outcome,
+    });
+    if (!outcome.ok) return this.refuse(use, { error: outcome.error, issues: outcome.issues });
+    const text = jsonText(outcome.result);
+    if (from >= text.length) {
+      return this.refuse(use, { error: "past_the_end", detail: `The result is ${text.length} characters long.` });
+    }
+    return this.answer(use, text, { more: { id, from } });
+  }
+
+  // ── 組結果 ────────────────────────────────────────────────────────────────
+
+  private refuse(use: AiChatToolUse, error: ToolError): Handled {
+    // 失敗不中斷(spec §4.5):錯誤摘要當 tool_result 回給 LLM 續跑 —— 模型看得到失敗
+    // 才會換路,而中斷整輪只會讓 admin 看到一個沒頭沒尾的錯誤。
+    const bounded = boundedResult(jsonText(error), Math.max(this.left, 2_000));
+    this.left -= bounded.used;
+    return {
+      block: { type: "tool_result", toolUseId: use.id, content: bounded.content, isError: true },
+      log: { toolName: use.name, ok: false, error: error.error, truncated: bounded.truncated },
+    };
+  }
+
+  private answer(
+    use: AiChatToolUse,
+    text: string,
+    extra: {
+      more?: { id: string; from?: number };
+      tool?: AgentTool;
+      result?: unknown;
+      change?: AgentToolCallLog["change"];
+    } = {},
+  ): Handled {
+    // write 與清單類的回覆很短,而且是模型下一步的依據:額度用完了也要留著。
+    const bounded = boundedResult(text, extra.more ? this.left : Math.max(this.left, 8_000), extra.more);
+    this.left -= bounded.used;
+    // 卡片只搭「成功而且完整」的結果:被截斷時,模型看到的是半份資料而卡片畫的是全份,
+    // 兩者並排出現只會讓人不知道該信哪一個。
+    const display =
+      extra.tool && !bounded.truncated ? resolveDisplay(extra.tool, extra.result, this.locale) : undefined;
+    return {
+      // 成功時不帶 isError(而不是帶 false):tool_result 是要送回上游的線上形狀,
+      // 少一個可有可無的欄位少一分與某個 provider 不相容的機會。
+      block: { type: "tool_result", toolUseId: use.id, content: bounded.content },
+      log: {
+        toolName: use.name,
+        ok: true,
+        truncated: bounded.truncated,
+        ...(display ? { display } : {}),
+        ...(extra.change ? { change: extra.change } : {}),
+      },
+    };
+  }
+
+  // ── 收尾 ──────────────────────────────────────────────────────────────────
+
+  /**
+   * 把準備好的變更發成一組,送核可卡。風險在這一刻重新判定(準備的時候是草稿,現在可能已經
+   * 發布了),卡片顯示與之後複查用的是同一個值。
+   */
+  private async review(
+    opts: { lead?: AiChatContentBlock[]; toolUseId?: string; stop?: AgentStop } = {},
+  ): Promise<AgentChatOutcome> {
+    const { registry, ctx } = this.params;
+    const rows = await stagedChanges(this.agentRun.id);
+    if (rows.length === 0) {
+      // 同一次執行的另一個請求已經先把它們送出去了。沒有東西可以核可,照沒有的情況收尾。
+      this.staged = 0;
+      if (opts.lead?.length) this.append({ role: "assistant", content: opts.lead });
+      if (opts.stop) return this.halt(opts.stop);
+      return { status: "text", text: this.lastText, ...this.base() };
+    }
+    const risks = new Map<string, AgentToolRisk>();
+    const items = await Promise.all(
+      rows.map(async (row) => {
+        const tool = registry.get(row.tool);
+        const args = JSON.parse(row.args) as unknown;
+        const risk = tool ? await resolveToolRisk(tool, ctx, args) : "sensitive";
+        risks.set(row.id, risk);
+        const preview = tool ? await changePreview(tool, ctx, args) : undefined;
+        return {
+          id: changeItemId(row),
+          toolName: row.tool,
+          args: displayArgs(args),
+          summary: tool ? changeSummary(tool, args, this.locale) : row.tool,
+          risk,
+          ...(preview ? { preview } : {}),
+        };
+      }),
+    );
+    const setId = await issueChangeSet(rows, risks);
+    this.staged = 0;
+    const toolUseId = opts.toolUseId ?? `review_${setId.replaceAll("-", "")}`;
+    this.append({
+      role: "assistant",
+      content: [...(opts.lead ?? []), { type: "tool_use", id: toolUseId, name: CORE_CHANGES_REVIEW, input: {} }],
+    });
+    return {
+      status: "changes",
+      text: this.lastText,
+      toolUseId,
+      changeSet: { id: setId, items },
+      ...this.base(),
+      ...(opts.stop ? { stop: opts.stop } : {}),
+    };
+  }
+
+  /** 沒做完就停下來。準備好的變更照樣交出去(見檔頭)。 */
+  private async halt(stop: AgentStop): Promise<AgentChatOutcome> {
+    if (this.staged > 0) return this.review({ stop });
+    if (stop.kind === "error") return this.failed(stop.error);
+    return stop.kind === "stopped"
+      ? { status: "stopped", text: this.lastText, ...this.base() }
+      : { status: "limit", reason: stop.reason, text: this.lastText, ...this.base() };
+  }
+
+  failed(error: string): AgentChatOutcome {
+    return { status: "error", error, ...this.base() };
+  }
+
+  private base(): AgentOutcomeBase {
+    return {
+      appended: this.appended,
+      steps: this.steps,
+      toolCalls: this.toolCalls,
+      runId: this.agentRun.id,
+      ...(this.agentRun.plan.length > 0 ? { plan: this.agentRun.plan } : {}),
+      ...(this.model ? { model: this.model } : {}),
+      ...(this.usage ? { usage: this.usage } : {}),
+    };
+  }
+
+  private append(...messages: AiChatMessage[]): void {
+    this.appended.push(...messages);
+    this.transcript = [...this.transcript, ...messages];
+  }
+
+  /** 名字還原成正名;id 與對話裡既有的撞號就換一個(workers-ai 的 id 是合成的,每一輪都從頭算)。 */
+  private ownIds(uses: readonly AiChatToolUse[]): AiChatToolUse[] {
+    const taken = new Set(
+      this.transcript.flatMap((message) =>
+        message.content.flatMap((block) => (block.type === "tool_use" ? [block.id] : [])),
+      ),
+    );
+    return uses.map((use) => {
+      let id = use.id;
+      for (let n = 2; taken.has(id); n++) id = `${use.id}_${n}`;
+      taken.add(id);
+      return { ...use, id, name: this.toolbox.resolve(use.name) };
+    });
+  }
+
+  // ── 上游 ──────────────────────────────────────────────────────────────────
+
+  private async callModel(): Promise<{ res: AiChatResult; text: string; stopped: boolean }> {
+    const { params, agentRun: run } = this;
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    params.signal?.addEventListener("abort", abort, { once: true });
+    let stopped = false;
+    const poll = setInterval(() => {
+      isStopRequested(run.id).then(
+        (stop) => {
+          if (!stop) return;
+          stopped = true;
+          abort();
+        },
+        () => {}, // 查不到就下次再查;步與步之間還會再看一次。
+      );
+    }, STOP_POLL_MS);
+
+    const opts: AiChatOptions = {
+      messages: withNotes(this.transcript, runNotes(run, this.staged, params.notes ?? [])),
+      tools: this.toolbox.list(),
+      system: params.system,
+      maxTokens: AGENT_MAX_TOKENS,
+      timeoutMs: AGENT_CHAT_TIMEOUT_MS,
+      signal: controller.signal,
+    };
+    const streaming = params.onEvent
+      ? (params.chatStream ?? (params.chat ? null : defaultChatStream))
+      : null;
+    try {
+      const { res, text } = streaming
+        ? await runStreamStep(streaming, opts, this.emit)
+        : { res: await (params.chat ?? defaultChat)(opts), text: "" };
+      // 一次上游呼叫 = 一列(1.34.0)。失敗的也記:一樣花錢,而拿不到 usage 時兩個 token
+      // 欄位是 NULL ——「打了一次但不知道多少」與「沒打」因此分得出來。
+      // recordAiUsage 自己 fail-open,不會讓對話因為記不成用量而失敗。
+      await recordAiUsage({
+        actor: params.ctx.user,
+        feature: AI_USAGE_FEATURE_AGENT_CHAT,
+        model: res.model,
+        usage: res.usage,
+        ok: res.ok,
+        error: res.error,
+      });
+      this.usage = sumUsage(this.usage, res.usage);
+      run.tokens += weighTokens(opts, res);
+      return { res, text, stopped };
+    } finally {
+      clearInterval(poll);
+      params.signal?.removeEventListener("abort", abort);
+    }
+  }
+}
+
+/** 註冊版 core.tools.find 的結果裡列了哪些工具(形狀:`{ tools: [{ name }] }`)。 */
+function foundNames(result: unknown): string[] {
+  const tools = typeof result === "object" && result !== null ? (result as { tools?: unknown }).tools : undefined;
+  return Array.isArray(tools)
+    ? tools.flatMap((tool: unknown) =>
+        typeof tool === "object" && tool !== null && typeof (tool as { name?: unknown }).name === "string"
+          ? [(tool as { name: string }).name]
+          : [],
+      )
+    : [];
 }
