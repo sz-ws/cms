@@ -107,7 +107,7 @@ vi.mock("@/ext/dx/interpret", () => ({ interpretManifest: () => ({ status: "inva
 import { catalogManifest } from "../src/ext/commerce-kit/catalog";
 import { hashScripts } from "../src/ext/dx/scripts-core";
 import { codeSignature } from "../src/ext/code-signature";
-import { COMBINED_STAMP_SQL } from "../src/lib/stamps";
+import { REQUEST_STAMP_SQL } from "../src/lib/stamps";
 
 const d1 = () => (env as { DB: D1Database }).DB;
 
@@ -190,6 +190,7 @@ beforeAll(async () => {
   await d1().exec(
     "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);" +
       "CREATE TABLE IF NOT EXISTS extensions (id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0, version TEXT NOT NULL, installed_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);" +
+      "CREATE TABLE IF NOT EXISTS heartbeats (key TEXT PRIMARY KEY, at INTEGER NOT NULL);" +
       "CREATE TABLE IF NOT EXISTS ext_migrations (id TEXT PRIMARY KEY, ext_id TEXT NOT NULL, applied_at INTEGER NOT NULL);" +
       "CREATE TABLE IF NOT EXISTS declarative_extensions (id TEXT PRIMARY KEY, manifest TEXT NOT NULL, version TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, source TEXT, stylesheet TEXT, installed_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, scripts_approval TEXT);" +
       "CREATE TABLE IF NOT EXISTS contents (id TEXT PRIMARY KEY, type TEXT NOT NULL, locale TEXT NOT NULL DEFAULT 'en', translation_group TEXT NOT NULL DEFAULT '', slug TEXT, status TEXT NOT NULL DEFAULT 'draft', publish_at INTEGER, data TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);",
@@ -230,7 +231,7 @@ describe("a public page render on a cold isolate", () => {
     const page = await publicPageGet(isolate);
     expect(page.title).toBe("Example Shop");
     // 只有那一條戳的查詢(不是一趟 batch:那是冷的讀法,代表 memo 沒用上)。
-    expect(trips.log).toEqual([COMBINED_STAMP_SQL.replace(/\s+/g, " ").slice(0, 70)]);
+    expect(trips.log).toEqual([REQUEST_STAMP_SQL.replace(/\s+/g, " ").slice(0, 70)]);
   });
 });
 
