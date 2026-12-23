@@ -15,6 +15,7 @@ import { and, eq, like, notLike, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { db } from "@/lib/db";
 import { purgeExtensionTrash } from "@/lib/content-trash";
+import { removeExtensionIndex } from "@/lib/search";
 import {
   extensions,
   extMigrations,
@@ -576,6 +577,8 @@ export async function uninstallDeclarative(
   await db().batch(
     batch as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]],
   );
+  // 索引跟平常刪除一樣是 best-effort:插件已經移除了,清不掉也不能說移除失敗。
+  if (purgeContent) await removeExtensionIndex(extId).catch((e) => console.error(`[ext] clearing the search index of "${extId}" failed`, e));
 
   // 同 uninstallExtension:disableDeclarative 後的 getExtRuntime 會回填 memo,刪 row 後再失效。
   invalidateExtRuntimeMemo();
