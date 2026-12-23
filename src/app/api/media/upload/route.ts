@@ -1,6 +1,5 @@
-import { authErrorResponse } from "@/lib/auth";
+import { guardMutation } from "@/lib/api-guard";
 import { requireMediaAccess } from "@/lib/access-api";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { MEDIA_UPLOAD_MAX_BYTES, saveMediaUpload } from "@/lib/media-upload";
 import { fetchRemoteImage, ImageSourceError } from "@/lib/remote-image";
@@ -20,22 +19,8 @@ import { createServices } from "@/ext/services";
 // for pictures inside a pasted web page or document.
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  let user;
-  try {
-    user = await requireMediaAccess("upload");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const user = await guardMutation(req, () => requireMediaAccess("upload"));
+  if (user instanceof Response) return user;
 
   // Phase E §4: rate limit by user.id, 30/min.
   if (

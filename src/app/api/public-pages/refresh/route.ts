@@ -1,5 +1,5 @@
-import { authErrorResponse, requireAuth } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { guardMutation } from "@/lib/api-guard";
+import { requireAuth } from "@/lib/auth";
 import { publicContentChanged } from "@/lib/public-cache";
 
 // [core] 2.0:設定頁的「重新產生全部頁面」(PublicPagesRefreshCard)。每一筆會改公開頁的寫入本來就會
@@ -7,20 +7,8 @@ import { publicContentChanged } from "@/lib/public-cache";
 // 同一個函式。只有管理員。
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const res = originErrorResponse(e);
-    if (res) return res;
-    throw e;
-  }
-  try {
-    await requireAuth("admin");
-  } catch (e) {
-    const res = authErrorResponse(e);
-    if (res) return res;
-    throw e;
-  }
+  const admitted = await guardMutation(req, () => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
   publicContentChanged("admin:refresh");
   return Response.json({ ok: true });
 }

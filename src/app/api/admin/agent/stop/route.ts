@@ -1,6 +1,6 @@
+import { guardMutation } from "@/lib/api-guard";
 import { z } from "zod";
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { requireAuth } from "@/lib/auth";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { readBoundedJsonObject } from "@/lib/body-limit";
 import { requestStop } from "@/ext/agent-runs";
@@ -14,22 +14,8 @@ import { requestStop } from "@/ext/agent-runs";
 const bodySchema = z.object({ runId: z.string().min(1).max(200) }).strict();
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  let user;
-  try {
-    user = await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const user = await guardMutation(req, () => requireAuth("admin"));
+  if (user instanceof Response) return user;
 
   if (await hitRateLimit(user.id, { namespace: "agent-stop", limit: 30, windowMs: 60_000 })) {
     return Response.json({ error: "rate_limited" }, { status: 429 });

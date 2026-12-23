@@ -1,6 +1,6 @@
+import { guardMutation } from "@/lib/api-guard";
 import { z } from "zod";
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { requireAuth } from "@/lib/auth";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { readBoundedJsonObject } from "@/lib/body-limit";
 import type {
@@ -146,22 +146,8 @@ function toChatBlock(block: ParsedBlock): AiChatContentBlock {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  let user;
-  try {
-    user = await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const user = await guardMutation(req, () => requireAuth("admin"));
+  if (user instanceof Response) return user;
 
   // ai-generate 是 10/分鐘;對話是一來一往的互動,額度稍高才不會在正常使用中撞牆。
   // 每一次呼叫最多會打 8 次上游,所以這個數字同時是成本上限(30 × 8)。一件長工作由面板

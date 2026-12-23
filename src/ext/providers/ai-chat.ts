@@ -8,6 +8,7 @@ import {
   safeJsonParse,
   truncate,
   withTimeout,
+  upstreamError,
 } from "./ai-shared";
 
 // ai:generate v1.2 —— tool calling(docs/spec-admin-agent.md §3)。
@@ -510,15 +511,7 @@ export async function chatOpenAi(
     });
 
     if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as {
-        error?: { message?: string };
-      } | null;
-      return {
-        ok: false,
-        error: truncate(
-          `openai ${res.status}${body?.error?.message ? `: ${body.error.message}` : ""}`,
-        ),
-      };
+      return { ok: false, error: await upstreamError("openai", res) };
     }
 
     const body = (await res.json().catch(() => null)) as {
@@ -715,15 +708,7 @@ export async function chatAnthropic(
     });
 
     if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as {
-        error?: { message?: string };
-      } | null;
-      return {
-        ok: false,
-        error: truncate(
-          `anthropic ${res.status}${body?.error?.message ? `: ${body.error.message}` : ""}`,
-        ),
-      };
+      return { ok: false, error: await upstreamError("anthropic", res) };
     }
 
     const body = (await res.json().catch(() => null)) as {

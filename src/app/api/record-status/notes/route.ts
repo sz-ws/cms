@@ -1,7 +1,6 @@
+import { guard, refuseCrossOrigin } from "@/lib/api-guard";
 import { z } from "zod";
-import { authErrorResponse } from "@/lib/auth";
 import { requireExtensionAccess } from "@/lib/access-api";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
 import { readBoundedJsonObject } from "@/lib/body-limit";
 import {
   getStatusNotes,
@@ -33,14 +32,8 @@ async function declaredSets(): Promise<Map<string, Set<string>>> {
 
 // 1.50.0:狀態組 `<extId>:<setId>` —— 自訂角色看那個 extension 任一頁的權限(讀要檢視、
 // 寫要編輯);預設角色照舊只有管理者(lib/access-api.ts)。
-async function admin(set: string, needed: "view" | "edit"): Promise<{ id: string } | Response> {
-  try {
-    return await requireExtensionAccess(set.split(":", 1)[0] ?? "", needed);
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+function admin(set: string, needed: "view" | "edit"): Promise<{ id: string } | Response> {
+  return guard(() => requireExtensionAccess(set.split(":", 1)[0] ?? "", needed));
 }
 
 const unknownSet = () => Response.json({ error: "unknown_status_set" }, { status: 404 });
@@ -71,13 +64,8 @@ const bodySchema = z
   .strict();
 
 export async function PUT(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const refused = refuseCrossOrigin(req);
+  if (refused) return refused;
   // 1.50.0:要看的是哪個 extension 的狀態組,所以先讀 body(4KB 上限)再驗權限;
   // 驗權限仍在載入 extension runtime 之前。
   const raw = await readBoundedJsonObject(req, 4096, "record-status-notes");

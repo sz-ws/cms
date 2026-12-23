@@ -1,4 +1,5 @@
-import { authErrorResponse, isFullAdmin, requireAuth } from "@/lib/auth";
+import { guard } from "@/lib/api-guard";
+import { isFullAdmin, requireAuth } from "@/lib/auth";
 import { previewPath } from "@/lib/preview";
 
 // 草稿預覽列(ext/dx/views/PreviewBar.tsx)問的:網站上這一頁在後台的編輯頁,與能不能請小幫手處理。
@@ -14,14 +15,8 @@ const reply = (body: { edit: string | null; agent: boolean; draft: boolean }): R
   Response.json(body, { headers: { "cache-control": "private, no-store" } });
 
 export async function GET(req: Request): Promise<Response> {
-  let user;
-  try {
-    user = await requireAuth("editor");
-  } catch (e) {
-    const res = authErrorResponse(e);
-    if (res) return res;
-    throw e;
-  }
+  const user = await guard(() => requireAuth("editor"));
+  if (user instanceof Response) return user;
   const path = previewPath(new URL(req.url).searchParams.get("path"));
   if (path === null) return Response.json({ error: "invalid_path" }, { status: 400 });
 

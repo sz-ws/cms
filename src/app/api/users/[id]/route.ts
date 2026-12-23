@@ -1,15 +1,14 @@
+import { guardMutation } from "@/lib/api-guard";
 import { and, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { sessions, users } from "@/lib/schema";
 import {
   requireAuth,
-  authErrorResponse,
   currentSessionId,
   hashPassword,
   type SessionUser,
 } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
 import { staffRoleExists } from "@/lib/staff-roles";
 import { publicContentChanged } from "@/lib/public-cache";
 
@@ -37,22 +36,8 @@ export async function PATCH(
   req: Request,
   ctx: { params: Promise<{ id: string }> },
 ): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  let self;
-  try {
-    self = await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const self = await guardMutation(req, () => requireAuth("admin"));
+  if (self instanceof Response) return self;
 
   let parsed: z.infer<typeof patchSchema>;
   try {
@@ -136,22 +121,8 @@ export async function DELETE(
   req: Request,
   ctx: { params: Promise<{ id: string }> },
 ): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  let self;
-  try {
-    self = await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const self = await guardMutation(req, () => requireAuth("admin"));
+  if (self instanceof Response) return self;
 
   const { id } = await ctx.params;
   if (id === self.id) {

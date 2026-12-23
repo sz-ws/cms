@@ -1,6 +1,6 @@
+import { guardMutation } from "@/lib/api-guard";
 import { z } from "zod";
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { requireAuth } from "@/lib/auth";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { readBoundedJsonObject } from "@/lib/body-limit";
 
@@ -42,22 +42,8 @@ const bodySchema = z
   .strict();
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  let user;
-  try {
-    user = await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const user = await guardMutation(req, () => requireAuth("admin"));
+  if (user instanceof Response) return user;
 
   // 一組最多分三次做完,再加上等別的請求時的重問。沒有上限的執行端點等於把「按錯一個
   // 迴圈」的代價交給 D1。

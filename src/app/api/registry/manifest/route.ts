@@ -1,4 +1,5 @@
-import { requireAuth, authErrorResponse } from "@/lib/auth";
+import { guard } from "@/lib/api-guard";
+import { requireAuth } from "@/lib/auth";
 import { REGISTRY_VERSION_RE } from "@/lib/registry-versions";
 import { hitRateLimit } from "@/lib/rate-limit";
 import {
@@ -26,14 +27,8 @@ import { eq } from "drizzle-orm";
 // 付費插件:registry 回 402 → 402 not_entitled(+ 消毒過的 message);401 / 403 →
 // 502 source_key_invalid。其他失敗照舊 502 manifest_fetch_failed。
 export async function GET(req: Request): Promise<Response> {
-  let user;
-  try {
-    user = await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const user = await guard(() => requireAuth("admin"));
+  if (user instanceof Response) return user;
 
   // admin-only 唯讀 preview,但仍會對外 fetch 一次 manifest —— 比照 install
   // route 的量級掛個溫和上限(60/min per user)。

@@ -1,6 +1,5 @@
-import { authErrorResponse } from "@/lib/auth";
+import { guardMutation } from "@/lib/api-guard";
 import { requireMediaAccess } from "@/lib/access-api";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
 import { cleanStoredFiles, countStoredFiles } from "@/lib/storage";
 
 // 媒體庫的「拿掉舊照片的拍攝地點」。POST { cursor: string | null } 做一批,回
@@ -10,14 +9,8 @@ import { cleanStoredFiles, countStoredFiles } from "@/lib/storage";
 // 有幾千張圖的網站會多寫幾百次。只有能管理媒體庫的人叫得到。
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-    await requireMediaAccess("manage");
-  } catch (e) {
-    const res = originErrorResponse(e) ?? authErrorResponse(e);
-    if (res) return res;
-    throw e;
-  }
+  const admitted = await guardMutation(req, () => requireMediaAccess("manage"));
+  if (admitted instanceof Response) return admitted;
   const body: unknown = await req.json().catch(() => null);
   const raw = typeof body === "object" && body !== null ? (body as { cursor?: unknown }).cursor : null;
   const cursor = typeof raw === "string" && raw.length <= 2000 ? raw : null;

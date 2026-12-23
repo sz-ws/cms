@@ -1,5 +1,5 @@
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { guardMutation } from "@/lib/api-guard";
+import { requireAuth } from "@/lib/auth";
 import { revokeApiToken } from "@/lib/api-token";
 
 // DELETE /api/tokens/[id]:撤銷 token。admin + Origin 檢查(cookie session mutation)。
@@ -8,21 +8,8 @@ export async function DELETE(
   req: Request,
   ctx: { params: Promise<{ id: string }> },
 ): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  try {
-    await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const admitted = await guardMutation(req, () => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
 
   const { id } = await ctx.params;
   await revokeApiToken(id);

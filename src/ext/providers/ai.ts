@@ -10,6 +10,7 @@ import {
   resolveMaxTokens,
   safeJsonParse,
   truncate,
+  upstreamError,
   withDeadline,
   withTimeout,
   type AiMode,
@@ -256,15 +257,7 @@ export class CoreAiProvider implements AiProvider {
 
       if (!res.ok) {
         // OpenAI 錯誤體:{ error: { message, type, ... } }。絕不把 apiKey 拼入。
-        const body = (await res.json().catch(() => null)) as {
-          error?: { message?: string };
-        } | null;
-        return {
-          ok: false,
-          error: truncate(
-            `openai ${res.status}${body?.error?.message ? `: ${body.error.message}` : ""}`,
-          ),
-        };
+        return { ok: false, error: await upstreamError("openai", res) };
       }
 
       const body = (await res.json().catch(() => null)) as {
@@ -330,15 +323,7 @@ export class CoreAiProvider implements AiProvider {
       });
 
       if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as {
-          error?: { message?: string };
-        } | null;
-        yield {
-          type: "error",
-          error: truncate(
-            `openai ${res.status}${body?.error?.message ? `: ${body.error.message}` : ""}`,
-          ),
-        };
+        yield { type: "error", error: await upstreamError("openai", res) };
         return;
       }
       if (!res.body) {
@@ -421,15 +406,7 @@ export class CoreAiProvider implements AiProvider {
 
       if (!res.ok) {
         // Anthropic 錯誤體:{ type: "error", error: { type, message } }。
-        const body = (await res.json().catch(() => null)) as {
-          error?: { message?: string };
-        } | null;
-        return {
-          ok: false,
-          error: truncate(
-            `anthropic ${res.status}${body?.error?.message ? `: ${body.error.message}` : ""}`,
-          ),
-        };
+        return { ok: false, error: await upstreamError("anthropic", res) };
       }
 
       const body = (await res.json().catch(() => null)) as {
@@ -510,15 +487,7 @@ export class CoreAiProvider implements AiProvider {
       });
 
       if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as {
-          error?: { message?: string };
-        } | null;
-        yield {
-          type: "error",
-          error: truncate(
-            `anthropic ${res.status}${body?.error?.message ? `: ${body.error.message}` : ""}`,
-          ),
-        };
+        yield { type: "error", error: await upstreamError("anthropic", res) };
         return;
       }
       if (!res.body) {

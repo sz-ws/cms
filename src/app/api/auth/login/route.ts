@@ -1,3 +1,4 @@
+import { refuseCrossOrigin } from "@/lib/api-guard";
 import { cookies } from "next/headers";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -10,7 +11,6 @@ import {
   verifyPassword,
   setSessionCookies,
 } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
 import { settleLoginSuccess, takeLoginAttempt } from "@/lib/rate-limit";
 import { readBoundedJsonObject } from "@/lib/body-limit";
 import { fireSignedIn } from "@/lib/signed-in";
@@ -30,13 +30,8 @@ function clientIp(req: Request): string {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const refused = refuseCrossOrigin(req);
+  if (refused) return refused;
 
   let parsed: z.infer<typeof bodySchema>;
   try {

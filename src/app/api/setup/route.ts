@@ -1,3 +1,4 @@
+import { refuseCrossOrigin } from "@/lib/api-guard";
 import { cookies } from "next/headers";
 import { nanoid } from "nanoid";
 import { z } from "zod";
@@ -9,11 +10,7 @@ import {
 } from "@/lib/auth";
 import { setSettings } from "@/lib/settings";
 import { publicContentChanged } from "@/lib/public-cache";
-import {
-  assertSameOrigin,
-  originErrorResponse,
-  timingSafeEqualString,
-} from "@/lib/security";
+import { timingSafeEqualString } from "@/lib/security";
 import { readBoundedJsonObject } from "@/lib/body-limit";
 import { hitRateLimit } from "@/lib/rate-limit";
 
@@ -58,13 +55,8 @@ function clientIp(req: Request): string {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const refused = refuseCrossOrigin(req);
+  if (refused) return refused;
 
   // 在做任何事之前先限流。setup 是未驗證入口,而下面每一關都比上一關貴。
   if (

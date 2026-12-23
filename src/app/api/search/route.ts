@@ -1,4 +1,5 @@
-import { requireAuth, authErrorResponse, getSessionAccess } from "@/lib/auth";
+import { guard } from "@/lib/api-guard";
+import { requireAuth, getSessionAccess } from "@/lib/auth";
 import { atLeast, levelOf, type AccessMap } from "@/ext/admin-access";
 import { hitRateLimit } from "@/lib/rate-limit";
 import {
@@ -27,14 +28,9 @@ const RATE_LIMIT = 60; // 每窗口最多次數
 const RATE_WINDOW_MS = 60_000; // 1 分鐘
 
 export async function GET(req: Request): Promise<Response> {
-  let user;
-  try {
-    user = await requireAuth(); // 任何已登入角色
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  // 任何已登入角色
+  const user = await guard(() => requireAuth());
+  if (user instanceof Response) return user;
 
   const limited = await hitRateLimit(user.id, {
     namespace: "search",

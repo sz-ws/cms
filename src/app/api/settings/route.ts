@@ -1,6 +1,6 @@
+import { guardMutation } from "@/lib/api-guard";
 import { z } from "zod";
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { requireAuth } from "@/lib/auth";
 import {
   allowedSettingFields,
   allowedSettingKeys,
@@ -16,21 +16,8 @@ const bodySchema = z.object({
 
 // 05 §4:PUT /api/settings。requireAuth("admin") → zod → key 白名單 → setSettings。
 export async function PUT(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  try {
-    await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const admitted = await guardMutation(req, () => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
 
   let parsed: z.infer<typeof bodySchema>;
   try {

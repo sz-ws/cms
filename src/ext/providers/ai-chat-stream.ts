@@ -4,6 +4,7 @@ import {
   parseSseStream,
   safeJsonParse,
   truncate,
+  upstreamError,
 } from "./ai-shared";
 import {
   abortReason,
@@ -147,18 +148,7 @@ export async function* chatOpenAiStream(
     }
 
     if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as {
-        error?: { message?: string };
-      } | null;
-      yield {
-        type: "result",
-        result: {
-          ok: false,
-          error: truncate(
-            `openai ${res.status}${body?.error?.message ? `: ${body.error.message}` : ""}`,
-          ),
-        },
-      };
+      yield { type: "result", result: { ok: false, error: await upstreamError("openai", res) } };
       return;
     }
     if (!res.body) {
@@ -329,18 +319,7 @@ export async function* chatAnthropicStream(
     });
 
     if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as {
-        error?: { message?: string };
-      } | null;
-      yield {
-        type: "result",
-        result: {
-          ok: false,
-          error: truncate(
-            `anthropic ${res.status}${body?.error?.message ? `: ${body.error.message}` : ""}`,
-          ),
-        },
-      };
+      yield { type: "result", result: { ok: false, error: await upstreamError("anthropic", res) } };
       return;
     }
     if (!res.body) {
@@ -353,7 +332,7 @@ export async function* chatAnthropicStream(
 
     const blocks = new Map<number, AnthropicBlockAcc>();
     let stopReason: string | undefined;
-    let upstreamError: string | null = null;
+    let streamError: string | null = null;
     let stopped = false;
     let usage: AiChatUsage | undefined;
 
@@ -369,7 +348,7 @@ export async function* chatAnthropicStream(
         break;
       }
       if (kind === "error") {
-        upstreamError = truncate(
+        streamError = truncate(
           `anthropic${data?.error?.message ? `: ${data.error.message}` : ""}`,
         );
         break;
@@ -446,8 +425,8 @@ export async function* chatAnthropicStream(
       // 起有事要做 —— 它帶 input_tokens,已在上面攔下。)
     }
 
-    if (upstreamError) {
-      yield { type: "result", result: { ok: false, error: upstreamError } };
+    if (streamError) {
+      yield { type: "result", result: { ok: false, error: streamError } };
       return;
     }
     if (!stopped && blocks.size === 0) {

@@ -1,5 +1,5 @@
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { guardMutation } from "@/lib/api-guard";
+import { requireAuth } from "@/lib/auth";
 import { readBoundedJsonObject } from "@/lib/body-limit";
 import {
   StaffRoleError,
@@ -14,21 +14,8 @@ import {
 const MAX_BODY_BYTES = 64_000;
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  try {
-    await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const admitted = await guardMutation(req, () => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
 
   const body = await readBoundedJsonObject(req, MAX_BODY_BYTES, "roles");
   if (!body.ok) {

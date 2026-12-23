@@ -1,6 +1,6 @@
+import { guardMutation } from "@/lib/api-guard";
 import { z } from "zod";
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { requireAuth } from "@/lib/auth";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { readBoundedJsonObject } from "@/lib/body-limit";
 import {
@@ -45,24 +45,6 @@ const bodySchema = z
 
 type Body = z.infer<typeof bodySchema>;
 
-async function guard(req: Request): Promise<{ userId: string; name: string; email: string } | Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-  try {
-    const user = await requireAuth("admin");
-    return { userId: user.id, name: user.name, email: user.email };
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-}
-
 async function readBody(req: Request): Promise<Body | Response> {
   const raw = await readBoundedJsonObject(req, MAX_BODY_BYTES, "registry-request");
   if (!raw.ok) {
@@ -99,10 +81,10 @@ function toResponse(reply: AccessRequestReply): Response {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  const who = await guard(req);
-  if (who instanceof Response) return who;
+  const user = await guardMutation(req, () => requireAuth("admin"));
+  if (user instanceof Response) return user;
 
-  if (await hitRateLimit(who.userId, { namespace: "registry-request", limit: 5, windowMs: 60_000 })) {
+  if (await hitRateLimit(user.id, { namespace: "registry-request", limit: 5, windowMs: 60_000 })) {
     return Response.json({ error: "rate_limited" }, { status: 429 });
   }
 
@@ -125,7 +107,7 @@ export async function POST(req: Request): Promise<Response> {
     const reply = await sendAccessRequest(body.source, {
       extension: body.extension,
       ...(note ? { note } : {}),
-      ...(body.contact ? { contact: { name: who.name, email: who.email } } : {}),
+      ...(body.contact ? { contact: { name: user.name, email: user.email } } : {}),
     });
     return toResponse(reply);
   } catch (e) {

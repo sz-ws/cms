@@ -1,5 +1,5 @@
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { guardMutation } from "@/lib/api-guard";
+import { requireAuth } from "@/lib/auth";
 import { getDB, getEnv, getStorage } from "@/lib/cf";
 import { getExtRuntime } from "@/ext/loader";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
@@ -56,21 +56,8 @@ function filename(type: string | null, timeZone: string): string {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  try {
-    await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const admitted = await guardMutation(req, () => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
 
   const url = new URL(req.url);
   const type = param(url, "type", TYPE_RE);

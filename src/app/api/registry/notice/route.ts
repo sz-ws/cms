@@ -1,7 +1,7 @@
+import { refuseCrossOrigin } from "@/lib/api-guard";
 import { z } from "zod";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { requireAuth, authErrorResponse, isFullAdmin } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
 import {
   lookupNotice,
   markNoticeSeen,
@@ -60,13 +60,8 @@ export async function GET(): Promise<Response> {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const refused = refuseCrossOrigin(req);
+  if (refused) return refused;
   const userId = await fullAdminId();
   if (userId instanceof Response) return userId;
   if (userId === null) return Response.json({ error: "forbidden" }, { status: 403 });

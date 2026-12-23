@@ -1,6 +1,6 @@
 // 04 §5:Origin 檢查(CSRF 防線)。所有以 cookie session 認證的 mutation
-// (POST/PUT/PATCH/DELETE)route handler 開頭必須顯式呼叫 assertSameOrigin(req)。
-// 不放 middleware,保持可見性。
+// (POST/PUT/PATCH/DELETE)route handler 開頭必須顯式檢查:用 api-guard.ts 的 guardMutation
+// (還沒登入也能打的用 refuseCrossOrigin)。不放 middleware,保持可見性。
 
 export class OriginError extends Error {
   constructor() {

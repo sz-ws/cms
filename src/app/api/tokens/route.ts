@@ -1,6 +1,6 @@
+import { guard, guardMutation } from "@/lib/api-guard";
 import { z } from "zod";
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { requireAuth } from "@/lib/auth";
 import { createApiToken, listApiTokens } from "@/lib/api-token";
 
 // roadmap #1 §5:API Tokens admin CRUD。這些是 cookie session 的 admin 操作
@@ -9,13 +9,8 @@ import { createApiToken, listApiTokens } from "@/lib/api-token";
 
 // GET /api/tokens:列出 tokens(絕不含 raw / hash)。
 export async function GET(): Promise<Response> {
-  try {
-    await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const admitted = await guard(() => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
   const tokens = await listApiTokens();
   return Response.json({ tokens });
 }
@@ -24,21 +19,8 @@ const createSchema = z.object({ name: z.string().min(1).max(120) }).strict();
 
 // POST /api/tokens:建立 token。回應含 raw token —— 只此一次(之後永不可再看到)。
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  try {
-    await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const admitted = await guardMutation(req, () => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
 
   let parsed: z.infer<typeof createSchema>;
   try {

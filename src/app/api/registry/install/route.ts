@@ -1,7 +1,7 @@
+import { guardMutation } from "@/lib/api-guard";
 import { z } from "zod";
 import { REGISTRY_VERSION_RE } from "@/lib/registry-versions";
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { requireAuth } from "@/lib/auth";
 import { hitRateLimit } from "@/lib/rate-limit";
 import {
   assertKnownRegistrySource,
@@ -97,22 +97,8 @@ const bodySchema = z
   );
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  let user;
-  try {
-    user = await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const user = await guardMutation(req, () => requireAuth("admin"));
+  if (user instanceof Response) return user;
 
   // Phase E §4: rate limit installs by user (30/min) — this fetches an
   // external manifest per call, worth bounding even for an admin-only route.

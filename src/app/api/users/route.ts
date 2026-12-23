@@ -1,3 +1,4 @@
+import { guard, guardMutation } from "@/lib/api-guard";
 import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { z } from "zod";
@@ -5,23 +6,16 @@ import { db } from "@/lib/db";
 import { users } from "@/lib/schema";
 import {
   requireAuth,
-  authErrorResponse,
   hashPassword,
   type SessionUser,
 } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
 import { getExtRuntime } from "@/ext/loader";
 import { staffRoleExists } from "@/lib/staff-roles";
 
 // GET /api/users → { users: SessionUser[] }(不含 password_hash)。
 export async function GET(): Promise<Response> {
-  try {
-    await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const admitted = await guard(() => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
 
   const rows = await db()
     .select({
@@ -49,21 +43,8 @@ const createSchema = z.object({
 
 // POST /api/users → 建立(email 轉小寫、重複 409)→ doAction("user:created") → 201。
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  try {
-    await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const admitted = await guardMutation(req, () => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
 
   let parsed: z.infer<typeof createSchema>;
   try {
