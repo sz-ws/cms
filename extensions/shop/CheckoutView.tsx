@@ -36,6 +36,7 @@ import {
   needsSignIn,
   paymentDeadline,
   requestFor,
+  sendAsNew,
   type CheckoutDraft,
 } from "./checkout-request";
 import { FIELD, LABEL, PRIMARY_BTN } from "./checkout-styles";
@@ -109,7 +110,7 @@ const INLINE_LINK = "ml-1 underline underline-offset-4";
 
 type CheckoutReply =
   | { ok: true; orderNo: string; session: CheckoutSession; expiresAt?: unknown }
-  | { ok: false; error: string; field?: string; message?: string };
+  | { ok: false; error: string; field?: string; message?: string; orderNo?: string };
 
 /** 表單底下的錯誤;signIn = 旁邊放「登入」。 */
 type FormError = { text: string; signIn: boolean };
@@ -421,15 +422,26 @@ export function CheckoutView({
       const next = requestFor(request.current, draft, () => crypto.randomUUID());
       const replay = left.current && next === request.current;
       request.current = next;
+      // 送出之前先記下(商店自己的結帳):回覆沒收到、客人重新整理再送,伺服器認得是同一筆,不會變兩筆訂單。
+      if (!options.managedOrders) rememberLeftCheckout(next);
       let data = await send(next.id);
-      if (!data.ok && replay) {
-        // 上次去刷卡的那張訂單已經不能再付(取消了、過了付款期限、已經付款):當成新的一筆再送一次。
+      if (!data.ok && sendAsNew(data.error, { managed: options.managedOrders, replay })) {
+        // 上次那張訂單已經不能再付(取消了、過了付款期限…):當成新的一筆再送一次。
         left.current = false;
         forgetLeftCheckout();
         request.current = { fingerprint: next.fingerprint, id: crypto.randomUUID() };
+        if (!options.managedOrders) rememberLeftCheckout(request.current);
         data = await send(request.current.id);
       }
       if (!data.ok) {
+        if (data.error === "order_already_paid") {
+          // 說過一次之後忘掉那筆:客人再按一次送出,就是要再買一份。
+          request.current = null;
+          left.current = false;
+          forgetLeftCheckout();
+          setError({ text: `${data.orderNo ? `訂單編號 ${data.orderNo}：` : ""}${explainCheckoutError(data.error)}`, signIn: false });
+          return;
+        }
         if (data.error === "field_invalid" && data.field) rejectField(data.field, data.message);
         else failWith(data.error);
         return;

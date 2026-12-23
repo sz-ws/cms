@@ -15,18 +15,31 @@ export type {
   OrderLine,
   OrderAmounts,
   CommerceOrder,
+  PaymentIssue,
+  PaymentIssueKind,
 } from "./types";
 export {
   createOrder,
   getOrder,
   listOrders,
+  countOrders,
   countByStatus,
   setOrderNote,
   transitionOrder,
   markOrderPaid,
   parseOrderMeta,
 } from "./orders";
-export type { CommerceDb, CreateOrderInput, TransitionExtras } from "./orders";
+export type { CommerceDb, CreateOrderInput, OrderListOptions, TransitionExtras, TransitionOptions } from "./orders";
+// 錢和訂單對不上時:補做、記下、店家處理(payment-issues.ts 檔頭)。
+export {
+  countPaymentIssues,
+  createPaymentIssueHandler,
+  listPaymentIssues,
+  reconcilePayment,
+  resolvePaymentIssue,
+  sweepPayments,
+} from "./payment-issues";
+export type { PaymentIssueAction } from "./payment-issues";
 // 1.63.0:訂單管理插件的合約(commerce:orders)。ManagedCommerceProvider 是它的舊名(./managed,之後的主版本拿掉)。
 export {
   ORDERS_CAPABILITY,

@@ -72,6 +72,20 @@ export interface OrderAmounts {
   total: number;
 }
 
+/**
+ * 錢和訂單對不上、等店家處理的事:
+ *   cancelled = 訂單取消之後才收到付款(訂單維持已取消;店家重新成立它,或自己退款);
+ *   duplicate = 同一張訂單收到第二筆付款(要退還多收的);
+ *   unsettled = 收到付款,但訂單由沒有回應的插件接手,沒有改成已付款(core 不動它的訂單,只讓店家看得到)。
+ */
+export type PaymentIssueKind = "cancelled" | "duplicate" | "unsettled";
+
+export interface PaymentIssue {
+  kind: PaymentIssueKind;
+  /** 對不上的那幾筆付款(先到的在前)。 */
+  payments: { providerId: string; tradeNo: string | null; at: number }[];
+}
+
 /** 訂單列(ext_<id>_orders;欄位契約見 orders.ts 檔頭)。 */
 export interface CommerceOrder {
   orderNo: string;
@@ -102,6 +116,8 @@ export interface CommerceOrder {
   transferReportedAt: number | null;
   /** 1.63.0:結帳欄位的值({ "<providerId>.<key>": 值 };沒有是 {})。 */
   meta: Record<string, string>;
+  /** 錢和訂單對不上、還沒處理的事;沒有(或表還沒有這一欄)是 null。 */
+  paymentIssue?: PaymentIssue | null;
   /** 最近一次狀態動作的附註(核帳紀錄等)。 */
   note: string | null;
   createdAt: number;

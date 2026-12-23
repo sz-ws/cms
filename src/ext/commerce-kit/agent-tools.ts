@@ -56,6 +56,8 @@ export interface CommerceAgentToolsOptions {
    * 那是最難查的一種。
    */
   transferProviderKey?: string;
+  /** 優惠碼表:取消訂單時還回用量(同後台的取消)。 */
+  promoTable?: string;
 }
 
 /** 訂單編號:結帳產生的是 `SO<base36>`,但允許自訂產生器用連字號/底線。 */
@@ -184,7 +186,7 @@ export function createCommerceAgentTools(
     table,
     resolveTransferProvider: resolveTransferProviderId,
   });
-  const statusHandler = createOrderStatusHandler({ table });
+  const statusHandler = createOrderStatusHandler({ table, promoTable: opts.promoTable });
 
   return [
     defineAgentTool({

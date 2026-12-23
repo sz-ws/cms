@@ -21,6 +21,7 @@ const ERROR_HINT: Record<string, string> = {
   rate_limited: "嘗試次數過多，請稍後再試。",
   unauthorized: "請先登入會員再結帳。",
   checkout_paused: "目前暫停結帳，請稍後再試。",
+  order_already_paid: "這份購物車的訂單已經付款，不用再付一次。要再買一份，請再按一次送出。",
 };
 
 export const PROMO_REASON: Record<string, string> = {
@@ -132,4 +133,17 @@ export function requestFor(
 ): { fingerprint: string; id: string } {
   const fingerprint = JSON.stringify(checkoutBody(draft, ""));
   return previous?.fingerprint === fingerprint ? previous : { fingerprint, id: newId() };
+}
+
+/**
+ * 伺服器沒有接受這次送出時,要不要換一個新的 requestId 再送一次(= 當成新的一筆訂單)。
+ *
+ * 商店自己的結帳說得出原因:request_used(編號被不同的內容用過)、order_closed(那筆訂單取消或退款了)才換。
+ * 太頻繁、付款方式暫時不能用這類一時的錯誤留著原本的編號:那筆訂單可能已經成立,換了就變兩筆。已經付過
+ * (order_already_paid)也不換,先告訴客人;他再按一次才是新的一筆。
+ *
+ * 訂單管理插件接手時照舊:重送上次去付款的那一筆(replay)被拒絕,不管原因都當成新的一筆。
+ */
+export function sendAsNew(error: string, { managed, replay }: { managed: boolean; replay: boolean }): boolean {
+  return managed ? replay : error === "request_used" || error === "order_closed";
 }
