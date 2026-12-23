@@ -87,7 +87,8 @@
     and `core.media.set_alt` (write, up to 20 pictures).
   - `agent-guide.ts` (1.60.0): the guide for AI — orientation plus recipes built from what is
     enabled, each extension's `agentGuide`, then the owner's `core.ai.notes`. Appended to the
-    assistant's system prompt and sent as MCP `initialize` instructions.
+    assistant's system prompt and sent as MCP `initialize` instructions. The assistant's changes wait on a review
+    card and a connection's run at once, so the recipes differ (`reviewCard`).
   - `agent-skills.ts`: skills — a job written down for the assistant (`{ id, title, when, instructions }`).
     Sources: `Extension.agentSkills`, the same field in a declarative manifest (coreApi `^2.3.0`),
     `registerAgentSkills(extId, …)` for a code layer on a declarative plugin (the built-in blog's), and the

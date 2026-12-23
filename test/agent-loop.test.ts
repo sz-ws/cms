@@ -806,6 +806,14 @@ describe("system prompt(spec §4.5 五段)", () => {
     expect(prompt).toContain("core.content.search");
   });
 
+  it("說的跟工具真的會做的一樣:list 帶得出欄位的值、篩得了欄位;今天是哪一天看附註", () => {
+    const prompt = promptInput();
+    expect(prompt).not.toContain("return summaries only");
+    expect(prompt).toContain("`filters`");
+    expect(prompt).toContain("Name the `fields` you need");
+    expect(prompt).toContain("[now]");
+  });
+
   it("兩種工作方式只寫人選的那一種;草稿模式也說清楚哪些仍要核可", () => {
     expect(promptInput()).not.toContain('`status: "done"`');
     const draft = promptInput({ mode: "draft" });

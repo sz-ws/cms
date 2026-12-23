@@ -60,6 +60,8 @@ export interface AgentGuideInput {
   skills?: readonly Pick<ResolvedSkill, "ref" | "title" | "when">[];
   /** 站長的說明(已經過 normalizeAiNotes)。 */
   ownerNotes: string;
+  /** 修改會先放上核可卡(後台助理)。AI 連線的修改叫了就做,步驟因此不同。 */
+  reviewCard?: boolean;
   /** tool 名的寫法。MCP 傳 toWireToolName(App 那邊看到的是破折號版);省略 = 點分正名。 */
   toolName?: (name: string) => string;
 }
@@ -95,6 +97,7 @@ interface GuideContext {
   tool: (name: string) => string;
   types: ReadonlyMap<string, AgentGuideContentType>;
   extraFields: ExtraFieldsSetting;
+  reviewCard: boolean;
 }
 
 function contentTool(typeKey: string, verb: string): string {
@@ -321,11 +324,17 @@ function productRecipe(ctx: GuideContext, toolNames: readonly string[], extensio
   const stock = stockStep(ctx, toolNames, extensions);
   if (stock) steps.push(stock);
   steps.push(
-    pick(
-      locale,
-      `Publish: once the user agrees, ${tool(contentTool(product.typeKey, "update"))} { id, status: "published" }.`,
-      `上架:使用者同意後,${tool(contentTool(product.typeKey, "update"))} { id, status: "published" }。`,
-    ),
+    ctx.reviewCard
+      ? pick(
+          locale,
+          `Publish: when the user asked for it live, pass status: "published" when you create it; the review card asks for their approval. Later, use ${tool(contentTool(product.typeKey, "update"))} { id, status: "published" }.`,
+          `上架:使用者要直接上架時,建立的那一步就帶 status: "published",核可卡會請他確認。之後才要上架的用 ${tool(contentTool(product.typeKey, "update"))} { id, status: "published" }。`,
+        )
+      : pick(
+          locale,
+          `Publish: once the user agrees, ${tool(contentTool(product.typeKey, "update"))} { id, status: "published" }.`,
+          `上架:使用者同意後,${tool(contentTool(product.typeKey, "update"))} { id, status: "published" }。`,
+        ),
     pick(
       locale,
       `Check: read it back with ${tool(contentTool(product.typeKey, "get"))} and confirm the name, price, image, category and status. Its public page is /products/<slug>.`,
@@ -485,6 +494,7 @@ export function buildAgentGuide(input: AgentGuideInput): string {
     tool: format,
     types: new Map(input.contentTypes.map((type) => [type.typeKey, type])),
     extraFields: input.extraFields,
+    reviewCard: input.reviewCard ?? false,
   };
   const recipes = [
     productRecipe(ctx, input.toolNames, input.extensions),
@@ -500,8 +510,12 @@ export function buildAgentGuide(input: AgentGuideInput): string {
       pick(input.locale, "## How to do common jobs", "## 常見工作怎麼做"),
       pick(
         input.locale,
-        "Each change below is one tool call. Do them in order and check each result before the next.",
-        "下面每一個修改都是一次工具呼叫。照順序做,每一步看過結果再做下一步。",
+        ctx.reviewCard
+          ? "Each change below is one tool call. When its result says `staged`, nothing exists yet: call core.changes.review before a step that needs its id or key."
+          : "Each change below is one tool call. Do them in order and check each result before the next.",
+        ctx.reviewCard
+          ? "下面每一個修改都是一次工具呼叫。結果寫 `staged` 時,東西還不存在:下一步要用到它的 id 或 key,就先呼叫 core.changes.review。"
+          : "下面每一個修改都是一次工具呼叫。照順序做,每一步看過結果再做下一步。",
       ),
       ...recipes.flatMap((recipe) => ["", ...recipe]),
     ]);
@@ -526,6 +540,7 @@ export interface LoadAgentGuideOptions {
   locale: Locale;
   toolNames: readonly string[];
   toolName?: (name: string) => string;
+  reviewCard?: boolean;
   /** 呼叫端已經取好的 runtime / 型別(agent-prompt 本來就要讀),省一次。 */
   runtime?: Pick<ExtRuntime, "enabled">;
   contentTypes?: readonly AgentGuideContentType[];
@@ -567,6 +582,7 @@ export async function loadAgentGuide(options: LoadAgentGuideOptions): Promise<st
     extraFields,
     skills,
     ownerNotes: normalizeAiNotes(notes),
+    reviewCard: options.reviewCard,
     ...(options.toolName ? { toolName: options.toolName } : {}),
   });
 }
