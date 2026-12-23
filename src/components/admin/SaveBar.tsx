@@ -37,7 +37,7 @@ export function SaveBar({
     >
       <div
         className={cn(
-          "w-full max-w-4xl rounded-[calc(20px*var(--admin-radius-scale,1))] bg-surface/65 p-1.5 shadow-[var(--admin-shadow-panel,0_0_0_1px_rgba(0,0,0,0.05),0_16px_48px_-12px_rgba(30,20,50,0.18))] backdrop-blur-md",
+          "w-full max-w-3xl rounded-[calc(20px*var(--admin-radius-scale,1))] bg-surface/65 p-1.5 shadow-[var(--admin-shadow-panel,0_0_0_1px_rgba(0,0,0,0.05),0_16px_48px_-12px_rgba(30,20,50,0.18))] backdrop-blur-md",
           visible && "pointer-events-auto",
         )}
       >

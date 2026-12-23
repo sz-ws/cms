@@ -54,6 +54,7 @@ const PROBLEMS: Record<SettingValueErrorCode, string> = {
   not_plain_text: "must be one line of plain text without HTML",
   invalid_link: "must be a page on this site such as /products, or an https:// address",
   invalid_date: "must be a date like 2026-01-31",
+  invalid_origin: "must be a full site address such as https://example.com, without a page path",
   not_serializable: "is not valid",
 };
 

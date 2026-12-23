@@ -5,6 +5,7 @@ import {
   validateSettingEntries,
   validateSettingValue,
 } from "../src/lib/setting-validation";
+import { CORE_SETTINGS } from "../src/lib/settings";
 import { defineExtension } from "../src/ext/types";
 
 describe("setting value validation", () => {
@@ -32,6 +33,23 @@ describe("setting value validation", () => {
     };
     expect(validateSettingValue(field, "safe")).toBeNull();
     expect(validateSettingValue(field, "unknown")).toBe("invalid_option");
+  });
+
+  it("accepts a site address only when links can be built on it", () => {
+    const check = (value: string) => validateSettingValue({ key: "core.siteUrl", type: "text", format: "origin" }, value);
+    for (const ok of ["", "https://bakery.example", " https://bakery.example/ ", "http://localhost:4206", "https://麵包.tw"]) {
+      expect(check(ok), ok).toBeNull();
+    }
+    for (const bad of ["bakery.example", "www.bakery.example/", "//bakery.example", "ftp://bakery.example", "https://", "https://bakery.example/shop", "https://bakery.example?x=1", "https://bakery.example#a", "https://me:pw@bakery.example", "https://bak ery.example"]) {
+      expect(check(bad), bad).toBe("invalid_origin");
+    }
+  });
+
+  it("checks both of the site's own addresses that way", () => {
+    for (const key of ["core.siteUrl", "core.shareUrl"]) {
+      const field = CORE_SETTINGS.find((f) => f.key === key)!;
+      expect(validateSettingValue(field, "bakery.example"), key).toBe("invalid_origin");
+    }
   });
 
   it("keeps textarea JSON compatibility", () => {

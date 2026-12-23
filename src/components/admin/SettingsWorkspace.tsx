@@ -12,6 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useLeaveGuard } from "@/ext/dx/views/leave-guard";
 import { EmailDomainChips } from "./EmailDomainChips";
 import { ColorSwatchPicker } from "./ColorSwatchPicker";
 import { SettingUnitHint } from "./SettingUnitHint";
@@ -30,7 +31,6 @@ import {
   AI_CONNECT_ID,
   AI_SKILLS_ID,
   CORE_ADDON_ID,
-  DECLARATIVE_ID,
   EXTRA_FIELDS_ID,
   STYLE_ID,
   accountSettingsLink,
@@ -91,7 +91,6 @@ interface SettingsWorkspaceProps {
 type SettingsState = Record<string, string | boolean>;
 
 const STYLE_KEY = settingsItemKey("style", STYLE_ID);
-const DECLARATIVE_KEY = settingsItemKey("declarative", DECLARATIVE_ID);
 const AI_SKILLS_KEY = settingsItemKey("core", AI_SKILLS_ID);
 const AI_CONNECT_KEY = settingsItemKey("core", AI_CONNECT_ID);
 const EXTRA_FIELDS_KEY = settingsItemKey("core", EXTRA_FIELDS_ID);
@@ -182,6 +181,7 @@ function fieldErrorText(code: string, t: ReturnType<typeof useT>): string {
   if (code === "not_plain_text") return t("settingsWorkspace.fieldNotPlainText");
   if (code === "invalid_link") return t("settingsWorkspace.fieldInvalidLink");
   if (code === "invalid_date") return t("settingsWorkspace.fieldInvalidDate");
+  if (code === "invalid_origin") return t("settingsWorkspace.fieldInvalidOrigin");
   return t("settingsWorkspace.fieldInvalid");
 }
 
@@ -466,21 +466,6 @@ export function SettingsWorkspace({
     );
   }
 
-  function renderDeclarativePlaceholder() {
-    return (
-      <section id={sectionAnchorId(DECLARATIVE_ID)} className={SECTION_CARD}>
-        <div className="flex flex-col gap-1">
-          <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-ink/90">
-            {t("settingsWorkspace.declarative")}
-          </h3>
-          <p className="text-[12px] leading-relaxed text-ink/40">
-            {t("settingsWorkspace.declarativeDesc")}
-          </p>
-        </div>
-      </section>
-    );
-  }
-
   const router = useRouter();
   const hasStyle = Boolean(styleTab);
   const hasAiSkills = Boolean(aiSkillsNode);
@@ -520,7 +505,6 @@ export function SettingsWorkspace({
           style: hasStyle
             ? { title: t("settingsWorkspace.style"), keywords: t("settingsNav.styleKeywords") }
             : undefined,
-          declarative: { title: t("settingsWorkspace.declarative") },
         },
       }),
     [sections, locale, t, hasAiSkills, hasAiConnect, hasExtraFields, hasCoreAddon, hasStyle],
@@ -590,6 +574,7 @@ export function SettingsWorkspace({
   const [saved, setSaved] = useState(false);
   const [pending, setPending] = useState(false);
   const dirty = !sameState(state, baseline);
+  useLeaveGuard(dirty, t("extForm.admin.leaveConfirm"));
   const [showBar, setShowBar] = useState(false);
   // Show immediately (render-time "adjust state" — see UsersTable's
   // prevInitial pattern); only the delayed hide needs the effect, and that
@@ -763,7 +748,6 @@ export function SettingsWorkspace({
           {renderPanel(AI_CONNECT_KEY, AI_CONNECT_ID, aiConnectNode)}
           {renderPanel(EXTRA_FIELDS_KEY, EXTRA_FIELDS_ID, extraFieldsNode)}
           {renderPanel(CORE_ADDON_KEY, CORE_ADDON_ID, coreAddonNode)}
-          {selected?.key === DECLARATIVE_KEY && renderDeclarativePlaceholder()}
 
           <SaveBar visible={showBar} title={bar.title} note={bar.note} alert={Boolean(error)}>
             <button type="submit" disabled={pending || !dirty} className={SAVE_BUTTON_CLASS}>
