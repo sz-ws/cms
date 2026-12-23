@@ -358,6 +358,19 @@ describe("reindexAll", () => {
     expect(hits.map((h) => h.id)).toContain("b1");
     expect((await ftsCount())?.n).toBe(1);
   });
+
+  it("還原備份後先存了一篇,搜尋仍會補齊其他篇的索引", async () => {
+    // `cms restore` 還原出來的 content_fts 是空的。有人在第一次搜尋之前先存檔,
+    // 索引就只有那一篇 —— 「索引不是空的」不代表索引是完整的。
+    for (let i = 0; i < 45; i++) {
+      await insertContent(`old${i}`, "blog.post", "published", { title: `Restored entry ${i}` });
+    }
+    await insertContent("new", "blog.post", "published", { title: "Saved first" });
+    await indexContentEntry("new", "blog.post", "en", { title: "Saved first" });
+    expect((await searchContent("Restored", 50)).length).toBe(45);
+    // 已經在索引裡的那一篇不重複。
+    expect((await ftsCount())?.n).toBe(46);
+  });
 });
 
 // ---- API route ----

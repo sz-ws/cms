@@ -157,8 +157,14 @@ export async function removeContentIndex(id: string): Promise<void> {
   await db().run(sql`DELETE FROM content_fts WHERE content_id = ${id}`);
 }
 
-interface CountRow {
-  n: number;
+/** contents.data 欄 → 物件;壞掉的 JSON 當成空內容(照樣有一筆索引)。 */
+function parseEntryData(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 /** contents 全表 → 重建 content_fts(先清空)。匯出供未來 admin 手動 reindex 呼叫。 */
@@ -172,14 +178,7 @@ export async function reindexAll(): Promise<number> {
   }>(sql`SELECT id, type, locale, data FROM contents`);
   let indexed = 0;
   for (const row of rows) {
-    let parsed: Record<string, unknown> = {};
-    try {
-      const j = JSON.parse(row.data) as unknown;
-      if (j && typeof j === "object") parsed = j as Record<string, unknown>;
-    } catch {
-      parsed = {};
-    }
-    const { title, body } = extractSearchText(parsed);
+    const { title, body } = extractSearchText(parseEntryData(row.data));
     await db().run(
       sql`INSERT INTO content_fts (content_id, type_key, locale, title, body) VALUES (${row.id}, ${row.type}, ${row.locale}, ${segmentCjk(title)}, ${segmentCjk(body)})`,
     );
@@ -188,20 +187,36 @@ export async function reindexAll(): Promise<number> {
   return indexed;
 }
 
+// 一次搜尋最多補幾筆、每個 INSERT 帶幾筆。D1 一個語句最多 100 個參數(一筆 5 個),
+// Free plan 一個請求最多 50 個查詢;更大的站分幾次搜尋補完。
+const BACKFILL_MAX = 800;
+const BACKFILL_CHUNK = 20;
+
 /**
- * 惰性 backfill:FTS 表為空但 contents 非空時(例如剛套用 migration、尚未有任何寫入
- * 觸發過索引),重建一次。使得無需手動 reindex 步驟。
+ * 惰性 backfill:contents 有、content_fts 沒有的那幾筆,搜尋前補進索引。使得無需手動
+ * reindex 步驟 —— 剛套用 migration、剛還原備份(`cms restore` 只重建空的索引表)、或某次
+ * 寫入時索引失敗,都由這裡補回。
+ *
+ * 不能只看「索引是不是空的」:還原之後有人先存了一篇再搜尋,索引就有一筆,其他全部
+ * 永遠搜不到。
  */
 async function maybeBackfill(): Promise<void> {
-  const ftsRows = await db().all<CountRow>(
-    sql`SELECT count(*) AS n FROM content_fts`,
+  const missing = await db().all<{ id: string; type: string; locale: string; data: string }>(
+    sql`SELECT id, type, locale, data FROM contents WHERE id NOT IN (SELECT content_id FROM content_fts) LIMIT ${BACKFILL_MAX}`,
   );
-  if ((ftsRows[0]?.n ?? 0) > 0) return;
-  const contentRows = await db().all<CountRow>(
-    sql`SELECT count(*) AS n FROM contents`,
-  );
-  if ((contentRows[0]?.n ?? 0) === 0) return;
-  await reindexAll();
+  for (let i = 0; i < missing.length; i += BACKFILL_CHUNK) {
+    const chunk = missing.slice(i, i + BACKFILL_CHUNK);
+    const values = chunk.map((row) => {
+      const { title, body } = extractSearchText(parseEntryData(row.data));
+      return sql`(${row.id}, ${row.type}, ${row.locale}, ${segmentCjk(title)}, ${segmentCjk(body)})`;
+    });
+    // 寫入當下再確認一次還是缺的:同一時間正在存檔的那一篇可能剛補上自己的索引。
+    await db().run(sql`
+      INSERT INTO content_fts (content_id, type_key, locale, title, body)
+      SELECT column1, column2, column3, column4, column5 FROM (VALUES ${sql.join(values, sql`, `)})
+      WHERE column1 NOT IN (SELECT content_id FROM content_fts)
+    `);
+  }
 }
 
 // ---- 查詢 ----
