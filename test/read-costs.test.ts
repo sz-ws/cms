@@ -61,7 +61,9 @@ afterEach(() => vi.useRealTimers());
 describe("lists and entries", () => {
   it("entries by id are found by their id, not by reading the whole type", async () => {
     const { provider } = await isolate();
-    expect(await cost(async () => expect(await provider.getMany(POST, ["blog-7", "blog-8", "catalog-1"])).toHaveLength(2))).toBeLessThan(10);
+    // 一頁 API 帶的關聯大約這麼多;只有兩三個時,SQLite 自己就會用 id 找。
+    const ids = Array.from({ length: 60 }, (_, i) => `blog-${i * 7 + 20}`);
+    expect(await cost(async () => expect(await provider.getMany(POST, [...ids, "catalog-1"])).toHaveLength(60))).toBeLessThan(130);
   });
 
   it("a list page reads its own rows; the total is counted once", async () => {
