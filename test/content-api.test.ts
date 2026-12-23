@@ -371,11 +371,11 @@ describe("additional fields (data.extra)", () => {
       "blog.post": [{ key: "rank", label: "Rank", type: "number", public: false }],
     });
     // 預設排序是 updatedAt desc → [newer, older];照 rank asc 排會是 [older, newer]。
-    await insertAt("older", { title: "Older", extra: { rank: 1 } }, 1_000);
-    await insertAt("newer", { title: "Newer", extra: { rank: 2 } }, 2_000);
+    await insertAt("older", { title: "Older", category: { weight: 1 }, extra: { rank: 1 } }, 1_000);
+    await insertAt("newer", { title: "Newer", category: { weight: 2 }, extra: { rank: 2 } }, 2_000);
     const { raw } = await createApiToken("ok");
 
-    for (const sort of ["extra.rank:asc", '"extra".rank:asc', "extra:asc"]) {
+    for (const sort of ["extra.rank:asc", "extra:asc"]) {
       const res = await GET(
         makeReq(`/api/content/blog/post?sort=${encodeURIComponent(sort)}`, { token: raw }),
         params("blog", "post"),
@@ -383,6 +383,28 @@ describe("additional fields (data.extra)", () => {
       const body = (await res.json()) as { items: Array<{ slug: string }> };
       expect(body.items.map((item) => item.slug)).toEqual(["newer", "older"]);
     }
+
+    // JSON path 裡加引號、跳脫的寫法繞得過「開頭是不是 extra」的比對;一律當寫法不對。
+    for (const sort of ['"extra".rank:asc', '"\\u0065xtra".rank:asc', '"\\u0065xtra".rank:desc', '"', "title[", "title.", " title", ":asc"]) {
+      const res = await GET(
+        makeReq(`/api/content/blog/post?sort=${encodeURIComponent(sort)}`, { token: raw }),
+        params("blog", "post"),
+      );
+      expect([sort, res.status, await res.json()]).toEqual([sort, 400, { error: "invalid_sort" }]);
+    }
+
+    // 沒宣告的欄位忽略(同 filter.*);row 欄位與宣告欄位的子路徑可以排。
+    const order = async (sort: string) => {
+      const res = await GET(
+        makeReq(`/api/content/blog/post?sort=${encodeURIComponent(sort)}`, { token: raw }),
+        params("blog", "post"),
+      );
+      return ((await res.json()) as { items: Array<{ slug: string }> }).items.map((item) => item.slug);
+    };
+    expect(await order("undeclared:asc")).toEqual(["newer", "older"]);
+    expect(await order("createdAt:asc")).toEqual(["older", "newer"]);
+    expect(await order("updated:asc")).toEqual(["older", "newer"]);
+    expect(await order("category.weight:asc")).toEqual(["older", "newer"]);
 
     // 宣告欄位照舊可以排(title desc:Older 在前,跟預設順序相反)。
     const byTitle = await GET(
