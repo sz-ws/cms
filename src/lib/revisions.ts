@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "./db";
 import { contentRevisions, users } from "./schema";
 import { getSetting } from "./settings";
@@ -210,58 +210,71 @@ function parseSnapshot(raw: string): Record<string, unknown> {
   return {};
 }
 
+/** D1 一句最多 100 個參數。 */
+const PRUNE_CHUNK = 90;
+
+/** 修剪要看的那幾欄。 */
+interface PrunableRevision {
+  id: string;
+  slug: string | null;
+  status: string;
+  origin: string | null;
+}
+
 /**
- * 修剪:人的版本與 AI 的版本各留最新的 `keep` 筆,另外每個發佈過的 slug 留最新一筆(最多
- * REVISION_ADDRESS_CAP 個 slug,近的優先)。最新的一筆一定在自己那一組的前 `keep` 筆裡,
- * 所以「最新 = 目前的內容」不受影響。一句 SQL 做完,不把 id 一個個綁成參數(D1 一句最多 100 個)。
+ * 該修剪掉的版本(`rows` 由新到舊):人的版本與 AI 的版本各留最新的 `keep` 筆,另外每個發佈過的
+ * slug 留最新一筆(最多 REVISION_ADDRESS_CAP 個 slug,近的優先)。最新的一筆一定在自己那一組的前
+ * `keep` 筆裡,所以「最新 = 目前的內容」不受影響。
  */
+function revisionsToPrune(rows: readonly PrunableRevision[], keep: number): string[] {
+  let byPerson = 0;
+  let byAi = 0;
+  const addresses = new Set<string>();
+  const extra: string[] = [];
+  for (const row of rows) {
+    const nth = (row.origin ?? "person") === "person" ? ++byPerson : ++byAi;
+    // 由新到舊:第一次看到的 slug 就是那個網址最新的一筆。
+    const newAddress =
+      row.status === "published" && row.slug !== null && !addresses.has(row.slug) && addresses.size < REVISION_ADDRESS_CAP;
+    if (newAddress) addresses.add(row.slug!);
+    if (nth > keep && !newAddress) extra.push(row.id);
+  }
+  return extra;
+}
+
+function deleteRevisions(ids: readonly string[]) {
+  const conn = db();
+  return Array.from({ length: Math.ceil(ids.length / PRUNE_CHUNK) }, (_, i) =>
+    conn.delete(contentRevisions).where(inArray(contentRevisions.id, ids.slice(i * PRUNE_CHUNK, (i + 1) * PRUNE_CHUNK))),
+  );
+}
+
+/** 一個項目的全部版本,由新到舊,不含快照。筆數有上限(見 revisionsToPrune)。 */
+const revisionHistory = (contentId: string) =>
+  db()
+    .select({
+      id: contentRevisions.id,
+      actorId: contentRevisions.actorId,
+      status: contentRevisions.status,
+      slug: contentRevisions.slug,
+      reason: contentRevisions.reason,
+      origin: contentRevisions.origin,
+      createdAt: contentRevisions.createdAt,
+    })
+    .from(contentRevisions)
+    .where(eq(contentRevisions.contentId, contentId))
+    .orderBy(desc(contentRevisions.createdAt), desc(contentRevisions.id));
+
+/** 把一個項目的版本修剪到 `keep`(規則見 revisionsToPrune),回傳刪了幾筆。 */
 export async function pruneRevisions(
   contentId: string,
   keep: number,
 ): Promise<number> {
   if (keep <= 0) return 0;
-  const removed = await db().all<{ id: string }>(sql`
-    WITH ranked AS (
-      SELECT id, slug, status, created_at,
-        row_number() OVER (
-          PARTITION BY coalesce(origin, 'person') = 'person'
-          ORDER BY created_at DESC, id DESC
-        ) AS nth,
-        row_number() OVER (
-          PARTITION BY status, slug
-          ORDER BY created_at DESC, id DESC
-        ) AS nth_address
-      FROM content_revisions
-      WHERE content_id = ${contentId}
-    ),
-    addresses AS (
-      SELECT id FROM ranked
-      WHERE status = 'published' AND slug IS NOT NULL AND nth_address = 1
-      ORDER BY created_at DESC, id DESC
-      LIMIT ${REVISION_ADDRESS_CAP}
-    )
-    DELETE FROM content_revisions
-    WHERE content_id = ${contentId}
-      AND id NOT IN (SELECT id FROM ranked WHERE nth <= ${keep})
-      AND id NOT IN (SELECT id FROM addresses)
-    RETURNING id`);
-  return removed.length;
-}
-
-/** 這個項目有沒有一筆「發佈過、用這個 slug」的版本。 */
-async function hasPublishedAddress(contentId: string, slug: string): Promise<boolean> {
-  const rows = await db()
-    .select({ id: contentRevisions.id })
-    .from(contentRevisions)
-    .where(
-      and(
-        eq(contentRevisions.contentId, contentId),
-        eq(contentRevisions.slug, slug),
-        eq(contentRevisions.status, "published"),
-      ),
-    )
-    .limit(1);
-  return rows.length > 0;
+  const extra = revisionsToPrune(await revisionHistory(contentId), keep);
+  const [first, ...rest] = deleteRevisions(extra);
+  if (first) await db().batch([first, ...rest]);
+  return extra.length;
 }
 
 /**
@@ -283,28 +296,27 @@ export async function captureRevision(input: CaptureInput): Promise<CapturedRevi
     const payload = JSON.stringify(input.data);
     const { before } = input;
 
-    // create 是第一筆,沒有前一版可看。
-    const latest =
-      input.reason === "create"
-        ? undefined
-        : (
-            await db()
-              .select({
-                id: contentRevisions.id,
-                actorId: contentRevisions.actorId,
-                status: contentRevisions.status,
-                slug: contentRevisions.slug,
-                reason: contentRevisions.reason,
-                origin: contentRevisions.origin,
-                createdAt: contentRevisions.createdAt,
-                // 快照只有 AI 的寫入要比對(下面的補寫),人的寫入不必讀整份文件。
-                ...(agent ? { data: contentRevisions.data } : {}),
-              })
-              .from(contentRevisions)
-              .where(eq(contentRevisions.contentId, input.contentId))
-              .orderBy(desc(contentRevisions.createdAt), desc(contentRevisions.id))
-              .limit(1)
-          )[0];
+    // 每存一次檔都會來一次,所以要看的東西一趟讀完:全部版本(不含快照)就知道前一版、用過的網址、
+    // 哪些該修剪。create 是第一筆,沒有前一版可看。
+    let history: Awaited<ReturnType<typeof revisionHistory>> = [];
+    let latestData: string | undefined;
+    if (input.reason !== "create") {
+      if (agent) {
+        // 快照只有 AI 的寫入要比對(下面的補寫),人的寫入不必讀整份文件。
+        const newest = db()
+          .select({ data: contentRevisions.data })
+          .from(contentRevisions)
+          .where(eq(contentRevisions.contentId, input.contentId))
+          .orderBy(desc(contentRevisions.createdAt), desc(contentRevisions.id))
+          .limit(1);
+        const [rows, [snapshot]] = await db().batch([revisionHistory(input.contentId), newest]);
+        history = rows;
+        latestData = snapshot?.data;
+      } else {
+        history = await revisionHistory(input.contentId);
+      }
+    }
+    const latest = history[0];
 
     // 時間嚴格遞增:列表、修剪與復原都靠它認「前一版」,同一毫秒的兩筆只能靠隨機的 id 分先後。
     let now = Math.max(input.now ?? Date.now(), (latest?.createdAt ?? 0) + 1);
@@ -317,16 +329,17 @@ export async function captureRevision(input: CaptureInput): Promise<CapturedRevi
         !(latest &&
           latest.slug === before.slug &&
           latest.status === before.status &&
-          latest.data === JSON.stringify(before.data))) ||
+          latestData === JSON.stringify(before.data))) ||
         (before.status === "published" &&
           before.slug !== null &&
           before.slug !== input.slug &&
-          !(await hasPublishedAddress(input.contentId, before.slug))));
+          !history.some((row) => row.status === "published" && row.slug === before.slug)));
+    const added: (typeof contentRevisions.$inferInsert)[] = [];
     if (before && missingBefore) {
       const at = Math.max(Math.min(before.updatedAt, now - 1), (latest?.createdAt ?? 0) + 1);
       now = Math.max(now, at + 1);
       previousId = nanoid();
-      await db().insert(contentRevisions).values({
+      added.push({
         id: previousId,
         contentId: input.contentId,
         type: input.type,
@@ -366,7 +379,7 @@ export async function captureRevision(input: CaptureInput): Promise<CapturedRevi
     }
 
     const id = nanoid();
-    await db().insert(contentRevisions).values({
+    added.push({
       id,
       contentId: input.contentId,
       type: input.type,
@@ -381,9 +394,14 @@ export async function captureRevision(input: CaptureInput): Promise<CapturedRevi
       originId: agent?.origin.kind === "mcp" ? agent.origin.connectionId : null,
       originApp: agent?.origin.kind === "mcp" ? agent.origin.app : null,
     });
+    // 新的版本與修剪同一個 batch 寫入:一趟。同時存檔的另一個人剛寫的那一筆不在 history 裡,下一次再修剪。
+    const kept = [...added].reverse().map(({ id, slug = null, status, origin = null }) => ({ id, slug, status, origin }));
+    const extra = revisionsToPrune([...kept, ...history], keep);
+    const conn = db();
+    const [first, ...rest] = added.map((row) => conn.insert(contentRevisions).values(row));
+    await conn.batch([first!, ...rest, ...deleteRevisions(extra)]);
     const captured: CapturedRevision = { id, previousId };
     agent?.revisions.push(captured);
-    await pruneRevisions(input.contentId, keep);
     return captured;
   } catch (e) {
     // 見檔頭:歷史寫失敗絕不連累內容寫入。
