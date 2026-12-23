@@ -60,7 +60,9 @@ export default defineConfig(async () => {
     },
     // CLI 測試(cli/**)與建置腳本測試(scripts/**)是純 Node,走 vitest.cli.config.ts;絕不進 workers pool。
     test: {
-      exclude: [...configDefaults.exclude, "cli/**", "scripts/**"],
+      // .claude/worktrees/ 底下是別的分支的整份 checkout,不是這個 repo 的測試。前面不加 **/:在 worktree 裡跑
+      // 測試時,根目錄本身的路徑就含 .claude/worktrees,不能把自己也排掉。
+      exclude: [...configDefaults.exclude, "cli/**", "scripts/**", ".claude/**"],
     },
   };
 });
