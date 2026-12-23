@@ -13,9 +13,12 @@ import { restoreRevision, RevisionRestoreError } from "@/lib/revision-restore";
 import { readBoundedJsonObject } from "@/lib/body-limit";
 import { withCoercedExtra } from "@/lib/extra-fields";
 import { getExtraFieldDefs } from "@/lib/extra-fields-server";
+import { getLocale } from "@/lib/i18n/server";
 import { deleteTrashed } from "@/lib/content-trash";
 import { isSubmissionState } from "./submission";
-import { CONTENT_STATUSES } from "./views/collection/params";
+import { duplicateEntry } from "./duplicate";
+import { checkBeforePublish } from "./publish-check";
+import { STATUS_FILTERS } from "./entry-state";
 import { coversAllStatuses, readStatusList } from "@/lib/status-filter";
 import {
   deleteSubmissionRecord,
@@ -56,6 +59,8 @@ async function protectPublicCreate(
 //   GET    /api/ext/<id>/<type>/:id      get one
 //   PUT    /api/ext/<id>/<type>/:id      update(帶 x-entry-version 就先比對版本,見 edit-conflict.ts)
 //   DELETE /api/ext/<id>/<type>/:id      移到垃圾桶(30 天內可以還原)
+//   POST   /api/ext/<id>/<type>/check               發佈前的檢查(body 是還沒存的內容,不寫入)
+//   POST   /api/ext/<id>/<type>/:id/duplicate       複製成一筆新的草稿
 //   POST   /api/ext/<id>/<type>/trash/:id/restore  從垃圾桶還原成草稿
 //   DELETE /api/ext/<id>/<type>/trash/:id          從垃圾桶永久刪除
 //   GET    /api/ext/<id>/<type>/:id/revisions              版本列表(不含快照本體)
@@ -80,14 +85,15 @@ const MAX_BODY_BYTES = 1_000_000;
 
 /**
  * 1.56.0:列表 API 的 status 參數。單一值(舊寫法)、逗號分隔、重複參數都收;認不得的值
- * 回 400(以前會原樣丟進查詢,永遠查不到東西)。兩種都勾 = 不篩。
+ * 回 400(以前會原樣丟進查詢,永遠查不到東西)。published 與 draft 都有 = 不篩;draft 含已排程的,
+ * 只要已排程用 scheduled、只要沒排程用 unscheduled。
  */
 function listStatusFilter(params: URLSearchParams): string | undefined | Response {
-  const { statuses, invalid } = readStatusList(params.getAll("status"), CONTENT_STATUSES);
+  const { statuses, invalid } = readStatusList(params.getAll("status"), STATUS_FILTERS);
   if (invalid.length > 0) {
-    return Response.json({ error: "invalid_status", allowed: CONTENT_STATUSES }, { status: 400 });
+    return Response.json({ error: "invalid_status", allowed: STATUS_FILTERS }, { status: 400 });
   }
-  return coversAllStatuses(statuses, CONTENT_STATUSES) ? undefined : statuses[0];
+  return coversAllStatuses(statuses, ["published", "draft"]) ? undefined : statuses.join(",");
 }
 
 /** 08 §2:把 entry 解析成 picker 的 { id, title }。title = 標題欄位值,退回 slug/id。 */
@@ -476,6 +482,34 @@ export function buildCrudRoutes(
       },
     },
     {
+      // 發佈前的檢查:body 是表單上還沒存的內容,什麼都不寫入(views/PublishCheck.tsx)。
+      method: "POST",
+      path: `${typeName}/check`,
+      handler: async (req) => {
+        const body = await readJson(req);
+        if (body instanceof Response) return body;
+        try {
+          return Response.json({ findings: await checkBeforePublish(ct, body) });
+        } catch (e) {
+          return errResponse(e);
+        }
+      },
+    },
+    {
+      method: "POST",
+      path: `${typeName}/:id/duplicate`,
+      handler: async (_req, params, ctx) => {
+        try {
+          const p = await provider(ctx, def);
+          const entry = await duplicateEntry(p, def.type, ct, params.id, await getLocale());
+          if (!entry) return Response.json({ error: "not_found" }, { status: 404 });
+          return Response.json({ entry }, { status: 201 });
+        } catch (e) {
+          return errResponse(e);
+        }
+      },
+    },
+    {
       // 垃圾桶的兩個動作(列表是後台頁 views/TrashView.tsx,沒有讀取端點)。還原的結果帶著新的
       // slug:原本的已經被別的項目用了就會換一個,畫面要講出來。
       method: "POST",
@@ -519,6 +553,8 @@ export function buildCrudRoutes(
   // 就是走 provider.delete,側表的 ON DELETE CASCADE 讓收件紀錄跟著一起走。
   const dropped = new Set([
     `PUT ${typeName}/:id`,
+    `POST ${typeName}/check`,
+    `POST ${typeName}/:id/duplicate`,
     `GET ${typeName}/:id/revisions`,
     `GET ${typeName}/:id/revisions/:revId`,
     `POST ${typeName}/:id/revisions/:revId/restore`,

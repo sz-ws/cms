@@ -1,4 +1,5 @@
 import { getContentProvider, toTypeDef } from "../runtime";
+import { getPublishTimes } from "../content-provider";
 import type {
   DeclarativeContentType,
   DeclarativeField,
@@ -103,6 +104,8 @@ export async function CollectionView({
     }),
     countTrash(def.type),
   ]);
+  // 草稿排了發佈時間就是「已排程」;時間不在 ContentEntry 上,這一頁的草稿一次查完。
+  const publishTimes = await getPublishTimes(items.filter((e) => e.status === "draft").map((e) => e.id));
 
   const base = `/admin/ext/${extId}${adminSlug ? `/${adminSlug}` : ""}`;
   const editHref = (id?: string) =>
@@ -122,6 +125,7 @@ export async function CollectionView({
     : items.map((entry) => ({
         id: entry.id,
         status: entry.status,
+        publishAt: publishTimes.get(entry.id) ?? null,
         editHref: editHref(entry.id),
         cells: columns.map((f) => renderCell(f, entry.data[f.key], timeZone, locale)),
       }));
@@ -136,6 +140,7 @@ export async function CollectionView({
         return {
           id: entry.id,
           status: entry.status,
+          publishAt: publishTimes.get(entry.id) ?? null,
           editHref: editHref(entry.id),
           title: typeof titleRaw === "string" ? titleRaw : "",
           coverKey:
@@ -187,6 +192,7 @@ export async function CollectionView({
             <CollectionGrid
               extId={extId}
               typeName={contentType.name}
+              editBase={editHref()}
               cards={cards}
               selectable={canEdit}
             />
@@ -196,6 +202,7 @@ export async function CollectionView({
             <CollectionTable
               extId={extId}
               typeName={contentType.name}
+              editBase={editHref()}
               columns={columnMeta}
               rows={rows}
               activeSort={state.sort}

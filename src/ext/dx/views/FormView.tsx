@@ -16,6 +16,7 @@ import type { ErasedFieldComponentProps } from "../fields";
 import { SlugField } from "../fields/SlugField";
 import { toFieldValue, buildFieldValue, buildUpdateValues } from "../fields/field-values";
 import { sameFieldValues } from "./form-dirty";
+import { PublishCheck } from "./PublishCheck";
 import { PublishScheduleControl } from "./PublishScheduleControl";
 import { StatusToggle } from "./StatusToggle";
 import { ExtraFieldsPanel } from "../fields/ExtraFieldsPanel";
@@ -790,6 +791,7 @@ function FormViewInner(props: FormViewProps) {
                   onChange={setEntryStatusDirty}
                   m={m}
                   disabled={readOnly}
+                  scheduled={publishAt !== null}
                 />
                 {entryStatus === "draft" && (
                   <PublishScheduleControl
@@ -799,6 +801,16 @@ function FormViewInner(props: FormViewProps) {
                   />
                 )}
               </div>
+              <PublishCheck
+                extId={props.extId}
+                typeName={props.typeName}
+                fields={fields}
+                locale={props.locale}
+                m={m}
+                active={dirty && !readOnly && (entryStatus === "published" || publishAt !== null)}
+                snapshot={snapshot}
+                build={buildData}
+              />
             </div>
           </>
         ),

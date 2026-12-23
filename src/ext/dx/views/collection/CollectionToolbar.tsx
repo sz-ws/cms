@@ -40,6 +40,7 @@ function StatusFilterControl({ status }: { status: StatusFilter }) {
   const t = useT();
   const labels: Record<ContentStatus, string> = {
     published: t("collection.filter.published"),
+    scheduled: t("collection.filter.scheduled"),
     draft: t("collection.filter.draft"),
   };
   return (

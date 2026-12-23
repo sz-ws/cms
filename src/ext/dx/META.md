@@ -27,7 +27,11 @@
     checking a change; `core.content.update_many`), `content-find.ts` (filters, sort, cursor),
     `richtext-fields.ts` (Markdown in and out for every rich text field of an entry).
   - `content-checks.ts`: dead internal links, pictures without alt text, relations to deleted entries.
-    What can't be determined is never reported. Used by write warnings and `core.site.worklist`.
+    What can't be determined is never reported. Used by write warnings, `core.site.worklist` and
+    `publish-check.ts` (title, description and these, on the unsaved form; informs, never blocks).
+  - `entry-state.ts`: draft / scheduled / published as an editor sees them, and the values
+    `filter.status` takes. Stored status stays draft / published; scheduled = a draft with `publish_at`.
+  - `duplicate.ts`: what a copy of an entry keeps (always a new, unscheduled draft).
   - `agent-tools-site.ts`: `core.site.worklist` and `core.translation.*`.
   - `translation.ts`: which text of an entry's other-language version is missing or outdated
     (`content_translations`, migration 0030). Writes drafts only.

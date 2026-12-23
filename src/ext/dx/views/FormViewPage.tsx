@@ -2,6 +2,8 @@ import { PageTitle } from "@/components/ui/legacy";
 import { getContentProvider, toTypeDef } from "../runtime";
 import { getContentPublishAt } from "../content-provider";
 import type { DeclarativeContentType } from "../manifest";
+import { DuplicateButton } from "./DuplicateButton";
+import { StatusBadge } from "./StatusBadge";
 import { AdminFormSurface } from "./AdminFormSurface";
 import { RevisionHistory, type RevisionRowDTO } from "./RevisionHistory";
 import { listRevisions } from "@/lib/revisions";
@@ -64,6 +66,7 @@ export async function FormViewPage({
   let initialStatus: "draft" | "published" = "draft";
   let initialPublishAt: number | null = null;
   let initialUpdatedAt: number | undefined;
+  let found = false;
   let previewHref: string | null = null;
   // 版本紀錄在 server 就查好(client 不再為了首屏打一次自己的 API)。歷史表讀不到
   // (0010 migration 尚未套用)時退回空陣列 —— 編輯頁本身絕不能因為附屬面板而 500。
@@ -72,6 +75,7 @@ export async function FormViewPage({
     const provider = await getContentProvider();
     const existing = await provider.get(def.type, entryId);
     if (existing) {
+      found = true;
       initialData = existing.data;
       initialStatus = existing.status;
       initialUpdatedAt = existing.updatedAt;
@@ -107,20 +111,29 @@ export async function FormViewPage({
             : format(m["extForm.admin.editType"], { type: resolvedTitle })
           : format(m["collection.new"], { type: resolvedTitle })}
       </PageTitle>
-      {/* 2.0:草稿在網站上的樣子。打開 Next 的 draft mode(只對這位編輯),另開分頁看那一篇;
+      {/* 這一筆存著的狀態(已排程帶時間)、複製、草稿預覽。
+          2.0 預覽:草稿在網站上的樣子。打開 Next 的 draft mode(只對這位編輯),另開分頁看那一篇;
           訪客看到的照舊是存起來的頁面。已發佈或沒有網址的草稿不顯示。 */}
-      {previewHref && (
-        <p className="-mt-3 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-          <a
-            href={previewHref}
-            target="_blank"
-            rel="noopener"
-            className={buttonVariants({ variant: "outline", size: "sm" })}
-          >
-            {m["extForm.admin.previewDraft"]}
-          </a>
-          <span>{m["extForm.admin.previewDraftHint"]}</span>
-        </p>
+      {found && entryId && (
+        <div className="-mt-3 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+          <StatusBadge status={initialStatus} publishAt={initialPublishAt} />
+          {canEdit && (
+            <DuplicateButton extId={extId} typeName={contentType.name} entryId={entryId} editBase={`${base}/edit`} />
+          )}
+          {previewHref && (
+            <>
+              <a
+                href={previewHref}
+                target="_blank"
+                rel="noopener"
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
+                {m["extForm.admin.previewDraft"]}
+              </a>
+              <span>{m["extForm.admin.previewDraftHint"]}</span>
+            </>
+          )}
+        </div>
       )}
       <AdminFormSurface
         extId={extId}

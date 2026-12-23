@@ -234,6 +234,10 @@ export interface ContentTypeDef {
 export type ContentFilterValue = string | number | boolean | { contains: string };
 
 export interface ContentQuery {
+  /**
+   * `status` 收 "published"、"draft"(含已排程的草稿)、"scheduled"(有發佈時間的草稿)、
+   * "unscheduled"(沒有發佈時間的草稿),也可以用逗號併起來("published,scheduled")。
+   */
   filter?: Record<string, ContentFilterValue>;
   sort?: { field: string; dir: "asc" | "desc" };
   page?: number;

@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { contents } from "@/lib/schema";
@@ -455,6 +455,24 @@ export async function getContentPublishAt(id: string): Promise<number | null> {
     .where(eq(contents.id, id))
     .limit(1);
   return rows[0]?.publishAt ?? null;
+}
+
+/** 這幾筆裡排了發佈時間的:id → 時間(列表的「已排程」用)。已發佈的沒有排程。 */
+export async function getPublishTimes(ids: readonly string[]): Promise<Map<string, number>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db()
+    .select({ id: contents.id, publishAt: contents.publishAt })
+    .from(contents)
+    .where(and(sql`${contents.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`, isNotNull(contents.publishAt)));
+  return new Map(rows.flatMap((row) => (row.publishAt === null ? [] : [[row.id, row.publishAt]])));
+}
+
+/** filter.status 的一個值 → 條件(收得下哪些值見 ./entry-state.ts 的 STATUS_FILTERS)。 */
+function statusCondition(value: string): SQL | undefined {
+  if (value.includes(",")) return or(...value.split(",").map(statusCondition));
+  if (value === "scheduled") return and(eq(contents.status, "draft"), isNotNull(contents.publishAt));
+  if (value === "unscheduled") return and(eq(contents.status, "draft"), isNull(contents.publishAt));
+  return eq(contents.status, value);
 }
 
 // ---- row <-> entry ----
@@ -946,7 +964,8 @@ export class CoreContentProvider implements ContentProvider {
         continue;
       }
       if (key === "status") {
-        conds.push(eq(contents.status, String(value)));
+        const condition = statusCondition(String(value));
+        if (condition) conds.push(condition);
       } else if (key === "slug") {
         conds.push(eq(contents.slug, String(value)));
       } else if (key === "locale" || key === "translationGroup") {
