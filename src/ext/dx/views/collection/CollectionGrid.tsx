@@ -19,6 +19,8 @@ import { MediaImage } from "@/components/ui/media-image";
 export interface GridCard {
   id: string;
   status: string;
+  /** 排定的發佈時間(只有草稿有)。 */
+  publishAt?: number | null;
   editHref: string;
   title: string;
   /** 封面圖 media key(/api/files/<key>);null 或非圖 → 文字卡。 */
@@ -35,6 +37,8 @@ const reduceCards = stableReducer<GridCard[], BulkAction>(applyBulkAction);
 interface CollectionGridProps {
   extId: string;
   typeName: string;
+  /** 編輯頁的網址(不含 ?id=);複製之後連過去。 */
+  editBase?: string;
   cards: GridCard[];
   /** false = 只能檢視這一頁:不畫選取與批次動作列。預設 true。 */
   selectable?: boolean;
@@ -126,6 +130,7 @@ function CardCover({ coverKey, title }: { coverKey: string | null; title: string
 export function CollectionGrid({
   extId,
   typeName,
+  editBase,
   cards,
   selectable = true,
 }: CollectionGridProps) {
@@ -208,7 +213,7 @@ export function CollectionGrid({
                     <span className="line-clamp-2 text-[14px] font-medium leading-snug text-black/85 admin:text-ink/85">
                       {card.title || card.id}
                     </span>
-                    <StatusBadge status={card.status} />
+                    <StatusBadge status={card.status} publishAt={card.publishAt} />
                   </div>
                   {card.meta && (
                     <span className="text-[12px] tabular-nums text-black/45 admin:text-ink/45">
@@ -226,6 +231,7 @@ export function CollectionGrid({
         <BulkActionBar
           extId={extId}
           typeName={typeName}
+          editBase={editBase}
           ids={[...selected]}
           onDone={clearSelection}
           onOptimistic={applyOptimistic}

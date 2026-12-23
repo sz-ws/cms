@@ -51,6 +51,7 @@ vi.mock("@/ext/loader", () => ({
 // (見 ext-runtime-safety.test.ts)。這裡測的是浮層插槽,views 換成空殼。
 vi.mock("@/ext/dx/views/CollectionView", () => ({ CollectionView: () => null }));
 vi.mock("@/ext/dx/views/InboxView", () => ({ InboxView: () => null }));
+vi.mock("@/ext/dx/views/TrashView", () => ({ TrashView: () => null }));
 vi.mock("@/ext/dx/views/FormViewPage", () => ({ FormViewPage: () => null }));
 vi.mock("@/ext/dx/views/FormView", () => ({ FormView: () => null }));
 vi.mock("@/ext/dx/views/ListView", () => ({ ListView: () => null }));
@@ -274,6 +275,17 @@ describe("publicScriptsWidget", () => {
   it("mounts nothing when the manifest has no scripts to replace", () => {
     const manifest = parsed(manifestFor(COMPILED, { scripts: undefined }));
     expect(publicScriptsWidget(COMPILED, manifest, null)).toBeNull();
+  });
+});
+
+describe("interpretManifest: a stored manifest that cannot be used", () => {
+  const stored = (manifest: string) =>
+    interpretManifest({ id: PLAIN, manifest, version: "1.0.0", enabled: 1, scriptsApproval: null });
+
+  it("says why, for the admin's extensions page", () => {
+    expect(stored("{ not json")).toEqual({ status: "invalid", error: "manifest is not valid JSON" });
+    const wrong = stored(JSON.stringify({ ...manifestFor(PLAIN), contentTypes: [{ name: "item", fields: [] }] }));
+    expect(wrong).toMatchObject({ status: "invalid", error: expect.stringContaining("contentTypes.0.fields") });
   });
 });
 

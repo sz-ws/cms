@@ -46,6 +46,14 @@ export function CartView({ shopHref = "/" }: { shopHref?: string }) {
               <p className="truncate text-[14.5px] text-black/85">{item.name}</p>
               <p className="mt-0.5 text-[12.5px] tabular-nums text-black/60">
                 <MoneyText amount={item.unitPrice} />
+                <button
+                  type="button"
+                  aria-label={`移除 ${item.name}`}
+                  className="-my-2 ml-1 px-2 py-2 underline underline-offset-4"
+                  onClick={() => setQty(item.productId, 0)}
+                >
+                  移除
+                </button>
               </p>
             </div>
             <div className="flex items-center gap-2">

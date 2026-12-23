@@ -4,7 +4,9 @@ const calls = vi.hoisted(() => ({
   providerGet: vi.fn(),
   resolve: vi.fn(async () => [] as unknown[]),
   draft: false,
+  address: vi.fn(async () => null as string | null),
 }));
+vi.mock("@/lib/forwarding-address", () => ({ currentAddress: calls.address }));
 
 // 2.0 草稿預覽:存起來的那一次渲染裡 draftMode 是關的;編輯開了 draft mode 時是逐請求渲染。
 vi.mock("next/headers", () => ({
@@ -19,6 +21,9 @@ vi.mock("next/navigation", () => ({
   notFound: () => {
     throw new Error("notFound");
   },
+  redirect: (url: string) => {
+    throw new Error(`redirect ${url}`);
+  },
 }));
 vi.mock("next/link", () => ({
   default: ({ children }: { children: unknown }) => children,
@@ -28,6 +33,7 @@ vi.mock("@/lib/datetime-server", () => ({ getSiteTimeZone: async () => "Asia/Tai
 vi.mock("@/ext/dx/relation-resolve", () => ({
   resolveRelations: calls.resolve,
 }));
+vi.mock("@/lib/site-origins", () => ({ siteOrigins: async () => ["https://site.test"] }));
 vi.mock("@/ext/dx/views/media-dims", async (importActual) => {
   const actual = await importActual<typeof import("@/ext/dx/views/media-dims")>();
   return { ...actual, loadMediaDims: async () => new Map() };
@@ -89,6 +95,30 @@ describe("DetailView reads the entry from the provider", () => {
     await expect(
       DetailView({ extId: "pages", slug: "soon", contentType: { name: "page", slugField: "title", fields: [{ key: "title", type: "text" }] } }),
     ).rejects.toThrow("notFound");
+  });
+
+  // 0028 舊網址:找不到已發佈的項目時,才去問這個 slug 以前是誰的。
+  const pageType = { name: "page", slugField: "title", fields: [{ key: "title", type: "text" as const }] };
+
+  it("an address the entry used to have redirects to its present one, encoded", async () => {
+    calls.address.mockClear();
+    calls.providerGet.mockResolvedValueOnce(null);
+    calls.address.mockResolvedValueOnce("春季 新品");
+    await expect(
+      DetailView({ extId: "pages", slug: "old", contentType: pageType, detailBase: "/pages" }),
+    ).rejects.toThrow(`redirect /pages/${encodeURIComponent("春季 新品")}`);
+    expect(calls.address).toHaveBeenCalledWith("pages.page", "old");
+  });
+
+  it("nothing used that address, or the route has no base: still a 404", async () => {
+    calls.providerGet.mockResolvedValue(null);
+    await expect(
+      DetailView({ extId: "pages", slug: "old", contentType: pageType, detailBase: "/pages" }),
+    ).rejects.toThrow("notFound");
+    calls.address.mockResolvedValueOnce("new");
+    await expect(DetailView({ extId: "pages", slug: "old", contentType: pageType })).rejects.toThrow("notFound");
+    calls.providerGet.mockReset();
+    calls.address.mockReset();
   });
 
   // 關聯欄位:公開頁只列已發佈的項目;全被排除時整欄不出現(與沒有關聯一樣),

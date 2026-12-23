@@ -5,6 +5,8 @@
 | 檔案 | 用途 |
 |---|---|
 | `create-worker.ts` | 兩個入口共用的 `fetch` 與 `scheduled`(請求範圍、Server-Timing、cron tick)。只寫在這裡一次 |
+| `stored-page-request.ts` | 存起來的頁面(公開頁、`/login`)的請求交給 OpenNext 之前先拿掉查詢字串:Next 會把第一個請求的網址寫進存起來的頁面,`?utm_…`、`?promo=…` 不該跟著給每個訪客。轉址時把查詢字串接回去 |
+| `stored-routes.generated.ts` | 哪些路由是存起來的頁面(`src/app` 裡寫著 `dynamic = "error"` 的 page)。每次 build 由 `scripts/ensure-dev-env.mjs` 產生,不進版控 |
 | `split-entry.ts` | 選用的入口:載入拆分後的 `.open-next/split/worker.js`,Next server 用到才逐塊編譯 |
 
 cms 的預設入口是 repo 根目錄的 `custom-worker.ts`:整個 Next server 打包進主模組,不需要任何相容旗標。

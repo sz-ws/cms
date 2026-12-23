@@ -51,6 +51,8 @@ import { invalidateSettingsCache } from "../src/lib/settings";
 import { pkceChallenge } from "../src/lib/mcp/crypto";
 import { getClient } from "../src/lib/mcp/clients";
 import { checkAuthorizeRequest, issueConsentTicket } from "../src/lib/mcp/consent";
+import { handleMcpBody, type McpSession } from "../src/ext/mcp-server";
+import { UNTRUSTED_CONTENT_RULES } from "../src/ext/untrusted-content";
 import { POST as mcpPost, GET as mcpGet } from "../src/app/api/mcp/route";
 import { POST as registerPost } from "../src/app/api/oauth/register/route";
 import { POST as tokenPost } from "../src/app/api/oauth/token/route";
@@ -93,11 +95,11 @@ const TABLES = [
   "CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL);",
   "CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, count INTEGER NOT NULL, window_start INTEGER NOT NULL);",
   "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);",
-  "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT);",
+  "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT, revision_id TEXT, previous_revision_id TEXT, summary TEXT);",
   "CREATE TABLE IF NOT EXISTS contents (id TEXT PRIMARY KEY, type TEXT NOT NULL, locale TEXT NOT NULL DEFAULT 'en', translation_group TEXT NOT NULL DEFAULT '', slug TEXT, status TEXT NOT NULL DEFAULT 'draft', publish_at INTEGER, data TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);",
   "CREATE VIRTUAL TABLE IF NOT EXISTS content_fts USING fts5(content_id UNINDEXED, type_key UNINDEXED, locale UNINDEXED, title, body, tokenize = 'unicode61 remove_diacritics 2');",
   "CREATE TABLE IF NOT EXISTS declarative_extensions (id TEXT PRIMARY KEY, version TEXT NOT NULL, manifest TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, scripts_approval TEXT);",
-  "CREATE TABLE IF NOT EXISTS content_revisions (id TEXT PRIMARY KEY, content_id TEXT NOT NULL, type TEXT NOT NULL, slug TEXT, status TEXT NOT NULL, publish_at INTEGER, data TEXT NOT NULL, actor_id TEXT, reason TEXT NOT NULL, created_at INTEGER NOT NULL);",
+  "CREATE TABLE IF NOT EXISTS content_revisions (id TEXT PRIMARY KEY, content_id TEXT NOT NULL, type TEXT NOT NULL, slug TEXT, status TEXT NOT NULL, publish_at INTEGER, data TEXT NOT NULL, actor_id TEXT, reason TEXT NOT NULL, created_at INTEGER NOT NULL, origin TEXT, origin_id TEXT, origin_app TEXT);",
   // migrations/0025_mcp_connections.sql 的鏡像。
   "CREATE TABLE IF NOT EXISTS mcp_clients (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, redirect_uris TEXT NOT NULL, secret_hash TEXT, created_at INTEGER NOT NULL);",
   "CREATE TABLE IF NOT EXISTS mcp_grants (id TEXT PRIMARY KEY NOT NULL, client_id TEXT NOT NULL, user_id TEXT NOT NULL, scope TEXT NOT NULL, resource TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER);",
@@ -580,6 +582,28 @@ describe("MCP over a view-only connection", () => {
     ]);
   });
 
+  it("a cut-off result says how to read the rest, with the tool names this connection uses", async () => {
+    const { tokens } = await connect("read");
+    const contentTypes = [{ name: "entry", label: "Entry", slugField: "title", fields: [{ key: "title", type: "text" }, { key: "note", type: "text" }, { key: "body", type: "richtext" }] }];
+    await d1()
+      .prepare("INSERT INTO declarative_extensions (id, version, manifest) VALUES ('journal', '1.0.0', ?1)")
+      .bind(JSON.stringify({ ...MANIFEST, id: "journal", name: "Journal", contentTypes }))
+      .run();
+    await d1()
+      .prepare(
+        "INSERT INTO contents (id, type, locale, translation_group, slug, status, data, created_at, updated_at) VALUES ('big', 'journal.entry', 'en', 'big', 'big', 'published', ?1, 1, 1)",
+      )
+      .bind(JSON.stringify({ title: "Big", note: "x".repeat(200_000) }))
+      .run();
+    const result = await rpcResult<CallResult>(tokens.access_token, "tools/call", {
+      name: "content-journal_entry-get",
+      arguments: { id: "big" },
+    });
+    const notice = result.content[0].text.slice(-400);
+    expect(notice).toContain("[truncated: showing");
+    expect(notice).toContain("call content-journal_entry-get with the same id and blocks: { from: 0 }");
+  });
+
   it("refuses a write tool: nothing is written and nothing is audited", async () => {
     const { tokens } = await connect("read");
     const result = await rpcResult<CallResult>(tokens.access_token, "tools/call", {
@@ -619,6 +643,11 @@ describe("MCP over a view-only connection", () => {
     await setSetting("core.ai.notes", "Reply in a warm tone. Never publish without asking.");
     const { tokens } = await connect("read");
     const init = await rpcResult<{ instructions: string }>(tokens.access_token, "initialize", { protocolVersion: "2025-06-18" });
+    // 與後台助理同一份警語,排在說明前面(說明過長時只截說明)。
+    expect(init.instructions).toContain(UNTRUSTED_CONTENT_RULES);
+    expect(init.instructions.indexOf(UNTRUSTED_CONTENT_RULES)).toBeLessThan(
+      init.instructions.indexOf("## How this back office works"),
+    );
     expect(init.instructions).toContain("## How this back office works");
     expect(init.instructions).toContain("content-<type>-list");
     // 只能查看:不教它上傳或建立。
@@ -647,7 +676,7 @@ describe("MCP over a connection that may make changes", () => {
       arguments: { data: { title: "From the app" } },
     });
     expect(created.isError).toBeUndefined();
-    expect(created.content[0].text).toMatch(/^Done: /);
+    expect(created.content[0].text).toBe("Done: Create Gallery item · From the app");
     expect(await countRows("contents")).toBe(1);
 
     // 驗不過 schema:isError 結果,照樣記一列失敗的稽核(同 /execute)。
@@ -779,5 +808,51 @@ describe("refresh rotation and revocation", () => {
     expect((await rpc(tokens.access_token, "ping")).status).toBe(404);
     await setSetting("core.mcp.enabled", true);
     expect((await rpc(tokens.access_token, "ping")).status).toBe(200);
+  });
+});
+
+describe("版本歷史", () => {
+  it("經 AI 連線寫的版本記下連線、App 與允許它的管理員(請求沒有 session)", async () => {
+    const { tokens } = await connect("write", "Desk App");
+    cookieState.token = null;
+    await rpcResult(tokens.access_token, "tools/call", {
+      name: "content-gallery_item-create",
+      arguments: { data: { title: "From the app" } },
+    });
+    const grant = await d1().prepare("SELECT id FROM mcp_grants").first<{ id: string }>();
+    const revision = await d1()
+      .prepare("SELECT id, actor_id, origin, origin_id, origin_app FROM content_revisions")
+      .first();
+    expect(revision).toMatchObject({
+      actor_id: "u-admin",
+      origin: "mcp",
+      origin_id: grant?.id,
+      origin_app: "Desk App",
+    });
+    const audit = await d1().prepare("SELECT revision_id, previous_revision_id FROM agent_audit").first();
+    expect(audit).toEqual({ revision_id: revision?.id, previous_revision_id: null });
+  });
+});
+
+describe("警語不會被截掉", () => {
+  it("說明再長、站名再長,警語都是完整的", async () => {
+    const outcome = await handleMcpBody({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, true, {
+      canWrite: false,
+      connectionId: "g",
+      app: "App",
+      locale: "en",
+      siteTitle: "t".repeat(20_000),
+      serverVersion: "0",
+      registry: async () => {
+        throw new Error("unused");
+      },
+      toolCtx: async () => {
+        throw new Error("unused");
+      },
+      guide: async () => "g".repeat(50_000),
+    } satisfies McpSession);
+    const { instructions } = (outcome as { body: { result: { instructions: string } } }).body.result;
+    expect(instructions).toContain(UNTRUSTED_CONTENT_RULES);
+    expect(instructions).toContain("[truncated]");
   });
 });

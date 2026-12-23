@@ -56,6 +56,8 @@ export interface CommerceAgentToolsOptions {
    * 那是最難查的一種。
    */
   transferProviderKey?: string;
+  /** 優惠碼表:取消訂單時還回用量(同後台的取消)。 */
+  promoTable?: string;
 }
 
 /** 訂單編號:結帳產生的是 `SO<base36>`,但允許自訂產生器用連字號/底線。 */
@@ -184,11 +186,12 @@ export function createCommerceAgentTools(
     table,
     resolveTransferProvider: resolveTransferProviderId,
   });
-  const statusHandler = createOrderStatusHandler({ table });
+  const statusHandler = createOrderStatusHandler({ table, promoTable: opts.promoTable });
 
   return [
     defineAgentTool({
       name: `${extId}.orders.list`,
+      label: { en: "Look at the orders", "zh-Hant": "查看訂單清單" },
       description:
         "List shop orders, newest first. " +
         "Returns one summary row per order (order number, status, total, item count, customer name, payment provider, created time) — " +
@@ -213,6 +216,7 @@ export function createCommerceAgentTools(
 
     defineAgentTool({
       name: `${extId}.orders.get`,
+      label: { en: "Read an order", "zh-Hant": "讀取一筆訂單" },
       description:
         "Read one shop order in full by its order number. " +
         "Includes the line items, the amount breakdown, the customer's contact and delivery details, " +

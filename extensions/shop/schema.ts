@@ -122,4 +122,22 @@ export const shopMigrations = [
           ON ext_shop_orders (managed_by) WHERE managed_by IS NOT NULL
       `,
     },
+    {
+      // 0.15.0:訂單和錢對得起來。
+      //   request_id / request_hash  結帳頁那次送出的編號(唯一)與內容指紋:重送回同一筆訂單,不會多一筆。
+      //   promo_returned_at          取消時還回優惠碼用量的時間;重新成立訂單時據此再佔一次。
+      //   payment_issue(_log)        錢和訂單對不上、等店家處理的事(取消後才收到付款、重複付款…)與它的紀錄。
+      id: "0008_order_integrity",
+      sql: `
+        ALTER TABLE ext_shop_orders ADD COLUMN request_id TEXT;
+        ALTER TABLE ext_shop_orders ADD COLUMN request_hash TEXT;
+        ALTER TABLE ext_shop_orders ADD COLUMN promo_returned_at INTEGER;
+        ALTER TABLE ext_shop_orders ADD COLUMN payment_issue TEXT;
+        ALTER TABLE ext_shop_orders ADD COLUMN payment_issue_log TEXT;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_ext_shop_orders_request
+          ON ext_shop_orders (request_id);
+        CREATE INDEX IF NOT EXISTS idx_ext_shop_orders_payment_issue
+          ON ext_shop_orders (payment_issue) WHERE payment_issue IS NOT NULL
+      `,
+    },
   ];

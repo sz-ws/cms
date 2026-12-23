@@ -21,6 +21,11 @@ import type { AgentDisplay } from "./agent-display";
 import { defineAgentTool } from "./agent-tools";
 import type { AgentTool } from "./agent-tools";
 import { mediaAgentTools } from "./agent-tools-media";
+import { READ_NOTE, readEntry } from "./dx/agent-entry";
+import { findAgentType } from "./dx/agent-types";
+import { blockRangeSchema } from "./dx/agent-tools";
+import { siteAgentTools } from "./dx/agent-tools-site";
+import { updateManyTool } from "./dx/agent-write";
 import type { ContentProvider } from "./capabilities";
 import type { ExtRuntime } from "./loader";
 
@@ -334,6 +339,7 @@ export function coreAgentTools(): AgentTool[] {
   return [
     defineAgentTool({
       name: "core.content.search",
+      label: { en: "Search content", "zh-Hant": "搜尋內容" },
       description:
         "Full-text search across every content entry on the site (drafts included), ranked by relevance. " +
         "Use this to locate content when you do not know which content type it lives in; " +
@@ -352,24 +358,36 @@ export function coreAgentTools(): AgentTool[] {
 
     defineAgentTool({
       name: "core.content.get",
+      label: { en: "Read an entry", "zh-Hant": "讀取一筆內容" },
       description:
         "Read one content entry by its type key and id, including every field value. " +
-        'The type key is "<extensionId>.<typeName>", e.g. "gallery.item". Returns null when there is no such entry.',
+        'The type key is "<extensionId>.<typeName>", e.g. "gallery.item". Returns null when there is no such entry. ' +
+        READ_NOTE,
       kind: "read",
       schema: z
         .object({
           type: z.string().regex(TYPE_KEY_RE, "expected <extId>.<typeName>"),
           id: z.string().min(1),
+          fields: z.array(z.string().min(1)).min(1).max(50).optional(),
+          format: z.enum(["markdown", "json"]).optional(),
+          blocks: blockRangeSchema.optional(),
         })
         .strict(),
       run: async (ctx, args) => {
         const provider = ctx.services.providers.get<ContentProvider>("content");
-        return provider.get(args.type, args.id);
+        const [entry, type] = await Promise.all([provider.get(args.type, args.id), findAgentType(args.type).catch(() => null)]);
+        if (!entry) return null;
+        // 編進網站的插件自己的型別沒有欄位表:不知道哪個欄位是 richtext,原樣回。
+        return readEntry(type?.ct ?? { name: args.type, fields: [] }, entry, type ? args : { ...args, format: "json" });
       },
     }),
 
+    updateManyTool(),
+    ...siteAgentTools(),
+
     defineAgentTool({
       name: "core.settings.get",
+      label: { en: "Read the settings", "zh-Hant": "查看設定" },
       description:
         "Read the site's settings — core settings plus every enabled extension's. " +
         "Omit `keys` to list them all, which is also how you discover what keys exist. " +
@@ -388,6 +406,7 @@ export function coreAgentTools(): AgentTool[] {
 
     defineAgentTool({
       name: "core.extensions.list",
+      label: { en: "Look at the installed extensions", "zh-Hant": "查看已安裝的擴充功能" },
       description:
         "List the extensions installed on this site: id, name, version, whether it is a code or declarative extension, " +
         "and the content types it declares. Also reports extensions that are enabled but could not be loaded, with the reason. " +
@@ -403,6 +422,7 @@ export function coreAgentTools(): AgentTool[] {
 
     defineAgentTool({
       name: "core.stats.overview",
+      label: { en: "Look at the site overview", "zh-Hant": "查看網站概況" },
       description:
         "How much content this site has, broken down by content type: total entries, published vs drafts, " +
         "the number of content types and the number of user accounts. " +
@@ -440,6 +460,7 @@ export function coreAgentTools(): AgentTool[] {
 
     defineAgentTool({
       name: "core.stats.activity",
+      label: { en: "Look at recent activity", "zh-Hant": "查看近期活動" },
       description:
         "How much content was created recently: one count per day over the last two weeks, the window total, " +
         "the same figure for the preceding window, and whether it went up or down. " +
@@ -479,6 +500,7 @@ export function coreAgentTools(): AgentTool[] {
 
     defineAgentTool({
       name: "core.stats.storage",
+      label: { en: "Look at storage use", "zh-Hant": "查看儲存空間" },
       // 名字叫 storage 但只講資料庫 —— 這一句是那個落差的補救。名字本身不能改:
       // version.ts 已經在 1.33.0 宣告過它,append-only 的規矩下改名要再 bump 一版
       // 並留一段改名紀錄,為了一個字太貴。description 講清楚就足以擋掉真正的失敗

@@ -3,10 +3,14 @@
 import { useCallback, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { RotateCcw, ScrollText } from "lucide-react";
+import { RotateCcw, ScrollText, Undo2 } from "lucide-react";
 import { useT } from "@/lib/i18n/I18nProvider";
 import { clearStoredTranscript, transcriptStorageKey } from "./persist";
+import { withStorage } from "./persist-keys";
+import type { AgentPage } from "@/ext/agent-page-request";
+import { storeSelection } from "./page-handoff";
 import type { AgentPanelStatus } from "./AgentPanel";
+import type { AgentSuggestions } from "./EmptyState";
 import type { AgentToolSummary } from "./tools";
 
 // docs/spec-admin-agent.md §5:面板的載入點 + 頁首那一行。
@@ -75,11 +79,18 @@ interface AgentPanelLoaderProps {
   title: string;
   /** 目前登入者的 id;localStorage 的 key 綁它(見 ./persist.ts)。 */
   userId: string;
+  /** 從哪一頁打開的(?page=,server 認過);沒有是 null。 */
+  page: AgentPage | null;
+  suggestions: AgentSuggestions;
 }
 
-export function AgentPanelLoader({ tools, title, userId }: AgentPanelLoaderProps) {
+export function AgentPanelLoader({ tools, title, userId, page: openedFrom, suggestions }: AgentPanelLoaderProps) {
   const t = useT();
+  // 住在這一層:開新對話會重掛面板,拿掉的那一頁不該因此回來。
+  const [page, setPage] = useState(openedFrom);
   const [resetKey, setResetKey] = useState(0);
+  /** 剛才被「開新對話」收走的那一份(原樣的字串)。新對話還沒說話之前拿得回來;離開這一頁就沒了。 */
+  const [previous, setPrevious] = useState<string | null>(null);
   const [status, setStatus] = useState<AgentPanelStatus>({
     hasContent: false,
     busy: false,
@@ -92,15 +103,32 @@ export function AgentPanelLoader({ tools, title, userId }: AgentPanelLoaderProps
     );
   }, []);
 
+  function onPageRemove(): void {
+    if (page) storeSelection(page.path, "");
+    setPage(null);
+    // 重新整理之後也不要再帶著它。
+    window.history.replaceState(null, "", window.location.pathname);
+  }
+
   function onNewChat(): void {
     if (status.busy) return;
     // **先清 storage 再 remount**。順序不能反:remount 後的面板會在自己的 useState
     // initializer 裡讀 localStorage,先 remount 等於把剛剛想丟掉的那份對話讀回來。
-    clearStoredTranscript(transcriptStorageKey(userId));
+    const key = transcriptStorageKey(userId);
+    setPrevious(withStorage(null, (storage) => storage.getItem(key)));
+    clearStoredTranscript(key);
     setResetKey((key) => key + 1);
     // 新面板掛載後也會回報一次空狀態,但那要等到 effect 跑完;先在這裡歸零,按鈕
     // 才不會在換頁的那一格畫面裡還留著。
     setStatus({ hasContent: false, busy: false });
+  }
+
+  /** 按錯了:把剛才那一份放回去,讓面板重新讀一次。 */
+  function onReopen(): void {
+    if (previous === null) return;
+    withStorage(undefined, (storage) => storage.setItem(transcriptStorageKey(userId), previous));
+    setPrevious(null);
+    setResetKey((key) => key + 1);
   }
 
   return (
@@ -133,6 +161,16 @@ export function AgentPanelLoader({ tools, title, userId }: AgentPanelLoaderProps
             {t("agent.newChat")}
           </button>
         )}
+        {!status.hasContent && previous !== null && (
+          <button
+            type="button"
+            onClick={onReopen}
+            className="-mr-1 inline-flex shrink-0 items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-1 py-1 text-[11.5px] text-ink/35 transition-colors duration-150 hover:text-ink/70"
+          >
+            <Undo2 className="size-3" />
+            {t("agent.reopenChat")}
+          </button>
+        )}
         </div>
       </div>
 
@@ -140,6 +178,9 @@ export function AgentPanelLoader({ tools, title, userId }: AgentPanelLoaderProps
         key={resetKey}
         tools={tools}
         userId={userId}
+        page={page}
+        onPageRemove={onPageRemove}
+        suggestions={suggestions}
         onStatusChange={onStatusChange}
       />
     </>

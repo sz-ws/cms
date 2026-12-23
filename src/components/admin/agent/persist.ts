@@ -3,10 +3,11 @@ import { askArgsSchema } from "@/ext/agent-ask";
 import { codeArgsSchema } from "@/ext/agent-code";
 import { agentDisplaySchema } from "@/ext/agent-display";
 import { agentPreviewSchema } from "@/ext/agent-preview";
-import type { AgentProposal } from "@/ext/agent-loop";
 import type { AiChatContentBlock, AiChatMessage } from "@/ext/providers/ai";
+import { adminPath } from "@/ext/agent-admin-url";
+import type { AgentChangeItem } from "@/ext/agent-loop";
 import { withStorage } from "./persist-keys";
-import { findDanglingToolUseIds } from "./transcript";
+import { applyChangesResolution, findDanglingToolUseIds } from "./transcript";
 import type { TranscriptState } from "./transcript";
 
 // docs/spec-admin-agent.md §5:面板 transcript 的 localStorage 保存,抽成純函式。
@@ -61,16 +62,18 @@ export {
 /** payload 內的形狀版本。與 key 前綴的版本各管一件事:前綴管「這一批 key 屬於誰」,
  *  這個管「這份 JSON 是哪一代的形狀」。deserialize 檢查的是這一個。 */
 const PAYLOAD_VERSION = 1;
+// 早先存的對話(一次一個提案、沒有執行 id)仍然讀得回來:形狀的差別在讀取時補上
+// (見 legacyProposalSchema 與 stateSchema),不另開版本號。
 
 /**
  * 單一 key 的字元上限。
  *
  * localStorage 的配額大約 5MB(而且多數瀏覽器算的是 UTF-16 碼元,不是位元組),
  * 那是**整個 origin** 共用的 —— 後台還有別的東西住在裡面。工具結果可以很肥
- * (單筆上限 4,000 字 × 每輪多筆 × 多輪),所以這裡取一個遠低於配額的值:撐爆的
+ * (單筆可以到兩萬多字),所以這裡取一個低於配額不少的值:撐爆的
  * 後果不是這一頁壞掉,是同一個站的其他功能開始寫不進去。
  */
-export const AGENT_TRANSCRIPT_MAX_CHARS = 512_000;
+export const AGENT_TRANSCRIPT_MAX_CHARS = 1_000_000;
 
 // ---------------------------------------------------------------------------
 // schema
@@ -116,34 +119,74 @@ const messageSchema = z.object({
   content: z.array(contentBlockSchema),
 });
 
+const entryRefSchema = z.object({ type: z.string(), id: z.string() }).optional().catch(undefined);
+
 /** 同 contentBlockSchema 的 tool_use:`args` 是 unknown,transform 把鍵補回必填。 */
-const proposalSchema = z
+const changeItemSchema = z
   .object({
+    id: z.string().min(1),
     toolName: z.string().min(1),
-    toolUseId: z.string().min(1),
     args: z.unknown(),
     summary: z.string(),
+    title: z.string().optional(),
+    entry: entryRefSchema,
+    risk: z.enum(["draft", "live", "sensitive"]),
     // 壞掉的預覽當作沒有(卡片退回參數表),不讓整份對話因此讀不回來。
     preview: agentPreviewSchema.optional().catch(undefined),
   })
   .transform(
-    (proposal): AgentProposal => ({
-      toolName: proposal.toolName,
-      toolUseId: proposal.toolUseId,
-      args: proposal.args,
-      summary: proposal.summary,
-      ...(proposal.preview ? { preview: proposal.preview } : {}),
+    ({ preview, ...item }): AgentChangeItem => ({
+      ...item,
+      args: item.args,
+      ...(preview ? { preview } : {}),
     }),
   );
 
+const changeSetSchema = z.object({ id: z.string().min(1), items: z.array(changeItemSchema).min(1) });
+
+const changeResultSchema = z.object({
+  id: z.string().min(1),
+  toolName: z.string(),
+  state: z.enum(["staged", "pending", "approved", "rejected", "running", "done", "failed", "stale"]),
+  error: z.string().optional(),
+  // 存起來的東西改得動,而這會變成一個連結:只收站內的後台網址。
+  adminUrl: z
+    .string()
+    .optional()
+    .transform(adminPath),
+  undo: z.boolean().optional(),
+});
+
+/** 舊版的一次一個提案。參數當時由瀏覽器送回去執行,那條路已經不在了。 */
+const legacyProposalSchema = z.object({
+  toolName: z.string().min(1),
+  toolUseId: z.string().min(1),
+  args: z.unknown(),
+  summary: z.string(),
+  preview: agentPreviewSchema.optional().catch(undefined),
+});
+
 const toolCallLogSchema = z.object({
   toolName: z.string().min(1),
+  label: z.string().optional(),
   ok: z.boolean(),
   error: z.string().optional(),
   truncated: z.boolean(),
   // 結果卡:直接吃 server 端那一份守門。這裡不另外定義,因為「什麼樣的 display
   // 畫得出來」的答案只有一個(agent-display.ts 的上限與 .strict()),而它已經寫好了。
   display: agentDisplaySchema.optional(),
+  changes: z
+    .array(
+      z.object({
+        state: z.enum(["done", "staged"]),
+        summary: z.string(),
+        title: z.string().optional(),
+        entry: entryRefSchema,
+        adminUrl: z.string().optional().transform(adminPath),
+        undo: z.boolean().optional(),
+      }),
+    )
+    .optional(),
 });
 
 const askAnswerSchema = z.object({
@@ -172,12 +215,50 @@ const entrySchema = z.union([
     calls: z.array(toolCallLogSchema),
   }),
   z.object({
-    kind: z.literal("proposal"),
+    kind: z.literal("changes"),
     id: entryIdSchema,
-    proposal: proposalSchema,
-    resolution: z.enum(["pending", "confirmed", "cancelled"]),
-    outcome: z.object({ ok: z.boolean(), detail: z.string() }).optional(),
+    set: changeSetSchema,
+    toolUseId: z.string().min(1),
+    resolution: z.enum(["pending", "decided", "expired"]),
+    results: z.array(changeResultSchema).optional(),
   }),
+  // 舊版的提案 → 只有一項的核可卡。還沒按的那一張按了也沒有東西可以執行,標成過期。
+  z
+    .object({
+      kind: z.literal("proposal"),
+      id: entryIdSchema,
+      proposal: legacyProposalSchema,
+      resolution: z.enum(["pending", "confirmed", "cancelled"]),
+      outcome: z.object({ ok: z.boolean(), detail: z.string() }).optional(),
+    })
+    .transform(({ id, proposal, resolution, outcome }) => {
+      const { toolUseId, toolName, args, summary, preview } = proposal;
+      return {
+        kind: "changes" as const,
+        id,
+        toolUseId,
+        set: {
+          id: "legacy",
+          items: [{ id: "c1", toolName, args, summary, risk: "sensitive" as const, ...(preview ? { preview } : {}) }],
+        },
+        ...(resolution === "pending"
+          ? { resolution: "expired" as const }
+          : {
+              resolution: "decided" as const,
+              results: [
+                {
+                  id: "c1",
+                  toolName,
+                  ...(resolution === "cancelled"
+                    ? { state: "rejected" as const }
+                    : outcome?.ok
+                      ? { state: "done" as const }
+                      : { state: "failed" as const, ...(outcome ? { error: outcome.detail } : {}) }),
+                },
+              ],
+            }),
+      };
+    }),
   z.object({
     kind: z.literal("ask"),
     id: entryIdSchema,
@@ -201,31 +282,67 @@ const entrySchema = z.union([
   z.object({
     kind: z.literal("notice"),
     id: entryIdSchema,
-    tone: z.enum(["maxSteps", "error"]),
+    tone: z.enum(["limit", "stopped", "error"]),
     detail: z.string().optional(),
   }),
+  z
+    .object({ kind: z.literal("notice"), id: entryIdSchema, tone: z.literal("maxSteps") })
+    .transform(({ id }) => ({ kind: "notice" as const, id, tone: "limit" as const, detail: "steps" })),
 ]);
 
-const stateSchema = z.object({
-  messages: z.array(messageSchema),
-  entries: z.array(entrySchema),
-  pending: proposalSchema.nullable(),
-  pendingAsk: z
-    .object({ ask: askArgsSchema, toolUseId: z.string().min(1) })
-    .nullable(),
-  // `.default(null)` 讓 §4.7 之前寫下的 payload 仍然讀得回來。這**不是**跨版本
-  // 搬運(見 PAYLOAD_VERSION 的說明):沒有欄位要改寫、沒有一條只跑一次的路徑,
-  // 只是「這個鍵不存在」與「這個鍵是 null」本來就同義。為了一個純追加的欄位把
-  // 所有人手上的對話丟掉,代價與收穫不成比例。
-  pendingCode: z
-    .object({ code: codeArgsSchema, toolUseId: z.string().min(1) })
-    .nullable()
-    .default(null),
-  seq: z.number().int().min(0),
-});
+const stateSchema = z
+  .object({
+    messages: z.array(messageSchema),
+    entries: z.array(entrySchema),
+    /** 舊版的待確認提案(見下面的 transform)。 */
+    pending: legacyProposalSchema.nullish(),
+    pendingChanges: z
+      .object({ set: changeSetSchema, toolUseId: z.string().min(1), stopped: z.boolean() })
+      .nullable()
+      .default(null),
+    pendingAsk: z
+      .object({ ask: askArgsSchema, toolUseId: z.string().min(1) })
+      .nullable(),
+    // `.default(null)` 讓 §4.7 之前寫下的 payload 仍然讀得回來。這**不是**跨版本
+    // 搬運:沒有欄位要改寫、沒有一條只跑一次的路徑,
+    // 只是「這個鍵不存在」與「這個鍵是 null」本來就同義。為了一個純追加的欄位把
+    // 所有人手上的對話丟掉,代價與收穫不成比例。
+    pendingCode: z
+      .object({ code: codeArgsSchema, toolUseId: z.string().min(1) })
+      .nullable()
+      .default(null),
+    // 下面三個同理:沒有這個鍵就是還沒有。工作方式讀不懂時退回每次都問 —— 存起來的字串
+    // 改得動,而這一格寬鬆的代價是東西自己動。
+    runId: z.string().min(1).max(200).nullable().catch(null),
+    mode: z.enum(["ask", "draft"]).catch("ask"),
+    plan: z
+      .array(z.object({ text: z.string(), status: z.enum(["pending", "in_progress", "done"]) }))
+      .catch([]),
+    seq: z.number().int().min(0),
+  })
+  .transform(({ pending, ...state }, ctx): TranscriptState => {
+    if (!pending) return state;
+    // 還沒按的舊提案:補一則「沒有執行」的結果,對話才送得出去(transcript.ts 的鐵律)。
+    // 對不上懸空的那個 tool_use 就整份不要 —— 憑空多一則結果一樣會被上游拒收。
+    const dangling = findDanglingToolUseIds(state.messages);
+    if (dangling.length !== 1 || dangling[0] !== pending.toolUseId) {
+      ctx.addIssue({ code: "custom", message: "pending proposal does not match the transcript" });
+      return z.NEVER;
+    }
+    return applyChangesResolution(
+      {
+        ...state,
+        pendingChanges: {
+          set: { id: "legacy", items: [] },
+          toolUseId: pending.toolUseId,
+          stopped: true,
+        },
+      },
+      { kind: "expired" },
+    );
+  });
 
-/** 版本不符 → safeParse 直接失敗 → deserialize 回 null。不做跨版本搬運:一份舊形狀
- *  的對話值不了一條「只在升級當下跑一次、之後永遠沒人測」的遷移路徑。 */
+/** 版本不符 → safeParse 直接失敗 → deserialize 回 null。 */
 const payloadSchema = z.object({
   v: z.literal(PAYLOAD_VERSION),
   state: stateSchema,
@@ -242,11 +359,11 @@ const payloadSchema = z.object({
  * transcript.ts 的那條鐵律,而它有一個合法的例外:還沒被處置的那張卡。
  *
  *   · 沒有待處理的卡 → 一個懸空的 tool_use 都不能有;
- *   · 有 pending / pendingAsk / pendingCode → 恰好一個懸空,而且必須就是那張卡的
+ *   · 有 pendingChanges / pendingAsk / pendingCode → 恰好一個懸空,而且必須就是那張卡的
  *     toolUseId。
  *
- * 第二條的「必須是那一個」不是潔癖:pending 指著一個**已經有結果**的 tool_use 時,
- * 按下確認會補出第二則同 id 的 tool_result;而 pending 指著一個**不存在**的
+ * 第二條的「必須是那一個」不是潔癖:卡片指著一個**已經有結果**的 tool_use 時,
+ * 按下核可會補出第二則同 id 的 tool_result;而卡片指著一個**不存在**的
  * tool_use 時,那張卡按下去等於憑空生出一則結果。兩種都會讓下一次 /chat 被拒收。
  *
  * 沙盒卡(§4.7)算在同一個例外裡,而且它的還原**會自己跑完**:面板一掛載就把它
@@ -260,7 +377,7 @@ const payloadSchema = z.object({
  */
 export function isRestorableState(state: TranscriptState): boolean {
   // transcript.ts:loop 一輪最多攔下一個 tool_use,三張卡不可能同時待處理。
-  const cards = [state.pending, state.pendingAsk, state.pendingCode].filter(
+  const cards = [state.pendingChanges, state.pendingAsk, state.pendingCode].filter(
     (card) => card !== null,
   );
   if (cards.length > 1) return false;
@@ -271,7 +388,7 @@ export function isRestorableState(state: TranscriptState): boolean {
 
   const dangling = findDanglingToolUseIds(state.messages);
   const allowed =
-    state.pending?.toolUseId ??
+    state.pendingChanges?.toolUseId ??
     state.pendingAsk?.toolUseId ??
     state.pendingCode?.toolUseId ??
     null;
@@ -283,11 +400,42 @@ export function isRestorableState(state: TranscriptState): boolean {
 // 容量:超過上限就從**最舊的一輪**開始砍
 // ---------------------------------------------------------------------------
 
+/** 太長的工具結果在存檔裡留多少。 */
+const STORED_RESULT_CHARS = 1_000;
+/** 最近這幾則照原樣存:那是模型下一步的依據。 */
+const STORED_RESULT_KEEP_LAST = 6;
+
+/**
+ * 一件長工作只有一輪,砍不掉「更早的一輪」。先把較早的工具結果縮短(查詢隨時可以重做),
+ * 還是太大才放棄。只影響存起來的那一份;縮短的地方照樣標注。
+ */
+function shortenResults(state: TranscriptState): TranscriptState {
+  const from = state.messages.length - STORED_RESULT_KEEP_LAST;
+  return {
+    ...state,
+    messages: state.messages.map((message, index) =>
+      index >= from
+        ? message
+        : {
+            ...message,
+            content: message.content.map((block) =>
+              block.type === "tool_result" && block.content.length > STORED_RESULT_CHARS
+                ? {
+                    ...block,
+                    content: `${block.content.slice(0, STORED_RESULT_CHARS)}\n…[shortened when the conversation was saved; call the tool again if you need the rest]`,
+                  }
+                : block,
+            ),
+          },
+    ),
+  };
+}
+
 /**
  * 這一則是「使用者自己送出的那一句」嗎。
  *
  * 判準是「role 為 user 且帶 text block」。loop 產生的 user 訊息只裝 tool_result
- * (agent-loop.ts 的 resultMessage),而 appendUserMessage 產生的恰好是一個 text
+ * (agent-loop.ts 的 handleUses),而 appendUserMessage 產生的恰好是一個 text
  * block —— 兩者在形狀上就分得開,不必另外記旗標。
  */
 function isUserSend(message: AiChatMessage): boolean {
@@ -324,8 +472,8 @@ function indexOfNth<T>(items: readonly T[], match: (item: T) => boolean, nth: nu
  * 砍則是漸進的:舊的那幾輪不見了,手上這一輪還在。而上面那段證明讓「砍」不必付
  * 破壞鐵律的風險 —— 切點的安全性是 canSend 給的,不是靠掃描猜出來的。
  *
- * 砍到只剩一輪還是超標(單筆巨大的工具結果)時仍然回 null,由 serialize 決定不存。
- * 那時「不存」才是唯一剩下的安全選項。
+ * 砍到只剩一輪還是超標(一件很長的工作)時回 null,由 serialize 先縮短工具結果,
+ * 還是不行才不存。
  */
 function dropOldestTurn(state: TranscriptState): TranscriptState | null {
   const messageCut = indexOfNth(state.messages, isUserSend, 2);
@@ -347,11 +495,12 @@ function dropOldestTurn(state: TranscriptState): TranscriptState | null {
  * key,不是留著上一份)。
  *
  * 三種回 null 的情形:state 本身就不合法(那是 bug,但不該把 bug 存起來留到下次)、
- * 砍到不能再砍還是超標、序列化本身失敗。
+ * 砍到不能再砍、縮到不能再縮還是超標、序列化本身失敗。
  */
 export function serializeTranscript(state: TranscriptState): string | null {
   if (!isRestorableState(state)) return null;
   let candidate: TranscriptState = state;
+  let shortened = false;
   for (;;) {
     let raw: string;
     try {
@@ -363,8 +512,13 @@ export function serializeTranscript(state: TranscriptState): string | null {
     }
     if (raw.length <= AGENT_TRANSCRIPT_MAX_CHARS) return raw;
     const trimmed = dropOldestTurn(candidate);
-    if (trimmed === null) return null;
-    candidate = trimmed;
+    if (trimmed) {
+      candidate = trimmed;
+      continue;
+    }
+    if (shortened) return null;
+    shortened = true;
+    candidate = shortenResults(candidate);
   }
 }
 

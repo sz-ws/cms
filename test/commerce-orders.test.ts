@@ -239,4 +239,14 @@ describe("listOrders / countByStatus", () => {
       paid: 2,
     });
   });
+
+  it("orderNos 只列這幾張;空陣列是沒有,不是全部", async () => {
+    await seed("NO-A");
+    await seed("NO-B", "paid");
+    await seed("NO-C");
+    const list = async (orderNos: string[]) => (await listOrders(deps(), TABLE, { orderNos })).map((o) => o.orderNo).sort();
+    expect(await list(["NO-A", "NO-B", "' OR 1=1 --"])).toEqual(["NO-A", "NO-B"]);
+    expect(await list([])).toEqual([]);
+    expect((await listOrders(deps(), TABLE, { orderNos: ["NO-A", "NO-B"], status: "paid" })).map((o) => o.orderNo)).toEqual(["NO-B"]);
+  });
 });

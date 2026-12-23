@@ -10,8 +10,11 @@ import { getSiteTimeZone } from "@/lib/datetime-server";
 import { fmtDate } from "@/ext/dx/views/field-utils";
 import { getContentProvider, toTypeDef } from "@/ext/dx/runtime";
 import type { DeclarativeContentType } from "@/ext/dx/manifest";
+import type { Extension } from "@/ext/types";
 import { getOgTemplate } from "@/components/og/templates";
 import { decodePathSegments } from "@/ext/dx/route-matcher";
+import { publicAuthorName } from "@/ext/dx/public-author";
+import { assertMinRole, AuthError, getSessionUser } from "@/lib/auth";
 // ⚠️ 不要加回 `export const runtime = "edge"`。
 //
 // 它原本寫著「刻意用 edge runtime,避免 OG template 查找拉進 Node 側的
@@ -28,7 +31,10 @@ import { decodePathSegments } from "@/ext/dx/route-matcher";
 //
 // URL: /api/og/<extId>/<type>/<slug>
 //   - requires the extension to be enabled
-//   - requires contentType <type> to have public route(s)
+//   - signed out: only a published entry of a type with a public detail route. Anything else
+//     (draft, scheduled, no public page) answers exactly like an entry that does not exist.
+//   - staff (the same people /api/preview lets in): drafts too; the editor's preview uses this URL
+//   - `?v=<updatedAt>` is the address pages print; only that one is cached for long
 //   - requires manifest.og.image.template (e.g. "blog", "changelog", ...)
 //   - resolved at runtime via dynamic import; missing templates return 404
 //
@@ -65,8 +71,28 @@ function dateText(value: unknown, timeZone: string): string {
   return fmtDate(typeof value === "number" && Number.isFinite(value) ? value : Date.now(), timeZone);
 }
 
-function metaText(data: Record<string, unknown>, fields: { key: string }[], timeZone: string) {
-  const author = pickField<string>(data, fields, ["author", "byline"]);
+/** 圖片引擎只收絕對網址;媒體欄存的 storage key 交給它會讓整張圖失敗。 */
+function absoluteImage(value: unknown): string | undefined {
+  return typeof value === "string" && /^https?:\/\//i.test(value) ? value : undefined;
+}
+
+/** 沒登入的人看不看得到這一筆:已發佈,而且這個型別有公開的詳情頁。 */
+function isPublic(ext: Extension, type: string, status: string): boolean {
+  return status === "published" && (ext.publicRoutes ?? []).some((route) => route.detailOf === type);
+}
+
+/** 可以預覽草稿的人,規則同 /api/preview(editor 以上;自訂角色算)。 */
+async function canPreview(): Promise<boolean> {
+  try {
+    assertMinRole(await getSessionUser(), "editor");
+    return true;
+  } catch (error) {
+    if (error instanceof AuthError) return false;
+    throw error;
+  }
+}
+
+function metaText(data: Record<string, unknown>, fields: { key: string }[], timeZone: string, author: string) {
   const publishedAt = pickField<number>(data, fields, ["publishedAt", "date"]);
   const category = pickField<string>(data, fields, ["category", "kind"]);
   const parts: string[] = [];
@@ -85,7 +111,7 @@ function categoryText(
   return "ARTICLE";
 }
 
-export async function GET(_req: Request, { params }: RouteParams) {
+export async function GET(req: Request, { params }: RouteParams) {
   const { extId, type, slug: rawSlug } = await params;
   // 中文 slug 可能以編碼或已解碼的形式到這裡;解一次、壞掉的 `%` 序列 → 404
   // (理由見 decodePathSegments)。
@@ -106,6 +132,8 @@ export async function GET(_req: Request, { params }: RouteParams) {
   const def = toTypeDef(extId, ct);
   const entry = await provider.getBySlug(def.type, slug);
   if (!entry) return new Response("Not found", { status: 404 });
+  const visitorsSeeIt = isPublic(ext, type, entry.status);
+  if (!visitorsSeeIt && !(await canPreview())) return new Response("Not found", { status: 404 });
 
   const data = entry.data as Record<string, unknown>;
   const fields = ct.fields;
@@ -120,6 +148,12 @@ export async function GET(_req: Request, { params }: RouteParams) {
   const timeZone = await getSiteTimeZone();
   const fallbackTitle = slug.replace(/[-_]/g, " ");
 
+  // author 欄存的是內部 user id:只印查得到的名字(同詳情頁);byline 是手打的字,原樣用。
+  const author =
+    (await publicAuthorName(pickField<string>(data, fields, ["author"]))) ??
+    pickField<string>(data, fields, ["byline"]) ??
+    "";
+
   const props: Record<string, unknown> = {};
   switch (og.template) {
     case "blog":
@@ -127,9 +161,9 @@ export async function GET(_req: Request, { params }: RouteParams) {
         category: categoryText(data, fields),
         title: text(data, fields, ["title", "name", "headline"], fallbackTitle),
         excerpt: text(data, fields, ["excerpt", "summary", "description"], ""),
-        author: text(data, fields, ["author", "byline"], "Unknown"),
-        meta: metaText(data, fields, timeZone),
-        avatar: pickField<string>(data, fields, ["avatar", "cover"]) ?? undefined,
+        author: author || brand,
+        meta: metaText(data, fields, timeZone, author),
+        avatar: absoluteImage(pickField(data, fields, ["avatar", "cover"])),
         brand,
       });
       break;
@@ -170,7 +204,7 @@ export async function GET(_req: Request, { params }: RouteParams) {
     case "quote":
       Object.assign(props, {
         quote: text(data, fields, ["quote", "body", "excerpt"], ""),
-        author: text(data, fields, ["author", "name"], "Anon"),
+        author: author || text(data, fields, ["name"], ""),
         brand,
       });
       break;
@@ -206,11 +240,30 @@ export async function GET(_req: Request, { params }: RouteParams) {
   // 放進 handler 之後,那段程式碼只在真的有請求時才求值 —— 那時已經在 workerd 上,
   // wasm 模組 import 是原生支援的。
   const { ImageResponse, loadGoogleFont } = await import("workers-og");
-  return new ImageResponse(React.createElement(Component, props), {
-    width: 1200,
-    height: 630,
-    fonts: await ogFonts(collectText(props), loadGoogleFont),
+  // 整張畫完才回:ImageResponse 是邊畫邊送的 200,畫到一半失敗時破圖會帶著長效快取被存下來。
+  let png: ArrayBuffer;
+  try {
+    png = await new ImageResponse(React.createElement(Component, props), {
+      width: 1200,
+      height: 630,
+      fonts: await ogFonts(collectText(props), loadGoogleFont),
+    }).arrayBuffer();
+  } catch (error) {
+    console.error(`[og] ${def.type} could not be drawn`, error);
+    return new Response("Image unavailable", { status: 500, headers: { "Cache-Control": "no-store" } });
+  }
+  return new Response(png, {
+    headers: {
+      "Content-Type": "image/png",
+      "Cache-Control": cacheControl(visitorsSeeIt, new URL(req.url).searchParams.get("v"), entry.updatedAt),
+    },
   });
+}
+
+/** 內容改了,頁面印的 `?v=` 就換一個,所以對得上的那個網址可以一直留著;沒帶或過時的只留幾分鐘。 */
+function cacheControl(visitorsSeeIt: boolean, version: string | null, updatedAt: number): string {
+  if (!visitorsSeeIt) return "private, no-store";
+  return version === String(updatedAt) ? "public, max-age=31536000, immutable" : "public, max-age=300";
 }
 
 // ---- 字型 ------------------------------------------------------------------

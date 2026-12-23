@@ -1,7 +1,7 @@
+import { guardMutation } from "@/lib/api-guard";
 import { z } from "zod";
 import { REGISTRY_VERSION_RE } from "@/lib/registry-versions";
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { requireAuth } from "@/lib/auth";
 import { hitRateLimit } from "@/lib/rate-limit";
 import {
   assertKnownRegistrySource,
@@ -19,20 +19,17 @@ import {
 } from "@/ext/dx/scripts";
 import { scriptsCompiledIn } from "@/ext/dx/scripts-compiled";
 import { validateStylesheet } from "@/ext/dx/stylesheet-guard";
-import {
-  isStaleInstallConflict,
-  migrationHistoryChanged,
-} from "@/ext/dx/install-contract";
+import { migrationHistoryChanged } from "@/ext/dx/install-contract";
+import { commitDeclarativeInstall } from "@/ext/dx/install-commit";
+import { newWebhookTargets } from "@/ext/dx/webhook-targets";
+import { contentContractChanges, hashContentChanges } from "@/ext/dx/content-contract";
 import { missingCapabilities } from "@/ext/features";
 import {
   availableServices,
   unmetRequiredServices,
 } from "@/ext/service-requirements";
 import { validatePromptValues } from "@/ext/dx/install-prompts";
-import {
-  buildDeclarativeMigrationBatch,
-  buildInstallRevisionClaim,
-} from "@/ext/dx/declarative-migrate";
+import { appliedMigrationCount } from "@/ext/dx/declarative-migrate";
 import { satisfies } from "@/ext/semver";
 import { CORE_API_VERSION } from "@/ext/version";
 import {
@@ -43,24 +40,16 @@ import { db } from "@/lib/db";
 import {
   declarativeExtensions as dxTable,
   declarativePrevious,
-  extMigrations,
   extensions as extTable,
-  settings,
 } from "@/lib/schema";
-import { desc, eq, like } from "drizzle-orm";
-import { getExtRuntime, invalidateExtRuntimeMemo } from "@/ext/loader";
+import { eq } from "drizzle-orm";
+import { getExtRuntime } from "@/ext/loader";
 import { isBuiltinDeclarative } from "@/ext/builtin-declaratives";
 import { installVerdict, unmetRequirements } from "@/ext/plugin-ref";
 import { byId, listInstalledPlugins } from "@/ext/installed-plugins";
-import { wrote } from "@/lib/visitor-facing";
-import {
-  prepareExtensionSettingValues,
-  invalidateSettingsCache,
-} from "@/lib/settings";
-import type { BatchItem } from "drizzle-orm/batch";
 
 // core-v2 §3.4:POST /api/registry/install。admin + Origin 檢查。
-// body { id, source, promptValues?, approveScripts? }。install 與 update 共用(upsert semantics)。
+// body { id, source, promptValues?, approveScripts?, approveWebhooks?, approveContentChanges? }。install 與 update 共用(upsert semantics)。
 // promptValues:對應 manifest.installPrompts 的使用者填值(見 validatePromptValues);
 // 未宣告 installPrompts 的 manifest 忽略此欄位(空物件驗證一律通過)。
 //
@@ -85,6 +74,10 @@ const bodySchema = z
     promptValues: z.record(z.string(), z.unknown()).optional(),
     // 1.48.0:管理員在核准畫面看過的 scripts hash(manifest 帶 scripts 時才需要)。
     approveScripts: z.string().regex(SCRIPTS_HASH_RE).optional(),
+    // 更新會影響既有內容時,管理員看過的那份清單的 hash(@/ext/dx/content-contract)。
+    approveContentChanges: z.string().regex(SCRIPTS_HASH_RE).optional(),
+    // 插件會把站上的資料送到別的伺服器時,管理員同意過的那份清單的 hash(@/ext/dx/webhook-targets)。
+    approveWebhooks: z.string().regex(SCRIPTS_HASH_RE).optional(),
     // 1.50.0:已安裝的版本是從別的來源裝的 —— 管理員確認要改用這個來源時,把當初的來源
     // 原樣送回(證明看過是誰被取代)。1.52.0 起 identity 相同也要確認(付費插件:第二個
     // registry 不能靜悄悄換掉已裝的插件)。見 @/ext/plugin-ref 的 installVerdict。
@@ -104,22 +97,8 @@ const bodySchema = z
   );
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  let user;
-  try {
-    user = await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const user = await guardMutation(req, () => requireAuth("admin"));
+  if (user instanceof Response) return user;
 
   // Phase E §4: rate limit installs by user (30/min) — this fetches an
   // external manifest per call, worth bounding even for an admin-only route.
@@ -140,7 +119,7 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json({ error: "invalid_input" }, { status: 400 });
   }
 
-  const { id, promptValues, approveScripts, version } = parsed;
+  const { id, promptValues, approveScripts, approveWebhooks, approveContentChanges, version } = parsed;
   const inlineManifest = parsed.manifest;
   let { source, confirmSource } = parsed;
 
@@ -262,24 +241,37 @@ export async function POST(req: Request): Promise<Response> {
     .where(eq(dxTable.id, id))
     .limit(1);
   let previousManifest: typeof manifest | undefined;
+  // 裝著的那一份讀不懂(JSON 壞了,或核心升級後通不過驗證)。確認不了它是不是同一個插件,
+  // 所以一般更新照舊擋下;回到上一版例外 —— 那一份正是被它換掉的,而插件已經不能執行。
+  let installedBroken = false;
   if (existingRows[0]) {
-    let previousJson: unknown;
-    try {
-      previousJson = JSON.parse(existingRows[0].manifest);
-    } catch {
-      return Response.json(
-        { error: "installed_manifest_invalid" },
-        { status: 409 },
-      );
+    const previousJson = parseJson(existingRows[0].manifest);
+    previousManifest = parseManifest(previousJson).manifest;
+    if (!previousManifest) {
+      if (!rollbackRow) {
+        return Response.json(
+          { error: "installed_manifest_invalid" },
+          { status: 409 },
+        );
+      }
+      installedBroken = true;
+      const migrations = (previousJson as { migrations?: unknown } | null)?.migrations;
+      const historyChanged = Array.isArray(migrations)
+        ? migrationHistoryChanged(migrations.map(String), manifest.migrations ?? [])
+        : (await appliedMigrationCount(id)) > (manifest.migrations ?? []).length;
+      if (historyChanged) {
+        return Response.json(
+          {
+            error: "migration_history_changed",
+            fromVersion: existingRows[0].version,
+            toVersion: manifest.version,
+          },
+          { status: 409 },
+        );
+      }
     }
-    const previousResult = parseManifest(previousJson);
-    if (!previousResult.ok || !previousResult.manifest) {
-      return Response.json(
-        { error: "installed_manifest_invalid" },
-        { status: 409 },
-      );
-    }
-    previousManifest = previousResult.manifest;
+  }
+  if (existingRows[0] && previousManifest) {
     // 回到上一版是管理員明確的動作:上一版若來自別的來源,當作已確認。
     if (rollbackRow) confirmSource = existingRows[0].source ?? undefined;
     // 1.50.0:同 id 已經裝了東西 —— 先確定是同一個插件,再談版本相容。identity 一旦
@@ -460,6 +452,20 @@ export async function POST(req: Request): Promise<Response> {
     }
   }
 
+  // webhook 會把整個站的事件送到外面的伺服器。跟裝著的那一版比,多了一種或換了網址 → 409,列出
+  // 送什麼、送到哪裡;帶回同一份清單的 hash 才裝。原本就在送的沿用。回到上一版也一樣要問。
+  const webhooks = await newWebhookTargets(previousManifest, manifest);
+  if (webhooks && approveWebhooks !== webhooks.hash) {
+    return Response.json(
+      {
+        error: approveWebhooks === undefined ? "webhooks_review_required" : "webhooks_changed",
+        hash: webhooks.hash,
+        webhooks: webhooks.targets,
+      },
+      { status: 409 },
+    );
+  }
+
   // 1.8.0 stylesheet(可選):manifest 宣告 stylesheet:"style.css" → 抓取並驗證。
   // fetch 或 validate 任一失敗 → 400 invalid_stylesheet,且在「任何 DB 寫入之前」
   // (含 migrations)fail fast —— extension 不安裝/不更新。manifest 未宣告 → NULL
@@ -506,172 +512,54 @@ export async function POST(req: Request): Promise<Response> {
     validatedStylesheet = rawCss;
   }
 
-  // Ensure the committed revision always advances, even for two operations in
-  // the same millisecond. The observed revision is claimed inside the batch.
-  const tombstones = existingRows[0]
-    ? []
-    : await db()
-        .select({ appliedAt: extMigrations.appliedAt })
-        .from(extMigrations)
-        .where(like(extMigrations.id, `${id}:install:%`))
-        .orderBy(desc(extMigrations.appliedAt))
-        .limit(1);
-  const previousRevision: number | "new" = existingRows[0]
-    ? existingRows[0].updatedAt
-    : (tombstones[0]?.appliedAt ?? "new");
-  const now =
-    typeof previousRevision === "number"
-      ? Math.max(Date.now(), previousRevision + 1)
-      : Date.now();
-  const promptedKeys = new Set(Object.keys(promptedValues));
-  const secretKeys = new Set(
-    (manifest.settings ?? [])
-      .filter((field) => field.secret)
-      .map((field) => `ext.${id}.${field.key}`),
-  );
-  const promptedEntries: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(promptedValues)) {
-    promptedEntries[`ext.${id}.${key}`] = value;
-  }
-
-  const defaultEntries: Record<string, unknown> = {};
-  for (const field of manifest.settings ?? []) {
-    if (!promptedKeys.has(field.key)) {
-      defaultEntries[`ext.${id}.${field.key}`] = field.default;
+  // 新版會讓既有內容看不到或存不回去 → 409,列出每一項與影響的筆數;帶回同一份清單的 hash 才裝。
+  // 放在所有檢查的最後:管理員確認之後就真的會裝。第一次安裝沒有可比的,影響零筆的不算。
+  if (previousManifest) {
+    const changes = await contentContractChanges(previousManifest, manifest);
+    if (changes.length > 0) {
+      const hash = await hashContentChanges(changes);
+      if (approveContentChanges !== hash) {
+        return Response.json(
+          {
+            error:
+              approveContentChanges === undefined
+                ? "content_changes_review_required"
+                : "content_changes_changed",
+            hash,
+            changes,
+            fromVersion: existingRows[0].version,
+            toVersion: manifest.version,
+          },
+          { status: 409 },
+        );
+      }
     }
   }
 
-  let preparedPrompted: Record<string, string>;
-  let preparedDefaults: Record<string, string>;
-  let migrationItems: BatchItem<"sqlite">[];
-  try {
-    preparedPrompted = await prepareExtensionSettingValues(
-      promptedEntries,
-      secretKeys,
-    );
-    preparedDefaults = await prepareExtensionSettingValues(
-      defaultEntries,
-      secretKeys,
-    );
-    migrationItems = await buildDeclarativeMigrationBatch(
-      id,
-      manifest.migrations ?? [],
-      now,
-    );
-  } catch (e) {
+  const committed = await commitDeclarativeInstall({
+    id,
+    manifest,
+    source: source ?? null,
+    stylesheet: validatedStylesheet,
+    scriptsApproval,
+    promptedValues,
+    existing: existingRows[0],
+    discardReplaced: installedBroken,
+  });
+  if (!committed.ok) {
     return Response.json(
-      {
-        error: "install_prepare_failed",
-        message: e instanceof Error ? e.message : "unknown error",
-      },
-      { status: 500 },
+      { error: committed.error, message: committed.message },
+      { status: committed.error === "stale_install_conflict" ? 409 : 500 },
     );
   }
-
-  // D1 batch has transaction semantics. Migrations + markers, manifest enable,
-  // defaults and prompted settings now commit or roll back as one unit.
-  const batch: BatchItem<"sqlite">[] = [
-    buildInstallRevisionClaim(id, previousRevision, now),
-    ...migrationItems,
-  ];
-  batch.push(
-    db()
-      .insert(dxTable)
-      .values({
-        id,
-        manifest: JSON.stringify(manifest),
-        version: manifest.version,
-        enabled: 1,
-        source: source ?? null,
-        stylesheet: validatedStylesheet,
-        scriptsApproval: scriptsApproval ?? null,
-        installedAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: dxTable.id,
-        set: {
-          manifest: JSON.stringify(manifest),
-          version: manifest.version,
-          enabled: 1,
-          source: source ?? null,
-          stylesheet: validatedStylesheet,
-          ...(scriptsApproval !== undefined ? { scriptsApproval } : {}),
-          updatedAt: now,
-        },
-      }),
-  );
-  // 內容真的換了:把被換掉的那一份存起來,給「回到上一版」(migrations/0027)。退回時也一樣,
-  // 所以可以再前進回去。
-  const replaced = existingRows[0];
-  if (replaced && replaced.manifest !== JSON.stringify(manifest)) {
-    const previous = {
-      manifest: replaced.manifest,
-      version: replaced.version,
-      source: replaced.source,
-      stylesheet: replaced.stylesheet,
-      scriptsApproval: replaced.scriptsApproval,
-      replacedAt: now,
-    };
-    batch.push(
-      db()
-        .insert(declarativePrevious)
-        .values({ id, ...previous })
-        .onConflictDoUpdate({ target: declarativePrevious.id, set: previous }),
-    );
-  }
-  for (const [key, value] of Object.entries(preparedDefaults)) {
-    batch.push(
-      db()
-        .insert(settings)
-        .values({
-          key,
-          value,
-          updatedAt: now,
-        })
-        .onConflictDoNothing({ target: settings.key }),
-    );
-  }
-  for (const [key, value] of Object.entries(preparedPrompted)) {
-    batch.push(
-      db()
-        .insert(settings)
-        .values({ key, value, updatedAt: now })
-        .onConflictDoUpdate({
-          target: settings.key,
-          set: { value, updatedAt: now },
-        }),
-    );
-  }
-
-  try {
-    await db().batch(
-      batch as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]],
-    );
-  } catch (e) {
-    const staleClaim = isStaleInstallConflict(e);
-    return Response.json(
-      {
-        error: staleClaim ? "stale_install_conflict" : "install_commit_failed",
-        message: e instanceof Error ? e.message : "unknown error",
-      },
-      { status: staleClaim ? 409 : 500 },
-    );
-  }
-
-  // Commit 已成功;後續 cache/hook 是 best-effort，失敗不得把已完成的 install
-  // 回報成 500(否則 client retry 會面臨 ambiguous committed state)。
-  try {
-    invalidateExtRuntimeMemo();
-    invalidateSettingsCache();
-    const rt = await getExtRuntime();
-    await rt.hooks.doAction("ext:enabled", id);
-  } catch (e) {
-    console.error(`[registry-install] post-commit refresh failed ext="${id}"`, e);
-  }
-  // 2.0:安裝、重裝、更新、回到上一版都在這裡寫完 —— 存起來的公開頁全部重算。放在 try 外面:
-  // hook 失敗也要通知(寫入已經成立);publicContentChanged 自己永不 throw。
-  wrote("extension", id);
 
   return Response.json({ ok: true, id, version: manifest.version });
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }

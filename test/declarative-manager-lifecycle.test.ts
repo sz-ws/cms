@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { createDeleteTables } from "./content-tables";
 
 vi.mock("@/lib/cf", () => ({
   getEnv: () => env,
@@ -55,6 +56,7 @@ beforeAll(async () => {
       "CREATE TABLE IF NOT EXISTS contents (id TEXT PRIMARY KEY, type TEXT NOT NULL, locale TEXT NOT NULL DEFAULT 'en', translation_group TEXT NOT NULL DEFAULT '', slug TEXT, status TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);",
   );
 });
+beforeAll(createDeleteTables);
 
 beforeEach(async () => {
   staleRead.enabled = null;
@@ -78,6 +80,19 @@ describe("declarative lifecycle → publicContentChanged (2.0)", () => {
     publicCache.reasons = [];
     await uninstallDeclarative("demo", true);
     expect(publicCache.reasons).toEqual(["extension:demo"]);
+  });
+});
+
+describe("uninstalling with its content", () => {
+  it("the deleted text does not stay behind in the search index", async () => {
+    await d1().exec(
+      "CREATE VIRTUAL TABLE IF NOT EXISTS content_fts USING fts5(content_id UNINDEXED, type_key UNINDEXED, locale UNINDEXED, title, body); DELETE FROM content_fts;",
+    );
+    const insert = d1().prepare("INSERT INTO content_fts (content_id, type_key, locale, title, body) VALUES (?, ?, 'en', 't', 'a customer wrote this')");
+    await d1().batch([insert.bind("a", "demo.message"), insert.bind("b", "demo2.message"), insert.bind("c", "other.post")]);
+    const left = async () => (await d1().prepare("SELECT content_id FROM content_fts ORDER BY content_id").all()).results.map((r) => r.content_id);
+    await uninstallDeclarative("demo", true);
+    expect(await left()).toEqual(["b", "c"]);
   });
 });
 
@@ -198,7 +213,7 @@ describe("a plugin that another enabled plugin needs", () => {
     await insert("stock", stock, 0);
     await insert("reviews", needing("reviews", [{ id: "stock" }]), 0);
     staleRead.enabled = ["stock"];
-    await expect(enableDeclarative("reviews")).rejects.toThrow("必要插件剛被停用");
+    await expect(enableDeclarative("reviews")).rejects.toThrow("必要的擴充功能剛被停用");
     staleRead.enabled = null;
     expect(await enabledOf("reviews")).toBe(0);
     const claims = await d1().prepare("SELECT id FROM ext_migrations WHERE ext_id='reviews'").all();

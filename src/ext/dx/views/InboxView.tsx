@@ -3,7 +3,7 @@ import { getSiteTimeZone } from "@/lib/datetime-server";
 import { getMessages } from "@/lib/i18n/index";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
 import type { LocalizedString } from "@/lib/i18n/localized";
-import { listSubmissions, submissionCounts } from "@/lib/submissions";
+import { getSubmission, listSubmissions, submissionCounts, type SubmissionRow } from "@/lib/submissions";
 import {
   SUBMISSION_STATES,
   type SubmissionState,
@@ -11,7 +11,9 @@ import {
 } from "../submission";
 import type { DeclarativeContentType } from "../manifest";
 import { displayValue, fieldLabel, pickTitleField } from "./field-utils";
-import { InboxTable, type InboxRowDTO, type InboxFieldMeta } from "./InboxTable";
+import { InboxTable, TrashLink } from "./lazy";
+import type { InboxRowDTO, InboxFieldMeta } from "./InboxTable";
+import { countTrash } from "@/lib/content-trash";
 import { canEditCurrentPage } from "@/lib/access-guards";
 
 // 收件匣的 admin surface。CollectionView 的對照組 —— 差別不在樣式,在語意:
@@ -74,10 +76,19 @@ export async function InboxView({
   const state = parseState(searchParams.state);
   const page = Math.max(1, Number(searchParams.page ?? "1") || 1);
 
-  const [{ items, total }, counts] = await Promise.all([
-    listSubmissions(fullType, { state, page, perPage: PER_PAGE }),
+  const [{ items }, counts, trashed] = await Promise.all([
+    listSubmissions(fullType, { state, page, perPage: PER_PAGE, total: false }),
     submissionCounts(fullType),
+    countTrash(fullType),
   ]);
+  const total = counts[state ?? "total"];
+
+  // ?open=<id>(搜尋、儀表板連過來的):打開那一封。通常就在這一頁;不在的話另外查一筆。
+  const openId = searchParams.open || undefined;
+  const opened =
+    openId && !items.some((entry) => entry.id === openId)
+      ? await getSubmission(fullType, openId)
+      : null;
 
   // 列表只放前幾個欄位(標題欄優先),完整內容留給詳情面板 —— 一封詢問的重點是
   // 「誰、什麼時候、大概講什麼」,不是把整份表單攤在表格裡。
@@ -98,14 +109,15 @@ export async function InboxView({
     label: fieldLabel(f, locale),
   }));
 
-  const rows: InboxRowDTO[] = items.map((entry) => ({
+  const toRow = (entry: SubmissionRow): InboxRowDTO => ({
     id: entry.id,
     state: entry.state,
     repliedAt: entry.repliedAt,
     createdAt: entry.createdAt,
-    cells: listFields.map((f) => displayValue(f, entry.data[f.key], timeZone)),
-    detail: contentType.fields.map((f) => displayValue(f, entry.data[f.key], timeZone)),
-  }));
+    cells: listFields.map((f) => displayValue(f, entry.data[f.key], timeZone, locale)),
+    detail: contentType.fields.map((f) => displayValue(f, entry.data[f.key], timeZone, locale)),
+  });
+  const rows = items.map(toRow);
 
   const base = `/admin/ext/${extId}${adminSlug ? `/${adminSlug}` : ""}`;
   const tabs = [
@@ -119,13 +131,16 @@ export async function InboxView({
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-black/90 admin:text-ink/90">
-          {resolvedTitle}
-        </h1>
-        <p className="text-[12px] text-black/40 admin:text-ink/40">
-          {t["inbox.subtitle"]}
-        </p>
+      <header className="flex items-end justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-black/90 admin:text-ink/90">
+            {resolvedTitle}
+          </h1>
+          <p className="text-[12px] text-black/40 admin:text-ink/40">
+            {t["inbox.subtitle"]}
+          </p>
+        </div>
+        <TrashLink base={base} count={trashed} />
       </header>
 
       <InboxTable
@@ -141,6 +156,8 @@ export async function InboxView({
         perPage={PER_PAGE}
         total={total}
         now={requestTimestamp()}
+        openId={openId}
+        opened={opened ? toRow(opened) : null}
         readOnly={!canEdit}
       />
     </div>

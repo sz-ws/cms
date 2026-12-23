@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { createDeleteTables } from "./content-tables";
 
 // docs/spec-admin-agent.md Phase A:declarative contentTypes → agent tools 的自動生成。
 // 三件事要守住:(1) 生出來的 tool 名字/kind 正確,(2) 收件匣型別不長出 create/update,
@@ -62,8 +63,13 @@ beforeAll(async () => {
   // provider 的 create/update 會留版本快照(best-effort,缺表只是 log)。建起來讓
   // 端到端測試走的是完整寫入路徑,而不是一條吞掉一半的降級路徑。
   await d1().exec(
-    "CREATE TABLE IF NOT EXISTS content_revisions (id TEXT PRIMARY KEY, content_id TEXT NOT NULL, type TEXT NOT NULL, slug TEXT, status TEXT NOT NULL, publish_at INTEGER, data TEXT NOT NULL, actor_id TEXT, reason TEXT NOT NULL, created_at INTEGER NOT NULL);",
+    "CREATE TABLE IF NOT EXISTS content_revisions (id TEXT PRIMARY KEY, content_id TEXT NOT NULL, type TEXT NOT NULL, slug TEXT, status TEXT NOT NULL, publish_at INTEGER, data TEXT NOT NULL, actor_id TEXT, reason TEXT NOT NULL, created_at INTEGER NOT NULL, origin TEXT, origin_id TEXT, origin_app TEXT);",
   );
+});
+beforeAll(createDeleteTables);
+// 版本紀錄記著執行者(u1),搬進垃圾桶時外鍵要對得上。
+beforeAll(async () => {
+  await d1().exec("INSERT OR IGNORE INTO users (id) VALUES ('u1');");
 });
 
 beforeEach(async () => {
@@ -363,14 +369,22 @@ describe("生成的 tools 端到端跑在真的 D1 上", () => {
       id,
       data: { views: 99 },
     });
+    // 寫入只回摘要,不把模型剛寫的整筆再送回去。
+    expect(updated).toEqual({
+      ok: true,
+      result: { id, slug: "concentric-radii", status: "published", updatedAt: expect.any(Number), adminUrl: null, warnings: [], revisionId: expect.any(String) },
+      // 這次留下的版本,給稽核頁的還原用。
+      revision: { id: expect.any(String), previousId: expect.any(String) },
+    });
     // 只送了 views,title 由 provider 的淺層合併保留下來。
-    expect(updated.ok === true && (updated.result as { data: Record<string, unknown> }).data).toMatchObject({
+    const reread = await invokeAgentTool(tools.get("content.blog_post.get")!, ctx, { id });
+    expect(reread.ok === true && (reread.result as { data: Record<string, unknown> }).data).toMatchObject({
       title: "Concentric radii",
       views: 99,
     });
 
     const removed = await invokeAgentTool(tools.get("content.blog_post.delete")!, ctx, { id });
-    expect(removed).toEqual({ ok: true, result: { deleted: id } });
+    expect(removed).toEqual({ ok: true, result: { deleted: id, inTrashForDays: 30 } });
 
     const after = await invokeAgentTool(tools.get("content.blog_post.get")!, ctx, { id });
     expect(after).toEqual({ ok: true, result: null });
@@ -388,8 +402,9 @@ describe("生成的 tools 端到端跑在真的 D1 上", () => {
     expect(created.ok === true && (created.result as { status: string }).status).toBe(
       "published",
     );
-    expect(created.ok === true && (created.result as { data: Record<string, unknown> }).data)
-      .toHaveProperty("status", "published");
+    const id = created.ok === true ? (created.result as { id: string }).id : "";
+    const got = await invokeAgentTool(tools.get("content.blog_post.get")!, makeCtx(), { id });
+    expect(got.ok === true && (got.result as { data: Record<string, unknown> }).data).toHaveProperty("status", "published");
   });
 
   it("delete 不存在的 id 明確失敗,不會回報成「已刪除」", async () => {
@@ -476,7 +491,7 @@ describe("edit_text:改內文的一部分", () => {
         ],
       },
     });
-    const got = await invokeAgentTool(tools.get("content.blog_post.get")!, ctx, { id });
+    const got = await invokeAgentTool(tools.get("content.blog_post.get")!, ctx, { id, format: "json" });
     const body = got.ok === true ? (got.result as { data: { title: string; body: { content: unknown[] } } }).data : null;
     expect(body?.title).toBe("CEO 講堂");
     expect(body?.body.content[2]).toEqual(para("第二段。"));
@@ -502,7 +517,7 @@ describe("edit_text:改內文的一部分", () => {
     ).toContain("/api/files/<media key>");
 
     expect(await edit.check!(ctx, { id, field: "body", edits: [{ op: "remove", index: 0 }] })).toBeNull();
-    const got = await invokeAgentTool(tools.get("content.blog_post.get")!, ctx, { id });
+    const got = await invokeAgentTool(tools.get("content.blog_post.get")!, ctx, { id, format: "json" });
     expect(got.ok === true && (got.result as { data: { body: { content: unknown[] } } }).data.body.content).toHaveLength(3);
   });
 
@@ -517,9 +532,9 @@ describe("edit_text:改內文的一部分", () => {
     expect(await edit.preview!(ctx, args)).toEqual({
       kind: "changes",
       lines: [
-        { change: "kept", text: "第一段。" },
-        { change: "added", text: "現場", image: "/api/files/core/2026/10/abc.png" },
-        { change: "kept", text: "第二段。" },
+        { change: "kept", text: "第一段。", label: "body" },
+        { change: "added", text: "現場", image: "/api/files/core/2026/10/abc.png", label: "body" },
+        { change: "kept", text: "第二段。", label: "body" },
         { change: "gap", count: 1 },
       ],
     });
@@ -527,11 +542,13 @@ describe("edit_text:改內文的一部分", () => {
     expect(await edit.preview!(ctx, { id, field: "nope", edits: [] })).toBeUndefined();
   });
 
-  it("確認卡的摘要說得出改了幾處", () => {
-    const args = { id: "abc", field: "body", edits: [{ op: "insert" }, { op: "insert" }, { op: "remove" }] };
-    expect(edit.summarize!(args, "zh-Hant")).toBe("修改一筆「Post」的內文(id: abc;新增 2 處、移除 1 處)");
-    expect(edit.summarize!(args, "en")).toBe('Edit the text of one "Post" entry (id: abc; add 2, remove 1)');
-    expect(edit.summarize!({}, "zh-Hant")).toBe("修改一筆「Post」的內文");
+  it("確認卡的摘要說做了什麼,不寫編號 —— 是哪一筆由標題說", async () => {
+    const ctx = makeCtx();
+    const id = await seedPost(ctx);
+    const args = { id, field: "body", edits: [{ op: "insert", blocks: ["一段"] }] };
+    expect(edit.summarize!(args, "zh-Hant")).toBe("修改 Post 的內文");
+    expect(edit.summarize!(args, "en")).toBe("Edit the text of Post");
+    expect(await edit.subject!(ctx, args)).toMatchObject({ title: expect.any(String), entry: { type: "blog.post", id } });
   });
 });
 
@@ -604,7 +621,13 @@ describe("listDeclarativeAgentTools", () => {
       "content.gallery_item.create",
       "content.gallery_item.delete",
       "content.gallery_item.update",
+      "core.content.update_many",
+      "core.media.set_alt",
       "core.media.upload",
+      "core.section.install",
+      "core.section.update",
+      "core.settings.update",
+      "core.translation.save",
     ]);
   });
 });
@@ -635,46 +658,46 @@ describe("summarize:自動生成的 write 動詞(1.31.0)", () => {
 
   it("label 依 locale 解析(description 仍固定取 en,讀者是 LLM)", () => {
     expect(say("content.gallery_item.create", { data: {} }, "zh-Hant")).toBe(
-      "建立一筆新的「作品」",
+      "新增作品",
     );
     expect(say("content.gallery_item.create", { data: {} }, "en")).toBe(
-      'Create a new "Gallery item" entry',
+      'Create Gallery item',
     );
     expect(tools().get("content.gallery_item.create")!.description).toContain(
       '"Gallery item"',
     );
   });
 
-  it("update:指名 id 與被改的欄位數 —— 「動的是哪一筆」要看得見", () => {
+  it("update:說做了什麼;是哪一筆由標題說,摘要不寫編號", () => {
     const args = { id: "abc", data: { title: "新標題", shotAt: "2026-01-01" } };
     expect(say("content.gallery_item.update", args, "zh-Hant")).toBe(
-      "更新一筆「作品」(id: abc;2 個欄位)",
+      "更新作品",
     );
     expect(say("content.gallery_item.update", args, "en")).toBe(
-      'Update one "Gallery item" entry (id: abc; 2 fields)',
+      'Update Gallery item',
     );
   });
 
-  it("update:id 或 data 缺席 → 整段括號省略,不生出半句假參數", () => {
+  it("update:id 或 data 缺席 → 同一句話", () => {
     for (const args of [{ data: { title: "x" } }, { id: "abc" }, {}]) {
       expect(say("content.gallery_item.update", args, "zh-Hant")).toBe(
-        "更新一筆「作品」",
+        "更新作品",
       );
       expect(say("content.gallery_item.update", args, "en")).toBe(
-        'Update one "Gallery item" entry',
+        'Update Gallery item',
       );
     }
   });
 
-  it("delete:不可復原那句留在句尾;缺 id 時仍是一句完整的話", () => {
+  it("delete:還原期限那句留在句尾;缺 id 時仍是一句完整的話", () => {
     expect(say("content.gallery_item.delete", { id: "abc" }, "zh-Hant")).toBe(
-      "永久刪除一筆「作品」(id: abc)—— 無法復原",
+      "刪除作品（移到垃圾桶，30 天內可以還原）",
     );
     expect(say("content.gallery_item.delete", { id: "abc" }, "en")).toBe(
-      'Permanently delete one "Gallery item" entry (id: abc) — cannot be undone',
+      "Delete Gallery item (moves to the trash, can be restored for 30 days)",
     );
     expect(say("content.gallery_item.delete", {}, "zh-Hant")).toBe(
-      "永久刪除一筆「作品」—— 無法復原",
+      "刪除作品（移到垃圾桶，30 天內可以還原）",
     );
   });
 
@@ -709,7 +732,7 @@ describe("summarize:自動生成的 write 動詞(1.31.0)", () => {
       contentTypeAgentTools("gallery", { name: "item", fields: [] }),
     );
     expect(bare.get("content.gallery_item.create")!.summarize!({}, "zh-Hant")).toBe(
-      "建立一筆新的「item」",
+      "新增 item",
     );
   });
 });

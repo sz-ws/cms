@@ -2,15 +2,17 @@ import { PageTitle } from "@/components/ui/legacy";
 import { getContentProvider, toTypeDef } from "../runtime";
 import { getContentPublishAt } from "../content-provider";
 import type { DeclarativeContentType } from "../manifest";
-import { AdminFormSurface } from "./AdminFormSurface";
-import { RevisionHistory, type RevisionRowDTO } from "./RevisionHistory";
+import { AdminFormSurface, DuplicateButton, RevisionHistory, StatusBadge } from "./lazy";
+import type { RevisionRowDTO } from "./RevisionHistory";
 import { listRevisions } from "@/lib/revisions";
 import { inferCardConfig } from "./collection/card-config";
+import { inlineLabel } from "./field-utils";
 import { getLocale, getMessages } from "@/lib/i18n/server";
 import { format } from "@/lib/i18n/index";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
 import type { LocalizedString } from "@/lib/i18n/localized";
 import { canEditCurrentPage } from "@/lib/access-guards";
+import { getSessionUser } from "@/lib/auth";
 import { getExtraFieldDefs } from "@/lib/extra-fields-server";
 import { buttonVariants } from "@/components/ui/button";
 import { draftPreviewHref } from "../preview-link";
@@ -49,10 +51,11 @@ export async function FormViewPage({
   const def = toTypeDef(extId, contentType);
   // 1.50.0:只能檢視這一頁的角色看得到內容,改不了(API 另外守門)。
   // 額外欄位的定義在設定頁(lib/extra-fields.ts),跟 locale 一起讀。
-  const [locale, canEdit, extraFields] = await Promise.all([
+  const [locale, canEdit, extraFields, viewer] = await Promise.all([
     getLocale(),
     canEditCurrentPage(),
     getExtraFieldDefs(def.type),
+    getSessionUser(),
   ]);
   const m = getMessages(locale);
   const resolvedTitle = resolveLocalizedString(title, locale) ?? contentType.name;
@@ -61,6 +64,8 @@ export async function FormViewPage({
   let initialData: Record<string, unknown> = {};
   let initialStatus: "draft" | "published" = "draft";
   let initialPublishAt: number | null = null;
+  let initialUpdatedAt: number | undefined;
+  let found = false;
   let previewHref: string | null = null;
   // 版本紀錄在 server 就查好(client 不再為了首屏打一次自己的 API)。歷史表讀不到
   // (0010 migration 尚未套用)時退回空陣列 —— 編輯頁本身絕不能因為附屬面板而 500。
@@ -69,8 +74,10 @@ export async function FormViewPage({
     const provider = await getContentProvider();
     const existing = await provider.get(def.type, entryId);
     if (existing) {
+      found = true;
       initialData = existing.data;
       initialStatus = existing.status;
+      initialUpdatedAt = existing.updatedAt;
       previewHref = draftPreviewHref(publicRoutes, contentType.name, existing);
       // publishAt 為 row 欄位,不在 ContentEntry 上(見 content-provider.ts)。
       initialPublishAt = await getContentPublishAt(entryId);
@@ -101,24 +108,38 @@ export async function FormViewPage({
           ? entryTitle
             ? format(m["extForm.admin.editEntry"], { title: entryTitle })
             : format(m["extForm.admin.editType"], { type: resolvedTitle })
-          : format(m["collection.new"], { type: resolvedTitle })}
+          : // 跟列表上的「新增…」按鈕同一個字:一筆的名稱,不是選單上的複數(英文會變成「New Posts」)。
+            format(m["collection.new"], {
+              type: inlineLabel(resolveLocalizedString(contentType.label, locale) ?? resolvedTitle, locale),
+            })}
       </PageTitle>
-      {/* 2.0:草稿在網站上的樣子。打開 Next 的 draft mode(只對這位編輯),另開分頁看那一篇;
+      {/* 這一筆存著的狀態(已排程帶時間)、複製、草稿預覽。
+          2.0 預覽:草稿在網站上的樣子。打開 Next 的 draft mode(只對這位編輯),另開分頁看那一篇;
           訪客看到的照舊是存起來的頁面。已發佈或沒有網址的草稿不顯示。 */}
-      {previewHref && (
-        <p className="-mt-3 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-          <a
-            href={previewHref}
-            target="_blank"
-            rel="noopener"
-            className={buttonVariants({ variant: "outline", size: "sm" })}
-          >
-            {m["extForm.admin.previewDraft"]}
-          </a>
-          <span>{m["extForm.admin.previewDraftHint"]}</span>
-        </p>
+      {found && entryId && (
+        <div className="-mt-3 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+          <StatusBadge status={initialStatus} publishAt={initialPublishAt} />
+          {canEdit && (
+            <DuplicateButton extId={extId} typeName={contentType.name} entryId={entryId} editBase={`${base}/edit`} />
+          )}
+          {previewHref && (
+            <>
+              <a
+                href={previewHref}
+                target="_blank"
+                rel="noopener"
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
+                {m["extForm.admin.previewDraft"]}
+              </a>
+              <span>{m["extForm.admin.previewDraftHint"]}</span>
+            </>
+          )}
+        </div>
       )}
+      {/* key:換到另一筆(複製之後開複本)只換 ?id=,不重掛的話表單還留著上一筆的內容。 */}
       <AdminFormSurface
+        key={entryId ?? "new"}
         extId={extId}
         typeName={contentType.name}
         fields={contentType.fields}
@@ -132,6 +153,8 @@ export async function FormViewPage({
         locale={locale}
         readOnly={!canEdit}
         extraFields={extraFields}
+        initialUpdatedAt={initialUpdatedAt}
+        viewerId={viewer?.id}
       />
       {/* 版本紀錄只在編輯既有 entry 時出現(新建頁沒有 id,自然沒有歷史)。放在表單
           之後、留出下緣間距,避免被 FormView 那條 fixed 底部儲存列蓋住。 */}
@@ -141,6 +164,10 @@ export async function FormViewPage({
             extId={extId}
             typeName={contentType.name}
             entryId={entryId}
+            fields={[
+              ...contentType.fields,
+              ...extraFields.map((f) => ({ key: `extra.${f.key}`, label: f.label, type: f.type === "boolean" ? ("boolean" as const) : ("text" as const) })),
+            ]}
             revisions={revisions}
             now={requestTimestamp()}
             readOnly={!canEdit}

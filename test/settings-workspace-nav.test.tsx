@@ -94,14 +94,18 @@ describe("設定頁的左邊清單", () => {
       "/admin/settings?section=extra-fields",
       "/admin/settings?section=core-addon",
       "/admin/settings?tab=style",
-      "/admin/settings?tab=declarative",
       "/admin/settings?tab=extensions",
       "/admin/settings?tab=extensions&section=store",
       "/admin/account#connected-accounts",
     ]);
-    for (const label of ["核心", "一般", "AI 連線", "額外欄位", "來源與權杖", "風格", "宣告式", "擴充功能", "轉帳付款", "商店"]) {
+    for (const label of ["核心", "一般", "AI 連線", "額外欄位", "來源與權杖", "風格", "擴充功能", "轉帳付款", "商店"]) {
       expect(nav).toContain(label);
     }
+  });
+
+  it("不列出只有說明、沒有任何設定的「宣告式」;舊網址落回第一區", () => {
+    expect(navOf(render())).not.toContain("宣告式");
+    expect(navLinks(render({ tab: "declarative" })).filter(([, current]) => current)).toEqual([["/admin/settings", true]]);
   });
 
   it("沒有原本的分頁列與錨點列", () => {

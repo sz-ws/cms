@@ -8,6 +8,7 @@ import {
   safeJsonParse,
   truncate,
   withTimeout,
+  upstreamError,
 } from "./ai-shared";
 
 // ai:generate v1.2 —— tool calling(docs/spec-admin-agent.md §3)。
@@ -47,7 +48,16 @@ export interface AiToolDef {
  *  那是三種 mode 裡資訊量最完整的一種 —— openai 的 tool_calls 與 workers-ai 都能
  *  由它單向降維推出來,反過來則會遺失資訊。 */
 export type AiChatContentBlock =
-  | { type: "text"; text: string }
+  | {
+      type: "text";
+      text: string;
+      /**
+       * 只屬於這一次請求的字(例如「還剩幾步」):不進 transcript,下一次請求就不在了。
+       * anthropic 的快取點因此要落在它**前面** —— 落在後面的話,每一次請求寫進快取的
+       * 前綴都含著一段下次不會再出現的字,永遠讀不回來。其他 provider 當一般文字送。
+       */
+      transient?: boolean;
+    }
   | { type: "tool_use"; id: string; name: string; input: unknown }
   | {
       type: "tool_result";
@@ -82,6 +92,8 @@ export interface AiChatOptions {
   maxTokens?: number;
   /** 這一次上游呼叫最多等多久(1.70.0)。省略 → 60 秒(GENERATE_TIMEOUT_MS)。 */
   timeoutMs?: number;
+  /** 呼叫端要中止這一次呼叫(管理員按了停止)。中止時回 {ok:false, error:"aborted"}。 */
+  signal?: AbortSignal;
 }
 
 /** 助理這一輪要求的一次工具呼叫。 */
@@ -103,8 +115,14 @@ export type AiChatStopReason = "end_turn" | "tool_use" | "max_tokens" | "other";
  *  —— 而點數制正是建立在那個總和上。所以三家 provider 一律「讀得到才填」,
  *  沒有任何一條路徑會補預設值。 */
 export interface AiChatUsage {
+  /** 整份 prompt 的 token 數,**含**從快取讀來與寫進快取的部分。Anthropic 開了快取之後
+   *  回報的 input_tokens 只剩沒進快取的那一段,anthropicUsage 會把三個數字加回來。 */
   inputTokens?: number;
   outputTokens?: number;
+  /** inputTokens 之中,從快取讀來的(計費約一成)。 */
+  cacheReadTokens?: number;
+  /** inputTokens 之中,這一次寫進快取的(只有 Anthropic 回報)。 */
+  cacheWriteTokens?: number;
 }
 
 export interface AiChatResult {
@@ -222,14 +240,21 @@ function tokenCount(raw: unknown): number | undefined {
 export function toUsage(
   input: unknown,
   output: unknown,
+  cacheRead?: unknown,
+  cacheWrite?: unknown,
 ): AiChatUsage | undefined {
-  const inputTokens = tokenCount(input);
-  const outputTokens = tokenCount(output);
-  if (inputTokens === undefined && outputTokens === undefined) return undefined;
-  return {
-    ...(inputTokens === undefined ? {} : { inputTokens }),
-    ...(outputTokens === undefined ? {} : { outputTokens }),
-  };
+  return compactUsage({
+    inputTokens: tokenCount(input),
+    outputTokens: tokenCount(output),
+    cacheReadTokens: tokenCount(cacheRead),
+    cacheWriteTokens: tokenCount(cacheWrite),
+  });
+}
+
+/** 沒有值的欄位整個拿掉;四個都沒有就是 undefined。 */
+export function compactUsage(usage: { [K in keyof AiChatUsage]: number | undefined }): AiChatUsage | undefined {
+  const known = Object.entries(usage).filter(([, value]) => value !== undefined);
+  return known.length === 0 ? undefined : (Object.fromEntries(known) as AiChatUsage);
 }
 
 /** OpenAI 家的 usage 形狀:`{ prompt_tokens, completion_tokens }`。非串流在 body
@@ -237,8 +262,13 @@ export function toUsage(
  *  ai-chat-stream.ts)。workers-ai 也照這組名字回(見 chatWorkersAi)。 */
 export function openAiUsage(raw: unknown): AiChatUsage | undefined {
   if (!raw || typeof raw !== "object") return undefined;
-  const u = raw as { prompt_tokens?: unknown; completion_tokens?: unknown };
-  return toUsage(u.prompt_tokens, u.completion_tokens);
+  const u = raw as {
+    prompt_tokens?: unknown;
+    completion_tokens?: unknown;
+    prompt_tokens_details?: { cached_tokens?: unknown } | null;
+  };
+  // prompt_tokens 已經含 cached_tokens(後者是它的子集),不必再加。
+  return toUsage(u.prompt_tokens, u.completion_tokens, u.prompt_tokens_details?.cached_tokens);
 }
 
 /** Anthropic 的 usage 形狀:`{ input_tokens, output_tokens }`。非串流在 body 頂層;
@@ -246,8 +276,22 @@ export function openAiUsage(raw: unknown): AiChatUsage | undefined {
  *  mergeUsage 合併。 */
 export function anthropicUsage(raw: unknown): AiChatUsage | undefined {
   if (!raw || typeof raw !== "object") return undefined;
-  const u = raw as { input_tokens?: unknown; output_tokens?: unknown };
-  return toUsage(u.input_tokens, u.output_tokens);
+  const u = raw as {
+    input_tokens?: unknown;
+    output_tokens?: unknown;
+    cache_read_input_tokens?: unknown;
+    cache_creation_input_tokens?: unknown;
+  };
+  // input_tokens 只算沒進快取的那一段;整份 prompt 是三者相加。input_tokens 沒回報時不猜。
+  const uncached = tokenCount(u.input_tokens);
+  const read = tokenCount(u.cache_read_input_tokens);
+  const written = tokenCount(u.cache_creation_input_tokens);
+  return toUsage(
+    uncached === undefined ? undefined : uncached + (read ?? 0) + (written ?? 0),
+    u.output_tokens,
+    read,
+    written,
+  );
 }
 
 /**
@@ -265,12 +309,7 @@ export function mergeUsage(
 ): AiChatUsage | undefined {
   if (!next) return base;
   if (!base) return next;
-  const inputTokens = next.inputTokens ?? base.inputTokens;
-  const outputTokens = next.outputTokens ?? base.outputTokens;
-  return {
-    ...(inputTokens === undefined ? {} : { inputTokens }),
-    ...(outputTokens === undefined ? {} : { outputTokens }),
-  };
+  return { ...base, ...next };
 }
 
 // ---------------------------------------------------------------------------
@@ -331,6 +370,27 @@ export function toWireChat(source: AiChatOptions): WireChat {
   };
 }
 
+/** 一次上游呼叫的中止條件:逾時,或呼叫端要停。用完要 clear()。 */
+export function requestDeadline(opts: AiChatOptions): { signal: AbortSignal; clear: () => void } {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timer = setTimeout(abort, opts.timeoutMs ?? GENERATE_TIMEOUT_MS);
+  if (opts.signal?.aborted) abort();
+  opts.signal?.addEventListener("abort", abort, { once: true });
+  return {
+    signal: controller.signal,
+    clear: () => {
+      clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", abort);
+    },
+  };
+}
+
+/** fetch 丟出 AbortError 時,是人要停還是等太久。 */
+export function abortReason(opts: AiChatOptions): "aborted" | "timeout" {
+  return opts.signal?.aborted ? "aborted" : "timeout";
+}
+
 // ---------------------------------------------------------------------------
 // openai mode —— function calling wire format
 // ---------------------------------------------------------------------------
@@ -356,6 +416,20 @@ export function parseToolArguments(raw: string | undefined): unknown {
   return parsed === null ? raw : parsed;
 }
 
+/**
+ * 重送對話時工具呼叫的參數。參數讀不出來的那一次(模型寫壞的 JSON)留著原字串,但 Anthropic 只收
+ * 物件、有些相容端點也是:原樣送,這段對話之後的每一句都會被退回。
+ */
+export function wireToolInput(input: unknown): Record<string, unknown> {
+  if (typeof input === "object" && input !== null && !Array.isArray(input)) return input as Record<string, unknown>;
+  return input === undefined || input === null ? {} : { unreadable_arguments: input };
+}
+
+/** 有些代理不給工具呼叫的 id。少了 id 的那一個照樣要做,補一個就好(撞號由 agent-loop 換掉)。 */
+export function toolCallId(id: unknown, index: number): string {
+  return typeof id === "string" && id.length > 0 ? id : `call_${index}`;
+}
+
 export function toOpenAiMessages(opts: AiChatOptions): OpenAiMessage[] {
   const out: OpenAiMessage[] = [];
   if (opts.system) out.push({ role: "system", content: opts.system });
@@ -365,7 +439,7 @@ export function toOpenAiMessages(opts: AiChatOptions): OpenAiMessage[] {
       const toolCalls: OpenAiToolCall[] = toolUsesOf(msg.content).map((b) => ({
         id: b.id,
         type: "function",
-        function: { name: b.name, arguments: JSON.stringify(b.input ?? {}) },
+        function: { name: b.name, arguments: JSON.stringify(wireToolInput(b.input)) },
       }));
       // content 與 tool_calls 皆空的 assistant 訊息會被上游拒絕,直接略過。
       if (text.length === 0 && toolCalls.length === 0) continue;
@@ -405,8 +479,7 @@ export async function chatOpenAi(
   const baseUrl =
     (await getSetting<string>("core.ai.baseUrl", "")) || OPENAI_DEFAULT_BASE_URL;
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), source.timeoutMs ?? GENERATE_TIMEOUT_MS);
+  const deadline = requestDeadline(source);
   try {
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
@@ -434,19 +507,11 @@ export async function chatOpenAi(
             }
           : {}),
       }),
-      signal: controller.signal,
+      signal: deadline.signal,
     });
 
     if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as {
-        error?: { message?: string };
-      } | null;
-      return {
-        ok: false,
-        error: truncate(
-          `openai ${res.status}${body?.error?.message ? `: ${body.error.message}` : ""}`,
-        ),
-      };
+      return { ok: false, error: await upstreamError("openai", res) };
     }
 
     const body = (await res.json().catch(() => null)) as {
@@ -463,11 +528,9 @@ export async function chatOpenAi(
     const toolUses: AiChatToolUse[] = (
       Array.isArray(choice.message.tool_calls) ? choice.message.tool_calls : []
     )
-      .filter(
-        (c) => typeof c?.id === "string" && typeof c?.function?.name === "string",
-      )
-      .map((c) => ({
-        id: c.id,
+      .filter((c) => typeof c?.function?.name === "string")
+      .map((c, index) => ({
+        id: toolCallId(c.id, index),
         name: wire.fromWire(c.function.name),
         input: parseToolArguments(c.function.arguments),
       }));
@@ -489,7 +552,7 @@ export async function chatOpenAi(
     };
   } catch (e) {
     if (e instanceof Error && e.name === "AbortError") {
-      return { ok: false, error: "timeout" };
+      return { ok: false, error: abortReason(source) };
     }
     return {
       ok: false,
@@ -498,7 +561,7 @@ export async function chatOpenAi(
       ),
     };
   } finally {
-    clearTimeout(timeout);
+    deadline.clear();
   }
 }
 
@@ -515,24 +578,115 @@ export interface AnthropicBlock {
   tool_use_id?: string;
   content?: string;
   is_error?: boolean;
+  cache_control?: { type: "ephemeral" };
 }
+
+/** Anthropic 的 id 只收這些字。對話裡可能有別家給的 id(例如 `functions.x:0`,站長中途換了上游)。 */
+const anthropicId = (id: string): string => id.replace(/[^a-zA-Z0-9_-]/g, "_");
 
 export function toAnthropicBlock(block: AiChatContentBlock): AnthropicBlock {
   if (block.type === "text") return { type: "text", text: block.text };
   if (block.type === "tool_use") {
     return {
       type: "tool_use",
-      id: block.id,
+      id: anthropicId(block.id),
       name: block.name,
-      input: block.input ?? {},
+      input: wireToolInput(block.input),
     };
   }
   return {
     type: "tool_result",
-    tool_use_id: block.toolUseId,
+    tool_use_id: anthropicId(block.toolUseId),
     content: block.content,
     ...(block.isError ? { is_error: true } : {}),
   };
+}
+
+const CACHE_POINT = { cache_control: { type: "ephemeral" as const } };
+
+/** 在這則訊息最後一個「下次還在」的區塊放快取點(transient 與空字串不行)。 */
+function withCachePoint(message: AiChatMessage): AnthropicBlock[] {
+  const at = message.content.findLastIndex((b) => b.type !== "text" || (!b.transient && b.text.length > 0));
+  return message.content.map((b, i) => (i === at ? { ...toAnthropicBlock(b), ...CACHE_POINT } : toAnthropicBlock(b)));
+}
+
+/**
+ * /v1/messages 的 request body。串流與非串流共用。
+ *
+ * ── 快取點 ──────────────────────────────────────────────────────────────────
+ * 助理做一件事要來回很多步,每一步都重送同一份 tools、system 與越來越長的對話。快取
+ * 比的是**從頭開始一字不差的前綴**(順序是 tools → system → messages),所以點放在三個
+ * 穩定段落的結尾(上限是四個):
+ *   · 最後一個 tool —— system 變了(換語言、站長改了說明)tools 仍然讀得到
+ *   · system
+ *   · 最後兩則 user 訊息 —— 這一步寫到最後一則,下一步從倒數第二則讀回來
+ * `cache: false` 是給不認得 cache_control 的相容代理的退路,見 sendAnthropic。
+ */
+function anthropicBody(
+  opts: AiChatOptions,
+  model: string,
+  maxTokens: number,
+  extra: { stream: boolean; cache: boolean },
+): Record<string, unknown> {
+  // 空 content 的訊息會被上游拒絕(同 openai 的空 assistant 訊息)。
+  const messages = opts.messages.filter((m) => m.content.length > 0);
+  const cached = new Set(
+    extra.cache
+      ? messages.flatMap((m, i) => (m.role === "user" ? [i] : [])).slice(-2)
+      : [],
+  );
+  return {
+    model,
+    max_tokens: maxTokens,
+    ...(extra.stream ? { stream: true } : {}),
+    messages: messages.map((m, i) => ({
+      role: m.role,
+      content: cached.has(i) ? withCachePoint(m) : m.content.map(toAnthropicBlock),
+    })),
+    ...(opts.system
+      ? { system: extra.cache ? [{ type: "text", text: opts.system, ...CACHE_POINT }] : opts.system }
+      : {}),
+    ...(opts.tools.length > 0
+      ? {
+          tools: opts.tools.map((t, i) => ({
+            name: t.name,
+            description: t.description,
+            input_schema: t.inputSchema,
+            ...(extra.cache && i === opts.tools.length - 1 ? CACHE_POINT : {}),
+          })),
+        }
+      : {}),
+  };
+}
+
+/**
+ * 送出一次 /v1/messages。接的是**別人的相容端點**(baseUrl 改過)而且回 400/422 時,
+ * 拿掉快取點重送一次:有些代理不收 cache_control 或陣列形式的 system。快取是省錢,對話是
+ * 本分(同 ai-chat-stream.ts 對 stream_options 的取捨)。官方端點不重送 —— 那裡的 400
+ * 是別的問題。
+ */
+export async function sendAnthropic(
+  opts: AiChatOptions,
+  model: string,
+  maxTokens: number,
+  call: { stream: boolean; apiKey: string; signal: AbortSignal },
+): Promise<Response> {
+  const baseUrl =
+    (await getSetting<string>("core.ai.baseUrl", "")) || ANTHROPIC_DEFAULT_BASE_URL;
+  const send = (cache: boolean): Promise<Response> =>
+    fetch(`${baseUrl}/v1/messages`, {
+      method: "POST",
+      headers: {
+        "x-api-key": call.apiKey,
+        "anthropic-version": ANTHROPIC_VERSION,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(anthropicBody(opts, model, maxTokens, { stream: call.stream, cache })),
+      signal: call.signal,
+    });
+  const res = await send(true);
+  const retry = baseUrl !== ANTHROPIC_DEFAULT_BASE_URL && (res.status === 400 || res.status === 422);
+  return retry ? send(false) : res;
 }
 
 export async function chatAnthropic(
@@ -544,51 +698,17 @@ export async function chatAnthropic(
   const opts = wire.opts;
   const apiKey = await getSetting<string>("core.ai.apiKey", "");
   if (!apiKey) return { ok: false, error: "not_configured" };
-  const baseUrl =
-    (await getSetting<string>("core.ai.baseUrl", "")) ||
-    ANTHROPIC_DEFAULT_BASE_URL;
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), source.timeoutMs ?? GENERATE_TIMEOUT_MS);
+  const deadline = requestDeadline(source);
   try {
-    const res = await fetch(`${baseUrl}/v1/messages`, {
-      method: "POST",
-      headers: {
-        "x-api-key": apiKey,
-        "anthropic-version": ANTHROPIC_VERSION,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: maxTokens,
-        // 空 content 的訊息會被上游拒絕(同 openai 的空 assistant 訊息)。
-        messages: opts.messages
-          .filter((m) => m.content.length > 0)
-          .map((m) => ({ role: m.role, content: m.content.map(toAnthropicBlock) })),
-        ...(opts.system ? { system: opts.system } : {}),
-        ...(opts.tools.length > 0
-          ? {
-              tools: opts.tools.map((t) => ({
-                name: t.name,
-                description: t.description,
-                input_schema: t.inputSchema,
-              })),
-            }
-          : {}),
-      }),
-      signal: controller.signal,
+    const res = await sendAnthropic(opts, model, maxTokens, {
+      stream: false,
+      apiKey,
+      signal: deadline.signal,
     });
 
     if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as {
-        error?: { message?: string };
-      } | null;
-      return {
-        ok: false,
-        error: truncate(
-          `anthropic ${res.status}${body?.error?.message ? `: ${body.error.message}` : ""}`,
-        ),
-      };
+      return { ok: false, error: await upstreamError("anthropic", res) };
     }
 
     const body = (await res.json().catch(() => null)) as {
@@ -607,11 +727,10 @@ export async function chatAnthropic(
       .filter(
         (c) =>
           c?.type === "tool_use" &&
-          typeof c.id === "string" &&
           typeof c.name === "string",
       )
-      .map((c) => ({
-        id: c.id as string,
+      .map((c, index) => ({
+        id: toolCallId(c.id, index),
         name: wire.fromWire(c.name as string),
         input: c.input ?? {},
       }));
@@ -631,7 +750,7 @@ export async function chatAnthropic(
     };
   } catch (e) {
     if (e instanceof Error && e.name === "AbortError") {
-      return { ok: false, error: "timeout" };
+      return { ok: false, error: abortReason(source) };
     }
     return {
       ok: false,
@@ -640,7 +759,7 @@ export async function chatAnthropic(
       ),
     };
   } finally {
-    clearTimeout(timeout);
+    deadline.clear();
   }
 }
 

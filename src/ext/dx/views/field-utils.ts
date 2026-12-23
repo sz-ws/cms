@@ -121,19 +121,27 @@ export function fmtDate(v: unknown, timeZone: string = DEFAULT_TIME_ZONE): strin
   return `${w.year}-${String(w.month).padStart(2, "0")}-${String(w.day).padStart(2, "0")}`;
 }
 
+// 這支也進 client bundle,不為三句話帶一整份字典進來。
+const WORDS: Record<Locale, { yes: string; no: string; linked: (n: number) => string; images: (n: number) => string }> = {
+  en: { yes: "yes", no: "no", linked: (n) => `${n} linked`, images: (n) => `${n} images` },
+  "zh-Hant": { yes: "是", no: "否", linked: (n) => `${n} 筆關聯`, images: (n) => `${n} 張圖片` },
+};
+
 /** 依欄位型別把 data 值格式化為表格 cell / detail 顯示用的字串。 */
 export function displayValue(
   field: DeclarativeField,
   value: unknown,
   /** 站台時區(lib/datetime-server.ts getSiteTimeZone);date 欄位用。 */
   timeZone?: string,
+  /** 是／否與數量的字用哪個語言;畫給人看的地方都要帶。 */
+  locale: Locale = "en",
 ): string {
   if (value === undefined || value === null) return "";
   switch (field.type) {
     case "date":
       return fmtDate(value, timeZone);
     case "boolean":
-      return value ? "yes" : "no";
+      return value ? WORDS[locale].yes : WORDS[locale].no;
     case "json":
       try {
         return JSON.stringify(value);
@@ -151,10 +159,10 @@ export function displayValue(
       return typeof value === "string" ? value : "";
     case "relations":
       // 08 §1: ordered id array; fallback label is the count of linked entries.
-      return Array.isArray(value) ? `${value.length} linked` : "";
+      return Array.isArray(value) ? WORDS[locale].linked(value.length) : "";
     case "gallery":
       // 1.66.0: ordered media keys; fallback label is the count of images.
-      return Array.isArray(value) ? `${value.length} images` : "";
+      return Array.isArray(value) ? WORDS[locale].images(value.length) : "";
     case "text":
     case "slug":
     case "media":

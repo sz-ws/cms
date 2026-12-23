@@ -48,10 +48,11 @@ vi.mock("@/lib/rate-limit", () => ({
   },
 }));
 
-const settingsWrite = vi.hoisted(() => ({ fail: false }));
+const settingsWrite = vi.hoisted(() => ({ fail: false, saved: [] as Record<string, unknown>[] }));
 vi.mock("@/lib/settings", () => ({
-  setSettings: async () => {
+  setSettings: async (entries: Record<string, unknown>) => {
     if (settingsWrite.fail) throw new Error("D1 unavailable");
+    settingsWrite.saved.push(entries);
   },
 }));
 
@@ -115,6 +116,7 @@ beforeEach(() => {
   db.trace = [];
   limiter.blocked = false;
   settingsWrite.fail = false;
+  settingsWrite.saved = [];
 });
 
 describe("POST /api/setup", () => {
@@ -133,6 +135,18 @@ describe("POST /api/setup", () => {
     await expect(POST(request(validBody()))).rejects.toThrow("D1 unavailable");
     expect(db.trace).toContain("insert");
     expect(publicCache.reasons).toEqual(["setup"]);
+  });
+
+  it("帶了語言:後台與內容的預設語言都是它;沒帶就只寫站名;不認得的語言 400", async () => {
+    await POST(request(validBody({ locale: "zh-Hant" })));
+    expect(settingsWrite.saved).toEqual([
+      { "core.siteTitle": "My Site", "core.locale": "zh-Hant", "core.content.defaultLocale": "zh-Hant" },
+    ]);
+    db.userCount = 0;
+    settingsWrite.saved = [];
+    await POST(request(validBody()));
+    expect(settingsWrite.saved).toEqual([{ "core.siteTitle": "My Site" }]);
+    expect((await POST(request(validBody({ locale: "fr" })))).status).toBe(400);
   });
 
   it("token 不對時什麼都沒寫,也不讓公開頁重算", async () => {

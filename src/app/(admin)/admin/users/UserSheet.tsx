@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Check, ChevronRight, Copy } from "lucide-react";
 import {
   Sheet,
@@ -173,6 +173,11 @@ function UserSheetForm({
   const [resetOpen, setResetOpen] = useState(false);
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
+  // 錯誤寫在表單最後面,抽屜矮的時候在捲動範圍外:出現時帶進畫面。
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -424,6 +429,11 @@ function UserSheetForm({
                   minLength={8}
                   required={!editing}
                 />
+                {editing && (
+                  <span className="text-[12px] text-ink/45">
+                    {t(isSelf ? "userSheet.resetSignsOutSelf" : "userSheet.resetSignsOut")}
+                  </span>
+                )}
               </FieldShell>
             )}
           </div>
@@ -471,6 +481,7 @@ function UserSheetForm({
 
           {error && (
             <p
+              ref={errorRef}
               role="alert"
               className="rounded-[calc(8px*var(--admin-radius-scale,1))] border border-red-600/15 bg-red-50 px-3 py-2 text-[13px] text-red-700"
             >

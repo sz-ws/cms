@@ -14,6 +14,8 @@ import {
 import { and, eq, like, notLike, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { db } from "@/lib/db";
+import { purgeExtensionTrash } from "@/lib/content-trash";
+import { removeExtensionIndex } from "@/lib/search";
 import {
   extensions,
   extMigrations,
@@ -26,6 +28,7 @@ import {
 } from "@/lib/schema";
 import { registry } from "@/../extensions/registry";
 import { invalidateSettingsCache } from "@/lib/settings";
+import { SETTINGS_REMOVED_SQL } from "@/lib/stamps";
 import { getExtRuntime, invalidateExtRuntimeMemo } from "./loader";
 import { wrote } from "@/lib/visitor-facing";
 import { CORE_API_VERSION } from "./version";
@@ -355,6 +358,7 @@ export async function uninstallExtension(extId: string): Promise<void> {
   await db()
     .delete(settings)
     .where(like(settings.key, `ext.${extId}.%`));
+  await db().run(sql.raw(SETTINGS_REMOVED_SQL));
   // 心跳(migrations/0018,如 cron 的 ext.cron.lastTick)以前跟著 settings 一起刪,
   // 搬家後照樣要刪。best-effort:觀測值刪不掉不該讓解除安裝半途失敗。
   try {
@@ -428,8 +432,8 @@ async function setDeclarativeEnabled(
 }
 
 // 讀出來的資料說可以、寫入時條件卻不成立:中間有人(另一個分頁)改了相關的插件。
-const REQUIRED_JUST_DISABLED = "必要插件剛被停用，請重新整理後再試一次";
-const DEPENDENT_JUST_ENABLED = "有其他插件剛啟用並需要它，請重新整理後再試一次";
+const REQUIRED_JUST_DISABLED = "必要的擴充功能剛被停用，請重新整理後再試一次";
+const DEPENDENT_JUST_ENABLED = "有其他擴充功能剛啟用並需要它，請重新整理後再試一次";
 
 /**
  * 1.50.0:停用或移除一個插件之前,啟用中、非選用地需要它的插件要先停用(與程式碼插件
@@ -550,6 +554,7 @@ export async function uninstallDeclarative(
     db()
       .delete(settings)
       .where(like(settings.key, `ext.${extId}.%`)),
+    db().run(sql.raw(SETTINGS_REMOVED_SQL)),
     db()
       .delete(extMigrations)
       .where(
@@ -569,11 +574,14 @@ export async function uninstallDeclarative(
       batch.length - 1,
       0,
       db().delete(contents).where(like(contents.type, `${extId}.%`)),
+      purgeExtensionTrash(extId),
     );
   }
   await db().batch(
     batch as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]],
   );
+  // 索引跟平常刪除一樣是 best-effort:插件已經移除了,清不掉也不能說移除失敗。
+  if (purgeContent) await removeExtensionIndex(extId).catch((e) => console.error(`[ext] clearing the search index of "${extId}" failed`, e));
 
   // 同 uninstallExtension:disableDeclarative 後的 getExtRuntime 會回填 memo,刪 row 後再失效。
   invalidateExtRuntimeMemo();

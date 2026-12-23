@@ -153,6 +153,49 @@ describe("install: rollback to the version before the last update", () => {
     expect((await installed())?.version).toBe("0.2.0");
   });
 
+  // 裝著的那一份讀不懂時,回到上一版是後台唯一的出路(loader 把它標成 manifest-invalid)。
+  const breakInstalled = (manifest: string) =>
+    d1().prepare("UPDATE declarative_extensions SET manifest = ? WHERE id = 'pay'").bind(manifest).run();
+
+  it.each([
+    ["不是 JSON", "{ not json"],
+    ["通不過驗證", JSON.stringify({ ...manifest("0.2.0"), contentTypes: [{ name: "Bad Name", fields: [] }] })],
+  ])("裝著的 manifest 壞了(%s):換得回上一版,壞掉的那一份不留成「上一版」", async (_label, broken) => {
+    publish("0.1.0");
+    await post({ id: "pay", source: SOURCE });
+    publish("0.2.0");
+    await post({ id: "pay", source: SOURCE });
+    await breakInstalled(broken);
+
+    const res = await post({ id: "pay", rollback: true });
+    expect(await res.json()).toMatchObject({ ok: true, version: "0.1.0" });
+    expect((await installed())?.version).toBe("0.1.0");
+    expect(await previous()).toBeNull();
+  });
+
+  it("裝著的 manifest 壞了,但看得出兩版的 migration 不同:照樣擋下", async () => {
+    publish("0.1.0");
+    await post({ id: "pay", source: SOURCE });
+    const migrations = ["CREATE TABLE IF NOT EXISTS pay_more (id TEXT)"];
+    publish("0.2.0", { migrations });
+    await post({ id: "pay", source: SOURCE });
+    await breakInstalled(JSON.stringify({ ...manifest("0.2.0"), migrations, contentTypes: "?" }));
+
+    const res = await post({ id: "pay", rollback: true });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "migration_history_changed" });
+  });
+
+  it("裝著的 manifest 壞了:一般更新不能確認是不是同一個插件,照舊擋下", async () => {
+    publish("0.1.0");
+    await post({ id: "pay", source: SOURCE });
+    await breakInstalled("{ not json");
+    publish("0.2.0");
+    const res = await post({ id: "pay", source: SOURCE });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "installed_manifest_invalid" });
+  });
+
   it("rollback 不能和來源或版本一起送", async () => {
     expect((await post({ id: "pay", rollback: true, source: SOURCE })).status).toBe(400);
     expect((await post({ id: "pay", rollback: true, version: "0.1.0" })).status).toBe(400);

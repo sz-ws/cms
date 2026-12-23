@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { AdminLink } from "@/components/admin/AdminLink";
 import { StatNumber } from "@/components/admin/StatNumber";
 import { useT, useLocale } from "@/lib/i18n/I18nProvider";
@@ -14,6 +15,8 @@ interface CollectionHeaderProps {
   typeLabel: string;
   total: number;
   createHref?: string;
+  /** 頁首右邊、新增鈕之前的東西(垃圾桶連結)。 */
+  aside?: ReactNode;
 }
 
 export function CollectionHeader({
@@ -21,6 +24,7 @@ export function CollectionHeader({
   typeLabel,
   total,
   createHref,
+  aside,
 }: CollectionHeaderProps) {
   const t = useT();
   const locale = useLocale();
@@ -37,15 +41,18 @@ export function CollectionHeader({
           </span>
         </p>
       </div>
-      {createHref && (
-        <AdminLink
-          href={createHref}
-          className="inline-flex h-10 items-center gap-2 rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] bg-black admin:bg-ink px-4 text-[14px] font-medium text-white transition-[background,transform] active:scale-[0.96] hover:bg-black/85 admin:hover:bg-ink/85"
-        >
-          {t("collection.new", { type: inlineLabel(typeLabel, locale) })}
-          <span className="text-white/70">→</span>
-        </AdminLink>
-      )}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {aside}
+        {createHref && (
+          <AdminLink
+            href={createHref}
+            className="inline-flex h-10 items-center gap-2 rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] bg-black admin:bg-ink px-4 text-[14px] font-medium text-white transition-[background,transform] active:scale-[0.96] hover:bg-black/85 admin:hover:bg-ink/85"
+          >
+            {t("collection.new", { type: inlineLabel(typeLabel, locale) })}
+            <span className="text-white/70">→</span>
+          </AdminLink>
+        )}
+      </div>
     </div>
   );
 }

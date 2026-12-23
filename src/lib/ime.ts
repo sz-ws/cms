@@ -28,6 +28,14 @@ export function isImeKeyEvent(e: KeyboardEvent): boolean {
 }
 
 /**
+ * 正在組字、而且畫面上還有注音符號:「茶ㄩㄢ」不是使用者要找的字,拿去搜尋一定沒有結果,卻照樣讀一次資料庫。
+ * 只認注音:拼音組字中的樣子跟英文一樣分不出來,Android 的鍵盤連英文單字都算組字,一律不搜會變成沒反應。
+ */
+export function isHalfTypedZhuyin(text: string, composing: boolean): boolean {
+  return composing && /[\u3105-\u312f]/.test(text);
+}
+
+/**
  * 組字狀態 + 一個「這次按鍵該不該讓給輸入法」的判斷。
  *
  * 用法是把回傳的三個東西全部接上去 —— 只接 `isComposingKey` 會少掉第三個訊號:

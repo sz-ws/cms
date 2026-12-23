@@ -60,6 +60,13 @@ export function shippingRegions(config: Pick<ShippingConfig, "regions"> | null |
   return config?.regions?.length ? config.regions : DEFAULT_REGIONS;
 }
 
+/** 這個配送方式的運費看不看收件地區:有一條開著的規則看地區,而且套用得到它。看的話,沒有地區就算不出對的運費。 */
+export function regionNeeded(config: Pick<ShippingConfig, "rules">, methodId: string): boolean {
+  return config.rules.some(
+    ({ enabled, when }) => enabled && when.regions !== undefined && (!when.methods || when.methods.includes(methodId)),
+  );
+}
+
 /** 試算輸入 —— subtotal/qty 來自購物車,region 來自結帳表單(可空)。 */
 export interface ShippingQuoteInput {
   subtotal: number;

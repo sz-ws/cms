@@ -2,7 +2,8 @@
 
 import { useEffect, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { Check } from "lucide-react";
-import { useLocale } from "@/lib/i18n/I18nProvider";
+import { useLocale, useT } from "@/lib/i18n/I18nProvider";
+import { useLeaveGuard } from "@/ext/dx/views/leave-guard";
 import {
   ADMIN_FONTS, ADMIN_ICON_SETS, ADMIN_THEME_PRESETS, activePresetKey, adminFont, adminFontHref, adminThemeSchema, adminThemeVariables,
   applyPreset, cacheAdminAppearance, isDefaultAdminTheme, presetOptions, type AdminAppearance, type PluginAdminPreset,
@@ -77,6 +78,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 export function AdminThemeEditor({ initial, pluginPresets = [] }: { initial: AdminAppearance; pluginPresets?: readonly PluginAdminPreset[] }) {
   const locale = useLocale();
+  const t = useT();
   const c = copy[locale];
   const [saved, setSaved] = useState(initial);
   const [previous, setPrevious] = useState(initial);
@@ -97,12 +99,7 @@ export function AdminThemeEditor({ initial, pluginPresets = [] }: { initial: Adm
     setSaved(initial);
     if (!dirty) { setDraft(initial); setPreview(initial); }
   }
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  useLeaveGuard(dirty, t("extForm.admin.leaveConfirm"));
   useEffect(() => {
     if (!justSaved) return;
     const timer = window.setTimeout(() => setJustSaved(false), 1600);

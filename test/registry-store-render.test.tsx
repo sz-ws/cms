@@ -232,7 +232,7 @@ describe("the same id from another source", () => {
     };
     expect(cardBlockLabel(t, entry, new Map())).toBeNull();
     // 已開通、有新版、缺必要插件 → 照舊擋在「需要其他插件」。
-    expect(cardBlockLabel(t, { ...entry, access: "granted" }, new Map())).toBe("需要其他插件");
+    expect(cardBlockLabel(t, { ...entry, access: "granted" }, new Map())).toBe("需要其他擴充功能");
   });
 });
 

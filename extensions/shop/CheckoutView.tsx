@@ -11,6 +11,7 @@ import { forgetCheckoutValue, readCheckoutValue } from "@/ext/commerce-kit/check
 import { forgetPromoLink, rememberedPromoCode } from "@/ext/commerce-kit/promo-link";
 import {
   computeShippingOptions,
+  regionNeeded,
   shippingRegions,
   type ShippingConfig,
 } from "@/ext/commerce-kit/shipping-engine";
@@ -19,7 +20,10 @@ import {
   clearCart,
   forgetLeftCheckout,
   leftCheckout,
+  placedOrder,
   rememberLeftCheckout,
+  rememberPlacedOrder,
+  repriceCart,
   getCartServerSnapshot,
   getCartSnapshot,
   subscribeCart,
@@ -28,15 +32,21 @@ import { prefillFromVisitor, resolveCheckoutOptions, shouldAskVisitor, type Chec
 import type { CheckoutVisitor } from "./checkout-visitor";
 import {
   CHECKOUT_URL,
+  changedTotal,
   checkoutBody,
   explainCheckoutError,
+  explainProductError,
   explainPromoError,
   linkedPromoDisplay,
   linkedPromoOutcome,
   needsSignIn,
+  parsePlacedOrder,
   paymentDeadline,
   requestFor,
+  sendAsNew,
+  type CheckoutAmounts,
   type CheckoutDraft,
+  type ManualOrder,
 } from "./checkout-request";
 import { FIELD, LABEL, PRIMARY_BTN } from "./checkout-styles";
 import {
@@ -48,7 +58,7 @@ import {
   SignInFirst,
   type AppliedPromo,
 } from "./CheckoutParts";
-import { ManualResult, type ManualOrder } from "./CheckoutResult";
+import { ManualResult } from "./CheckoutResult";
 import { PageHeader } from "./PageHeader";
 
 export { InstructionLines } from "./CheckoutResult";
@@ -109,7 +119,7 @@ const INLINE_LINK = "ml-1 underline underline-offset-4";
 
 type CheckoutReply =
   | { ok: true; orderNo: string; session: CheckoutSession; expiresAt?: unknown }
-  | { ok: false; error: string; field?: string; message?: string };
+  | { ok: false; error: string; field?: string; message?: string; orderNo?: string; productId?: unknown; lines?: unknown; amounts?: unknown };
 
 /** 表單底下的錯誤;signIn = 旁邊放「登入」。 */
 type FormError = { text: string; signIn: boolean };
@@ -299,6 +309,17 @@ export function CheckoutView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
   const [manual, setManual] = useState<ManualOrder | null>(null);
+  // 伺服器剛說的金額(total_changed),和它是哪一份內容的金額:內容沒改就照它畫、照它再送。
+  const [quoted, setQuoted] = useState<{ fingerprint: string; amounts: CheckoutAmounts } | null>(null);
+  // 商店自己的匯款訂單:重新載入(手機切去銀行 App 再回來很常見)之後,付款指示還在。微任務內讀,理由同 usePrefilledFields。
+  const keepsPlaced = !options.managedOrders;
+  useEffect(() => {
+    if (!keepsPlaced) return;
+    Promise.resolve().then(() => {
+      const placed = parsePlacedOrder(placedOrder());
+      if (placed && getCartSnapshot().length === 0) setManual((now) => now ?? placed);
+    });
+  }, [keepsPlaced]);
   const request = useRef<{ fingerprint: string; id: string } | null>(null);
   // request 是上一次去刷卡的那筆(cart-store.ts 的 leftCheckout):同一份內容再送是重送那張訂單。
   const left = useRef(false);
@@ -323,8 +344,18 @@ export function CheckoutView({
   );
   // 選擇不在目前選項裡(如地區改變)→ 落回第一個。
   const selectedShip = shipOptions.find((o) => o.id === shipChoice) ?? shipOptions[0] ?? null;
-  const shippingFee = promo?.freeShipping ? 0 : (selectedShip?.fee ?? 0);
-  const total = subtotal - (promo?.discount ?? 0) + shippingFee;
+  const needsRegion = shippingConfig !== null && selectedShip !== null && regionNeeded(shippingConfig, selectedShip.id);
+  const draft: CheckoutDraft = {
+    items, name, email, phone, address, region,
+    shippingMethodId: selectedShip?.id ?? "",
+    promoCode: promo?.code,
+    method,
+    fields: fieldValues,
+  };
+  const known = quoted && quoted.fingerprint === JSON.stringify(checkoutBody(draft, "")) ? quoted.amounts : null;
+  const shippingFee = known?.shipping ?? (promo?.freeShipping ? 0 : (selectedShip?.fee ?? 0));
+  const shownPromo = promo && known ? { ...promo, discount: known.discount } : promo;
+  const total = known?.total ?? subtotal - (promo?.discount ?? 0) + shippingFee;
 
   /** 客人自己用過優惠碼那一欄(打字、套用、拿掉):晚到的連結試算就不再改它(linkedPromoDisplay)。 */
   const promoTouched = useRef(false);
@@ -394,7 +425,9 @@ export function CheckoutView({
     }
     // manual:訂單已成立,顯示匯款指示。
     clearCart();
-    setManual({ orderNo, instructions: session.instructions, note: session.note, email: email.trim(), expiresAt });
+    const placed: ManualOrder = { orderNo, instructions: session.instructions, note: session.note, email: email.trim(), expiresAt };
+    if (keepsPlaced) rememberPlacedOrder(placed);
+    setManual(placed);
   }
 
   async function submit(e: React.FormEvent) {
@@ -403,33 +436,51 @@ export function CheckoutView({
     setBusy(true);
     setError(null);
     try {
-      const draft: CheckoutDraft = {
-        items, name, email, phone, address, region,
-        shippingMethodId: selectedShip?.id ?? "",
-        promoCode: promo?.code,
-        method,
-        fields: fieldValues,
-      };
       const send = async (id: string) => {
         const res = await fetch(CHECKOUT_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(checkoutBody(draft, id)),
+          // 畫面上的合計一起送:伺服器算的不一樣就先問(total_changed),不收客人沒看過的金額。接手訂單的插件有自己的
+          // body 格式,不多送它不認得的欄位。
+          body: JSON.stringify({ ...checkoutBody(draft, id), ...(options.managedOrders ? {} : { expectedTotal: total }) }),
         });
         return (await res.json()) as CheckoutReply;
       };
       const next = requestFor(request.current, draft, () => crypto.randomUUID());
       const replay = left.current && next === request.current;
       request.current = next;
+      // 送出之前先記下(商店自己的結帳):回覆沒收到、客人重新整理再送,伺服器認得是同一筆,不會變兩筆訂單。
+      if (!options.managedOrders) rememberLeftCheckout(next);
       let data = await send(next.id);
-      if (!data.ok && replay) {
-        // 上次去刷卡的那張訂單已經不能再付(取消了、過了付款期限、已經付款):當成新的一筆再送一次。
+      if (!data.ok && sendAsNew(data.error, { managed: options.managedOrders, replay })) {
+        // 上次那張訂單已經不能再付(取消了、過了付款期限…):當成新的一筆再送一次。
         left.current = false;
         forgetLeftCheckout();
         request.current = { fingerprint: next.fingerprint, id: crypto.randomUUID() };
+        if (!options.managedOrders) rememberLeftCheckout(request.current);
         data = await send(request.current.id);
       }
       if (!data.ok) {
+        if (data.error === "order_already_paid") {
+          // 說過一次之後忘掉那筆:客人再按一次送出,就是要再買一份。
+          request.current = null;
+          left.current = false;
+          forgetLeftCheckout();
+          setError({ text: `${data.orderNo ? `訂單編號 ${data.orderNo}：` : ""}${explainCheckoutError(data.error)}`, signIn: false });
+          return;
+        }
+        const changed = changedTotal(data);
+        if (changed) {
+          repriceCart(changed.lines);
+          if (promo) setPromo({ ...promo, discount: changed.amounts.discount });
+          setQuoted({ fingerprint: next.fingerprint, amounts: changed.amounts });
+          setError({ text: `價格或運費剛剛有變動，合計現在是 ${money(changed.amounts.total)}。沒有成立訂單，也沒有收款；確認後請再送出一次。`, signIn: false });
+          return;
+        }
+        if (data.error === "unknown_product" || data.error === "unpriced_product") {
+          setError({ text: explainProductError(data.error, data.productId, items), signIn: false });
+          return;
+        }
         if (data.error === "field_invalid" && data.field) rejectField(data.field, data.message);
         else failWith(data.error);
         return;
@@ -477,6 +528,7 @@ export function CheckoutView({
         managed={options.managedOrders}
         ordersHref={options.ordersHref}
         afterOrder={afterOrder}
+        onReported={keepsPlaced ? () => rememberPlacedOrder({ ...manual, reported: true }) : undefined}
       />
     );
   }
@@ -504,7 +556,7 @@ export function CheckoutView({
     <OrderSummary
       items={items}
       subtotal={subtotal}
-      promo={promo}
+      promo={shownPromo}
       shipping={selectedShip ? { name: selectedShip.name, fee: shippingFee } : null}
       total={total}
       money={money}
@@ -585,9 +637,10 @@ export function CheckoutView({
         {shippingConfig ? (
           <div>
             <label htmlFor="shop-region" className={LABEL}>
-              收件地區
+              {/* 接手訂單的插件要不要地區由它決定,不替它說選填。 */}
+              {needsRegion || options.managedOrders ? "收件地區" : "收件地區（選填）"}
             </label>
-            <select id="shop-region" className={FIELD} autoComplete="address-level1" value={region} onChange={(e) => setRegion(e.target.value)}>
+            <select id="shop-region" required={needsRegion} className={FIELD} autoComplete="address-level1" value={region} onChange={(e) => setRegion(e.target.value)}>
               <option value="">請選擇</option>
               {shippingRegions(shippingConfig).map((r) => (
                 <option key={r} value={r}>

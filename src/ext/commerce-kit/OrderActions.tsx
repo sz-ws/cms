@@ -9,10 +9,10 @@ import type { OrderStatus } from "./types";
 // 忙碌狀態為靜態文字(無 pulsing / 呼吸動效 —— 專案紅線)。
 
 const BTN =
-  "rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] px-2.5 py-1 text-[12px] font-medium shadow-[inset_0_0_0_1px_rgba(0,0,0,0.12)] " +
+  "rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] whitespace-nowrap px-2.5 py-1 text-[12px] font-medium shadow-[inset_0_0_0_1px_rgba(0,0,0,0.12)] " +
   "text-black/70 admin:text-ink/70 hover:bg-black/[0.04] admin:hover:bg-ink/[0.04] disabled:opacity-50";
 const BTN_PRIMARY =
-  "rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] bg-black admin:bg-ink px-2.5 py-1 text-[12px] font-medium text-white " +
+  "rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] bg-black admin:bg-ink whitespace-nowrap px-2.5 py-1 text-[12px] font-medium text-white " +
   "hover:bg-black/85 admin:hover:bg-ink/85 disabled:opacity-50";
 
 interface ActionDef {
@@ -23,6 +23,17 @@ interface ActionDef {
   confirm?: string;
 }
 
+/** 伺服器的錯誤代碼 → 一句話(兩個人同時處理一筆訂單時最常看到)。 */
+const ERROR_TEXT: Record<string, string> = {
+  illegal_state: "這筆訂單的狀態已經變了，請重新整理。",
+  illegal_transition: "這筆訂單的狀態已經變了，請重新整理。",
+  not_found: "找不到這筆訂單，請重新整理。",
+  not_available: "商店設定沒有選匯款方式，或那個插件沒有啟用。請先到設定選好，再回來處理。",
+  settle_failed: "找不到這筆訂單的付款紀錄，沒有標記為已付款。",
+  forbidden: "你的角色不能做這個動作。",
+};
+const FAILED = "處理失敗，請再試一次。";
+
 // 匯款訂單專屬:客人沒回報末五碼也能直接入帳(台灣無 open banking,到帳與否
 // 只有店家看得到 —— 狀態切換是人工一級公民,不以客人回報為前提)。
 const MARK_PAID: ActionDef = {
@@ -30,7 +41,7 @@ const MARK_PAID: ActionDef = {
   primary: true,
   path: (n) => `orders/${n}/verify`,
   body: { approve: true },
-  confirm: "客人尚未回報末五碼。確認銀行已入帳，直接標記為已付款？",
+  confirm: "客人尚未回報匯款。確認銀行已入帳，直接標記為已付款？",
 };
 
 const ACTIONS: Partial<Record<OrderStatus, ActionDef[]>> = {
@@ -115,9 +126,9 @@ export function OrderActions({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(action.body),
       });
-      const data = (await res.json()) as { ok: boolean; error?: string };
+      const data = (await res.json()) as { ok: boolean; error?: string; message?: string };
       if (!data.ok) {
-        setError(data.error ?? "failed");
+        setError(data.message || (ERROR_TEXT[data.error ?? ""] ?? FAILED));
         return;
       }
       router.refresh();
@@ -142,7 +153,7 @@ export function OrderActions({
         </button>
       ))}
       {error ? (
-        <span className="text-[11px] text-red-700">{error}</span>
+        <span role="alert" className="min-w-[9rem] text-[11px] text-red-700">{error}</span>
       ) : null}
     </span>
   );

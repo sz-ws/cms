@@ -44,6 +44,8 @@ import { fill } from "../src/ext/slots";
 import { escapeXml } from "../src/ext/dx/seo-xml";
 import { GET as sitemapIndex } from "../src/app/sitemap.xml/route";
 import { GET as sitemapChild } from "../src/app/sitemap/[page]/route";
+import robots from "../src/app/robots";
+vi.mock("@/ext/dx/public-author", () => ({ publicAuthorName: async (raw: unknown) => (raw === "u1" ? "林編輯" : null) }));
 import { GET as feedXml } from "../src/app/feed.xml/route";
 
 type TestEnv = { DB: D1Database };
@@ -108,6 +110,7 @@ async function insertContent(opts: {
   status?: string;
   locale?: string;
   data: Record<string, unknown>;
+  createdAt?: number;
   updatedAt: number;
   publishAt?: number | null;
 }): Promise<void> {
@@ -123,7 +126,7 @@ async function insertContent(opts: {
       opts.status ?? "published",
       opts.publishAt ?? null,
       JSON.stringify(opts.data),
-      opts.updatedAt,
+      opts.createdAt ?? opts.updatedAt,
       opts.updatedAt,
     )
     .run();
@@ -181,10 +184,10 @@ describe("getSeoSnapshot", () => {
     );
     expect(paths).not.toContain("/gallery/draft-post");
 
-    // newest updatedAt first; second-post's pubDate uses publishAt over updatedAt.
+    // newest published first; second-post's date is its publishAt, not its last edit.
     expect(snap.feedItems).toEqual([
-      { title: "Second post", path: "/gallery/second-post", pubDate: 1500 },
-      { title: "First post", path: "/gallery/first-post", pubDate: 1000 },
+      { id: "e2", type: "gallery.item", title: "Second post", path: "/gallery/second-post", pubDate: 1500 },
+      { id: "e1", type: "gallery.item", title: "First post", path: "/gallery/first-post", pubDate: 1000 },
     ]);
   });
 
@@ -451,5 +454,103 @@ describe("getSeoSnapshot — pages reported through the SitemapPaths slot", () =
     } finally {
       logged.mockRestore();
     }
+  });
+});
+
+// 照 RFC 9309 判斷:對得上的規則裡最長的贏,一樣長時 allow 贏。
+function crawlable(rules: { allow?: string | string[]; disallow?: string | string[] }, path: string): boolean {
+  const longest = (list: string | string[] | undefined) =>
+    Math.max(-1, ...[list ?? []].flat().filter((rule) => path.startsWith(rule)).map((rule) => rule.length));
+  return longest(rules.allow) >= longest(rules.disallow);
+}
+
+describe("robots.txt", () => {
+  it("lets crawlers fetch the images pages show, and nothing else under /api", async () => {
+    const { rules } = await robots();
+    const rule = [rules].flat()[0];
+    for (const path of ["/", "/blog/hello", "/api/files/core/2026/01/a.jpg?w=640", "/api/og/blog/post/hello?v=1"]) {
+      expect(crawlable(rule, path), path).toBe(true);
+    }
+    for (const path of ["/admin", "/admin/ext/blog", "/api/users", "/api/ext/blog/post", "/api/content/x"]) {
+      expect(crawlable(rule, path), path).toBe(false);
+    }
+  });
+
+  it("still blocks everything when search engines are not allowed", async () => {
+    settingsStore.set("core.seo.robots", false);
+    expect(await robots()).toEqual({ rules: { userAgent: "*", disallow: "/" } });
+  });
+});
+
+describe("feed.xml", () => {
+  const NEWS = {
+    ...GALLERY_MANIFEST,
+    id: "news",
+    name: "News",
+    contentTypes: [
+      {
+        name: "post",
+        slugField: "title",
+        fields: [
+          { key: "title", type: "text", required: true },
+          { key: "cover", type: "media" },
+          { key: "author", type: "text" },
+          { key: "publishedAt", type: "date" },
+          { key: "body", type: "richtext" },
+        ],
+      },
+    ],
+    publicRoutes: [{ pattern: "/news/:slug", view: "detail", contentType: "post" }],
+  };
+  const DAY = 86_400_000;
+  const paragraph = (text: string, marks?: unknown[]) => ({ type: "paragraph", content: [{ type: "text", text, ...(marks ? { marks } : {}) }] });
+
+  it("editing an old post neither moves it nor changes its date", async () => {
+    await insertDx("news", NEWS);
+    await insertContent({ id: "old", type: "news.post", slug: "old", data: { title: "Old" }, createdAt: DAY, updatedAt: 90 * DAY });
+    await insertContent({ id: "new", type: "news.post", slug: "new", data: { title: "New" }, createdAt: 2 * DAY, updatedAt: 2 * DAY });
+    // 匯入的舊文章:今天才建立,自己寫了發佈日期。
+    await insertContent({ id: "imported", type: "news.post", slug: "imported", data: { title: "Imported", author: "u1", publishedAt: DAY / 2 }, createdAt: 80 * DAY, updatedAt: 80 * DAY });
+    await insertContent({ id: "bad", type: "news.post", slug: "bad", data: { title: "Bad date", publishedAt: "soon" }, createdAt: 3, updatedAt: 3 });
+    expect((await getSeoSnapshot()).feedItems.map((i) => [i.id, i.pubDate])).toEqual([
+      ["new", 2 * DAY], ["old", DAY], ["imported", DAY / 2], ["bad", 3],
+    ]);
+    expect(await (await feedXml()).text()).toContain("<dc:creator>林編輯</dc:creator>");
+  });
+
+  it("carries the full text with absolute addresses, the summary and the cover; nothing can break out of it", async () => {
+    settingsStore.set("core.siteUrl", "https://cms.test");
+    await insertDx("news", NEWS);
+    const body = {
+      type: "doc",
+      content: [
+        paragraph('<script>alert(1)</script> ]]> src="/x"\u0008'),
+        paragraph("inside", [{ type: "link", attrs: { href: "/news/other" } }]),
+        paragraph("bad", [{ type: "link", attrs: { href: "javascript:alert(1)" } }]),
+        { type: "image", attrs: { src: "/api/files/core/2026/01/a.jpg", alt: "A" } },
+      ],
+    };
+    await insertContent({ id: "p", type: "news.post", slug: "p", data: { title: "P", author: "internal-user-id", cover: "core/2026/01/c.jpg", body }, updatedAt: 1 });
+    const xml = await (await feedXml()).text();
+    const encoded = /<content:encoded>([^<]*)<\/content:encoded>/.exec(xml)![1]!;
+    const html = encoded.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+    expect(html).toBe(
+      '<p>&lt;script&gt;alert(1)&lt;/script&gt; ]]&gt; src=&quot;/x&quot;</p>' +
+        '<p><a href="https://cms.test/news/other">inside</a></p><p>bad</p>' +
+        '<img src="https://cms.test/api/files/core/2026/01/a.jpg" alt="A"/>',
+    );
+    expect(xml).toContain('<media:content url="https://cms.test/api/files/core/2026/01/c.jpg?w=1280&amp;f=jpeg" medium="image"/>');
+    expect(xml).toContain("<description>&lt;script&gt;");
+    expect(xml).not.toContain("internal-user-id");
+  });
+
+  it("text taken back after the list was cached is not sent", async () => {
+    await insertDx("news", NEWS);
+    await insertContent({ id: "p", type: "news.post", slug: "p", data: { title: "Taken back", body: "secret" }, updatedAt: 1 });
+    await getSeoSnapshot();
+    await d1().prepare("UPDATE contents SET status = 'draft' WHERE id = 'p'").run();
+    const xml = await (await feedXml()).text();
+    expect(xml).not.toContain("Taken back");
+    expect(xml).not.toContain("secret");
   });
 });

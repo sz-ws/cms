@@ -1,8 +1,10 @@
 import { headFile } from "@/lib/storage";
 import type { DeclarativeField, DeclarativeLeafField } from "../manifest";
+import type { JSONContent } from "@tiptap/core";
+import { richtextImageSrc, toDoc } from "../fields/richtext-schema";
 import { isMediaKey } from "../media-key";
 
-// 公開 DetailView 的圖片原生尺寸查詢。
+// 公開 DetailView 的圖片原生尺寸與替代文字查詢(兩者都在 R2 的 metadata,一次 head 就有)。
 //
 // 為什麼需要這一層:render 端手上只有一個 storage key(欄位值就是字串),尺寸
 // 住在 R2 的 customMetadata。要在 <img> 上寫出 width/height 免 CLS,就得先問一次
@@ -10,22 +12,46 @@ import { isMediaKey } from "../media-key";
 // <img> 各問一次。
 //
 // 成本:每張圖一次 R2 head(只讀 metadata,不計輸出流量),與 DetailView 既有的
-// relation 解析同一批 await。detail 頁通常 1~3 張圖,可接受。
+// relation 解析同一批 await。
 //
-// 刻意**不**涵蓋 richtext 內嵌圖:那是使用者在編輯器裡插的任意張數,走同一套
-// 會讓一篇長文變成數十次 head。內嵌圖靠 srcset 省頻寬,CLS 由編輯器版型的
-// max-w-full 承擔 —— 收益/成本不成比例的那一半刻意留空,見 richtext-render.tsx。
+// richtext 內嵌圖也查(2.0 起頁面算一次就整頁存起來,這些 head 是每次內容更新一次,不是每個訪客
+// 一次)。使用者想插幾張就幾張,所以有上限:一頁最多查 RICHTEXT_IMAGES_MAX 張,後面的只是少了
+// 尺寸與媒體庫的替代文字。
+
+/** 一頁最多替幾張內嵌圖查尺寸。 */
+export const RICHTEXT_IMAGES_MAX = 40;
 
 export interface Dims {
-  width: number;
-  height: number;
+  width?: number;
+  height?: number;
+  /** 媒體庫裡的替代文字。 */
+  alt?: string;
 }
 
-/** key → 原生尺寸。查不到尺寸的 key 不會出現在 map 裡。 */
+/** key → 原生尺寸與替代文字。兩樣都查不到的 key 不會出現在 map 裡。 */
 export type MediaDims = ReadonlyMap<string, Dims>;
 
 /** 空 map 常數,省掉呼叫端到處寫 `new Map()`。 */
 export const NO_MEDIA_DIMS: MediaDims = new Map();
+
+const FILES_PREFIX = "/api/files/";
+
+/** 內文裡的圖,照出現的順序;src 的認法同 renderer(richtextImageSrc)。 */
+function collectRichtext(value: unknown, out: Set<string>): void {
+  let left = RICHTEXT_IMAGES_MAX;
+  const walk = (node: JSONContent): void => {
+    if (left <= 0) return;
+    if (node.type === "image") {
+      const src = richtextImageSrc(node.attrs?.src);
+      if (src !== null) {
+        out.add(src.slice(FILES_PREFIX.length));
+        left--;
+      }
+    }
+    if (Array.isArray(node.content)) node.content.forEach(walk);
+  };
+  walk(toDoc(value));
+}
 
 /** 值是合法 media key 就收進 set。 */
 function collectValue(value: unknown, out: Set<string>): void {
@@ -42,6 +68,7 @@ function collectLeaves(
   for (const f of fields) {
     if (f.type === "media") collectValue(data[f.key], out);
     if (f.type === "gallery") collectGallery(data[f.key], out);
+    if (f.type === "richtext") collectRichtext(data[f.key], out);
   }
 }
 
@@ -67,7 +94,7 @@ function asObjectArray(v: unknown): Record<string, unknown>[] {
 
 /**
  * 從欄位定義 + 一筆 entry 資料收集所有 media key。
- * 涵蓋頂層 media / gallery 欄與 group / repeater / blocks 的 leaf 子欄
+ * 涵蓋頂層 media / gallery / richtext(內嵌圖)欄與 group / repeater / blocks 的 leaf 子欄
  * ——— 也就是 structural-render 會真的 render 出 <img> 的每一處。
  */
 export function collectMediaKeys(
@@ -82,6 +109,10 @@ export function collectMediaKeys(
     }
     if (f.type === "gallery") {
       collectGallery(data[f.key], out);
+      continue;
+    }
+    if (f.type === "richtext") {
+      collectRichtext(data[f.key], out);
       continue;
     }
     if (f.type === "group") {
@@ -107,9 +138,9 @@ export function collectMediaKeys(
 }
 
 /**
- * 平行查一組 key 的原生尺寸。
+ * 平行查一組 key 的原生尺寸與替代文字。
  *
- * 單一 key 查失敗(檔案被刪、R2 短暫錯誤)只是少了 width/height,不該讓整個
+ * 單一 key 查失敗(檔案被刪、R2 短暫錯誤)只是少了這些屬性,不該讓整個
  * 公開頁掛掉 —— 所以每個查詢各自 catch,結果就是那個 key 不進 map。
  */
 export async function loadMediaDims(keys: readonly string[]): Promise<MediaDims> {
@@ -118,10 +149,12 @@ export async function loadMediaDims(keys: readonly string[]): Promise<MediaDims>
     keys.map(async (key): Promise<[string, Dims] | null> => {
       try {
         const file = await headFile(key);
-        if (!file || file.width === undefined || file.height === undefined) {
-          return null;
-        }
-        return [key, { width: file.width, height: file.height }];
+        if (!file) return null;
+        const info: Dims = {
+          ...(file.width !== undefined && file.height !== undefined ? { width: file.width, height: file.height } : {}),
+          ...(file.alt ? { alt: file.alt } : {}),
+        };
+        return Object.keys(info).length > 0 ? [key, info] : null;
       } catch {
         return null;
       }

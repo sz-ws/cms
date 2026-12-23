@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { isImeKeyEvent } from "../src/lib/ime";
+import { isHalfTypedZhuyin, isImeKeyEvent } from "../src/lib/ime";
 
 // 輸入法組字期間的 Enter 歸誰(src/lib/ime.ts)。
 //
@@ -49,5 +49,16 @@ describe("isImeKeyEvent", () => {
       typeof isImeKeyEvent
     >[0];
     expect(isImeKeyEvent(bare)).toBe(false);
+  });
+});
+
+describe("isHalfTypedZhuyin", () => {
+  it("只有還在組字、畫面上有注音符號時才算打到一半", () => {
+    expect(isHalfTypedZhuyin("茶ㄩㄢˊ", true)).toBe(true);
+    expect(isHalfTypedZhuyin("茶園", true)).toBe(false);
+    // 真的要找「ㄅㄆㄇ」:選好字之後照樣查。
+    expect(isHalfTypedZhuyin("ㄅㄆㄇ", false)).toBe(false);
+    // 拼音與 Android 的英文鍵盤也在組字:照舊邊打邊查。
+    expect(isHalfTypedZhuyin("cha yuan", true)).toBe(false);
   });
 });

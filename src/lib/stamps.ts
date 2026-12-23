@@ -30,6 +30,30 @@ export const COMBINED_STAMP_SQL = `SELECT s.sN, s.sM, ex.exN, ex.exM, ex.exE, dx
   FROM (SELECT COUNT(*) AS sN, COALESCE(MAX(updated_at), 0) AS sM FROM settings) AS s,
     ${EXTENSIONS_AGGREGATE}, ${DECLARATIVE_AGGREGATE}`;
 
+/**
+ * 暖的 isolate 每個請求問的那一句:數字與 COMBINED_STAMP_SQL 相同,但 settings 不必整張讀完。
+ * 任何新增或修改都會推動 MAX(updated_at)(索引 settings_updated,一列)或 MAX(rowid)(一列);兩個都跟上次一樣
+ * (?1、?2),列數就沒有變多,sN 回 NULL,呼叫端沿用上次的。只有「刪掉不是最新的那幾列」看不出來 ——
+ * 會刪設定的路徑接著跑 SETTINGS_REMOVED_SQL,直接在 D1 動手刪的,靠呼叫端定期把 ?1 綁成 NULL 重數。
+ */
+export const REQUEST_STAMP_SQL = `SELECT s.sM, s.sR,
+    CASE WHEN s.sM = ?1 AND s.sR = ?2 THEN NULL ELSE (SELECT COUNT(*) FROM settings) END AS sN,
+    ex.exN, ex.exM, ex.exE, dx.dxN, dx.dxM, dx.dxE
+  FROM (SELECT COALESCE((SELECT MAX(updated_at) FROM settings), 0) AS sM,
+      COALESCE((SELECT MAX(rowid) FROM settings), 0) AS sR) AS s,
+    ${EXTENSIONS_AGGREGATE}, ${DECLARATIVE_AGGREGATE}`;
+
+/** 刪掉 settings 的列之後接著跑:推動剩下的一列的 updated_at,別的 isolate 下一個請求就知道要重讀。 */
+export const SETTINGS_REMOVED_SQL =
+  "UPDATE settings SET updated_at = (SELECT MAX(updated_at) + 1 FROM settings) WHERE rowid = (SELECT MAX(rowid) FROM settings)";
+
+export interface RequestStampRow extends ExtRuntimeStampRow {
+  sM: number;
+  sR: number;
+  /** NULL = 跟上次一樣,沒有重數。 */
+  sN: number | null;
+}
+
 export interface SettingsStampRow {
   n: number;
   m: number;

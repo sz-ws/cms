@@ -42,7 +42,9 @@ export function richtextExtensions(): Extensions {
     SAFE_LINK,
     Image.configure({
       inline: false,
-      allowBase64: false, // images are R2 keys resolved to /api/files/<key>
+      // Images are R2 keys resolved to /api/files/<key>. A pasted data: image has to become a
+      // node first, so richtext-image-paste.ts can swap it for an upload in the same transaction.
+      allowBase64: true,
     }),
   ];
 }

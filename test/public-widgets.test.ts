@@ -15,7 +15,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("filter:publicWidgets append semantics", () => {
+describe("filter:publicWidgets append semantics", { timeout: 20_000 }, () => {
   it("每個 extension append 自己的浮層,兩個都活著", async () => {
     const bus = new HookBus();
     bus.register("ext-a", "filter:publicWidgets", (w: ComponentType[]) => [

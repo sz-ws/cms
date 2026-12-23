@@ -22,7 +22,7 @@ export function SaveBar({
   visible: boolean;
   title: string;
   /** 標題下的一行小字;沒有要說的就不給。 */
-  note?: string;
+  note?: ReactNode;
   /** 儲存失敗:讀屏立刻念,不等 polite。 */
   alert?: boolean;
   children: ReactNode;
@@ -37,14 +37,14 @@ export function SaveBar({
     >
       <div
         className={cn(
-          "w-full max-w-4xl rounded-[calc(20px*var(--admin-radius-scale,1))] bg-surface/65 p-1.5 shadow-[var(--admin-shadow-panel,0_0_0_1px_rgba(0,0,0,0.05),0_16px_48px_-12px_rgba(30,20,50,0.18))] backdrop-blur-md",
+          "w-full max-w-3xl rounded-[calc(20px*var(--admin-radius-scale,1))] bg-surface/65 p-1.5 shadow-[var(--admin-shadow-panel,0_0_0_1px_rgba(0,0,0,0.05),0_16px_48px_-12px_rgba(30,20,50,0.18))] backdrop-blur-md",
           visible && "pointer-events-auto",
         )}
       >
         <div className="flex items-center justify-between gap-4 rounded-[calc(14px*var(--admin-radius-scale,1))] bg-surface px-4 py-3 shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(0,0,0,0.06),0_1px_2px_-1px_rgba(0,0,0,0.06),0_2px_4px_0_rgba(0,0,0,0.04))]">
           <div role={alert ? "alert" : "status"} aria-live={alert ? "assertive" : "polite"} className="flex min-w-0 flex-col gap-0.5">
             <span className="text-[12px] font-medium text-ink/45">{title}</span>
-            {note ? <span className="text-[11px] text-ink/35">{note}</span> : null}
+            {note ? <span className={cn("text-[11px]", alert ? "text-red-700" : "text-ink/35")}>{note}</span> : null}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">{children}</div>
         </div>

@@ -99,6 +99,9 @@ export async function recordAiUsage(entry: AiUsageEntry): Promise<void> {
         // ?? null 不是 ?? 0:上游沒回報就是不知道(見檔頭與 migration)。
         inputTokens: entry.usage?.inputTokens ?? null,
         outputTokens: entry.usage?.outputTokens ?? null,
+        // inputTokens 含這兩段(見 AiChatUsage);分開記是因為它們的單價不同。
+        cacheReadTokens: entry.usage?.cacheReadTokens ?? null,
+        cacheWriteTokens: entry.usage?.cacheWriteTokens ?? null,
         userId: entry.actor.id,
         userEmail: entry.actor.email,
         ok: entry.ok ? 1 : 0,

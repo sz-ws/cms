@@ -19,7 +19,7 @@ import { toolBlurb, toolLeaf, toolNamespace } from "./tools";
 //   · 配色改 Paper & Ink(白面板浮在紙上、ink-with-opacity 文字),不用 zinc + dark。
 //
 // **write tool 在清單上標「需確認」**:選單是使用者第一次看見這個 tool 的地方,
-// 確認制應該在那時候就說清楚,而不是等提案卡跳出來才第一次提。
+// 要核可這件事應該在那時候就說清楚,而不是等核可卡跳出來才第一次提。
 
 interface SlashCommandDropdownProps {
   matches: readonly AgentToolSummary[];

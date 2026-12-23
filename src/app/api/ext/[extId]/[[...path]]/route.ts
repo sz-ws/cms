@@ -1,10 +1,10 @@
+import { refuseCrossOrigin } from "@/lib/api-guard";
 import {
   AuthError,
   authErrorResponse,
   getSessionAccess,
   requireAuth,
 } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
 import { runWithAccessScope, type AccessScope } from "@/lib/access-scope";
 import { getExtRuntime } from "@/ext/loader";
 import { createServices } from "@/ext/services";
@@ -55,13 +55,8 @@ async function dispatch(
   // 04 §5:所有以 cookie session 認證的 mutation API 必須做 Origin 檢查。
   // 即使 extension 宣告 public(免登入),Origin 仍要擋(匿名外部 POST 必須同源)。
   if (MUTATION_METHODS.has(req.method)) {
-    try {
-      assertSameOrigin(req);
-    } catch (e) {
-      const r = originErrorResponse(e);
-      if (r) return r;
-      throw e;
-    }
+    const refused = refuseCrossOrigin(req);
+    if (refused) return refused;
   }
 
   // 1. resolve runtime 先判斷是否走 public path(免 requireAuth)。

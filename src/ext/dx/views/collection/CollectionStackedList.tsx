@@ -1,6 +1,5 @@
 import { AdminLink } from "@/components/admin/AdminLink";
-import { StatusBadge } from "../StatusBadge";
-import { StackedList, StackedListItem } from "@/components/ui/stacked-list";
+import { StackedList, StackedListItem, StatusBadge } from "../lazy";
 import type { ColumnMeta, RowData } from "./CollectionTable";
 
 // core-v2 §3.5:third sibling of CollectionTable / CollectionGrid — vendored
@@ -37,7 +36,7 @@ export function CollectionStackedList({ columns, rows }: CollectionStackedListPr
                   ))}
                 </span>
               )}
-              <StatusBadge status={row.status} />
+              <StatusBadge status={row.status} publishAt={row.publishAt} />
             </AdminLink>
           </StackedListItem>
         ))}

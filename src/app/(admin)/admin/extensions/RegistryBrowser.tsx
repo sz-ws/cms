@@ -41,6 +41,8 @@ import { useLocale, useT } from "@/lib/i18n/I18nProvider";
 import { useInstallFlow, type InstallState } from "./useInstallFlow";
 import { InstallPromptsDialog } from "./InstallPromptsDialog";
 import { ScriptReviewDialog } from "./ScriptReviewDialog";
+import { WebhookReviewDialog } from "./WebhookReviewDialog";
+import { ContentChangesDialog } from "./ContentChangesDialog";
 import {
   entryUnmetPlugins,
   markInstalled,
@@ -334,6 +336,12 @@ export function FeaturedCard({
     review,
     confirmReview,
     closeReview,
+    webhookReview,
+    confirmWebhooks,
+    closeWebhooks,
+    contentReview,
+    confirmContentReview,
+    closeContentReview,
   } = useInstallFlow(entry, onInstalled, nameOf);
   const missing = entryMissingCapabilities(entry);
   const bannerUrl = mediaUrl(entry, entry.banner ?? entry.screenshots?.[0]);
@@ -497,6 +505,31 @@ export function FeaturedCard({
           />
         </div>
       )}
+      {webhookReview && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <WebhookReviewDialog
+            extensionName={entry.name}
+            review={webhookReview}
+            submitting={state === "installing"}
+            error={error}
+            onCancel={closeWebhooks}
+            onConfirm={() => void confirmWebhooks()}
+          />
+        </div>
+      )}
+      {contentReview && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <ContentChangesDialog
+            extensionName={entry.name}
+            review={contentReview}
+            confirmLabel={t("contentChanges.confirmUpdate")}
+            submitting={state === "installing"}
+            error={error}
+            onCancel={closeContentReview}
+            onConfirm={() => void confirmContentReview()}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -631,6 +664,12 @@ export function StoreCard({
     review,
     confirmReview,
     closeReview,
+    webhookReview,
+    confirmWebhooks,
+    closeWebhooks,
+    contentReview,
+    confirmContentReview,
+    closeContentReview,
   } = useInstallFlow(entry, onInstalled, nameOf);
   const missing = entryMissingCapabilities(entry);
   const locked = isLocked(entry);
@@ -749,6 +788,31 @@ export function StoreCard({
           />
         </div>
       )}
+      {webhookReview && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <WebhookReviewDialog
+            extensionName={entry.name}
+            review={webhookReview}
+            submitting={state === "installing"}
+            error={error}
+            onCancel={closeWebhooks}
+            onConfirm={() => void confirmWebhooks()}
+          />
+        </div>
+      )}
+      {contentReview && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <ContentChangesDialog
+            extensionName={entry.name}
+            review={contentReview}
+            confirmLabel={t("contentChanges.confirmUpdate")}
+            submitting={state === "installing"}
+            error={error}
+            onCancel={closeContentReview}
+            onConfirm={() => void confirmContentReview()}
+          />
+        </div>
+      )}
     </motion.div>
   );
 }
@@ -773,15 +837,21 @@ export function RegistryBrowser({ open = null }: { open?: EntryRef | null } = {}
   // 1.58.0:分類、標籤、只看已安裝、搜尋字,四個條件同時成立。
   const [filter, setFilter] = useState<StoreFilter>(NO_FILTER);
   const updateFilter = (patch: Partial<StoreFilter>) => setFilter((prev) => ({ ...prev, ...patch }));
-  // 1.56.0:open —— 網址帶的插件(上新通知的「查看」)。換了一個就直接打開它的詳情。
-  const [selected, setSelected] = useState<EntryRef | null>(open);
-  const [openedFrom, setOpenedFrom] = useState<EntryRef | null>(open);
-  if (open && (open.source !== openedFrom?.source || open.id !== openedFrom?.id)) {
-    setOpenedFrom(open);
-    setSelected(open);
-  }
-  const setSelectedEntry = (entry: RegistryEntry | null) =>
-    setSelected(entry ? { source: entry.source, id: entry.id } : null);
+  // 打開哪一個插件的詳情由網址決定(?source=&ext=,ExtensionsManager 讀了傳進來):點進去是一筆瀏覽
+  // 紀錄,瀏覽器的上一頁回到商店列表。上新通知的「查看」用的是同一種網址。
+  const selected = open;
+  const setSelectedEntry = (entry: RegistryEntry | null) => {
+    const params = new URLSearchParams(window.location.search);
+    if (entry) {
+      params.set("tab", "browse");
+      params.set("source", entry.source);
+      params.set("ext", entry.id);
+    } else {
+      params.delete("source");
+      params.delete("ext");
+    }
+    window.history.pushState(null, "", `?${params}`);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -929,7 +999,7 @@ export function RegistryBrowser({ open = null }: { open?: EntryRef | null } = {}
       {/* Search + installed only */}
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-[calc(10px*var(--admin-radius-scale,1))] border border-ink/10 bg-surface px-3 shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(0,0,0,0.04))] focus-within:border-ink/25">
+          <div className="flex h-10 min-w-0 shrink-0 items-center gap-2 sm:flex-1 rounded-[calc(10px*var(--admin-radius-scale,1))] border border-ink/10 bg-surface px-3 shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(0,0,0,0.04))] focus-within:border-ink/25">
             <Search className="size-4 shrink-0 text-ink/35" aria-hidden />
             <input
               type="search"
@@ -1144,6 +1214,12 @@ export function ExtensionDetail({
     review,
     confirmReview,
     closeReview,
+    webhookReview,
+    confirmWebhooks,
+    closeWebhooks,
+    contentReview,
+    confirmContentReview,
+    closeContentReview,
   } = useInstallFlow(entry, onInstalled, nameOf);
   const missing = entryMissingCapabilities(entry);
   const unmetServices = entryUnmetServices(entry, services);
@@ -1310,6 +1386,28 @@ export function ExtensionDetail({
           error={error}
           onCancel={closeReview}
           onConfirm={() => void confirmReview()}
+        />
+      )}
+
+      {webhookReview && (
+        <WebhookReviewDialog
+          extensionName={entry.name}
+          review={webhookReview}
+          submitting={state === "installing"}
+          error={error}
+          onCancel={closeWebhooks}
+          onConfirm={() => void confirmWebhooks()}
+        />
+      )}
+      {contentReview && (
+        <ContentChangesDialog
+          extensionName={entry.name}
+          review={contentReview}
+          confirmLabel={t("contentChanges.confirmUpdate")}
+          submitting={state === "installing"}
+          error={error}
+          onCancel={closeContentReview}
+          onConfirm={() => void confirmContentReview()}
         />
       )}
 

@@ -57,6 +57,7 @@ async function publishedEntries(extId: string, type: string): Promise<Loaded[]> 
       sort: { field: "createdAt", dir: "desc" },
       page: 1,
       perPage: CONTENT_REF_LIMIT,
+      total: false,
     })),
     getExtraFieldDefs(fullType),
   ]);

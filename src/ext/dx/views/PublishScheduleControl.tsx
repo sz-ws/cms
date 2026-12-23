@@ -115,6 +115,8 @@ export function PublishScheduleControl({
               <button
                 type="button"
                 disabled={disabled}
+                // TextMorph 把字拆成一個一個的 span,報讀軟體會逐字唸。
+                aria-label={scheduled ? formatSchedule(value, dates) : t("publishSchedule.trigger")}
                 className={cn(
                   "inline-flex h-8 items-center gap-1.5 rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] px-2.5 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-150 outline-none focus-visible:shadow-[0_0_0_3px_color-mix(in_srgb,var(--admin-accent)_35%,transparent)] disabled:opacity-50",
                   scheduled

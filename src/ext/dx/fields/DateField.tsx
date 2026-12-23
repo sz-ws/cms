@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { useDateFormatter } from "@/components/DateTimeProvider";
 import type { DateFormatter } from "@/lib/datetime";
 import { useExtLocale, useExtT } from "../ext-locale";
-import type { FieldComponentProps } from "./types";
+import { fieldErrorId, type FieldComponentProps } from "./types";
 
 // date field:Calendar popover picker(react-day-picker,shadcn Calendar) —— 從不
 // 用原生 <input type="date">。
@@ -66,6 +66,7 @@ export function DateField({
             variant="outline"
             disabled={disabled}
             aria-invalid={Boolean(error)}
+            aria-describedby={error ? fieldErrorId(field.key) : undefined}
             className={cn(
               "h-9 min-h-9 w-full justify-start rounded-3xl px-3 font-normal transition-[background-color,color]",
               !selected && "text-muted-foreground",

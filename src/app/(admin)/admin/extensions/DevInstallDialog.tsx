@@ -14,6 +14,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { describeInstallError } from "./useInstallFlow";
 import { ScriptReviewDialog } from "./ScriptReviewDialog";
+import { WebhookReviewDialog, webhookReviewOf, type WebhookReview } from "./WebhookReviewDialog";
+import { ContentChangesDialog, contentReviewOf, type ContentReview } from "./ContentChangesDialog";
 import type { DeclarativeScript } from "@/ext/dx/scripts";
 
 // 開發模式的 manifest 撰寫迴圈。
@@ -39,6 +41,13 @@ const PLACEHOLDER = `{
   "contentTypes": [ ... ]
 }`;
 
+/** 安裝路由要管理員看過才放行的三件事,各帶看過的那一份的 hash。 */
+interface Approvals {
+  approveScripts?: string;
+  approveWebhooks?: string;
+  approveContentChanges?: string;
+}
+
 export function DevInstallDialog({
   open,
   onOpenChange,
@@ -59,14 +68,50 @@ export function DevInstallDialog({
     hash: string;
   } | null>(null);
 
-  async function post(id: string, manifest: unknown, approveScripts?: string) {
+  // 插件會把站上的資料送到別的伺服器時、更新會影響既有內容時,同樣回 409;前面答應過的一起帶著再送。
+  const [webhookReview, setWebhookReview] = useState<{
+    id: string;
+    name: string;
+    manifest: unknown;
+    approvals: Approvals;
+    review: WebhookReview;
+  } | null>(null);
+  const [contentReview, setContentReview] = useState<{
+    id: string;
+    name: string;
+    manifest: unknown;
+    approvals: Approvals;
+    review: ContentReview;
+  } | null>(null);
+
+  async function post(
+    id: string,
+    manifest: unknown,
+    approvals: Approvals = {},
+  ) {
     const res = await fetch("/api/registry/install", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id, manifest, ...(approveScripts ? { approveScripts } : {}) }),
+      body: JSON.stringify({ id, manifest, ...approvals }),
     });
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     return { ok: res.ok, body };
+  }
+
+  /** 回應是「要先同意送出資料」或「要先確認內容影響」就開那個畫面(換掉開著的那一個)。 */
+  function askFirst(
+    id: string,
+    manifest: unknown,
+    body: Record<string, unknown>,
+    approvals: Approvals = {},
+  ): boolean {
+    const affected = contentReviewOf(body);
+    const webhooks = webhookReviewOf(body);
+    if (!affected && !webhooks) return false;
+    const name = displayName((manifest as { name?: unknown }).name) ?? id;
+    setWebhookReview(webhooks && { id, name, manifest, approvals, review: webhooks });
+    setContentReview(affected && { id, name, manifest, approvals, review: affected });
+    return true;
   }
 
   async function install() {
@@ -103,6 +148,7 @@ export function DevInstallDialog({
           });
           return;
         }
+        if (askFirst(id, manifest, body)) return;
         setError(describeInstallError(body));
         return;
       }
@@ -124,14 +170,33 @@ export function DevInstallDialog({
     if (!review) return;
     setBusy(true);
     try {
-      const { ok, body } = await post(review.id, review.manifest, review.hash);
+      const approvals = { approveScripts: review.hash };
+      const { ok, body } = await post(review.id, review.manifest, approvals);
       if (ok) {
         setReview(null);
         done();
       } else {
-        setError(describeInstallError(body));
+        if (!askFirst(review.id, review.manifest, body, approvals)) setError(describeInstallError(body));
         setReview(null);
       }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Install failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** 看過其中一份清單、答應了:帶著它的 hash 與前面答應過的再送一次。 */
+  async function confirm(asked: { id: string; manifest: unknown }, approvals: Approvals) {
+    const { id, manifest } = asked;
+    setBusy(true);
+    try {
+      const { ok, body } = await post(id, manifest, approvals);
+      if (!ok && askFirst(id, manifest, body, approvals)) return;
+      setWebhookReview(null);
+      setContentReview(null);
+      if (ok) done();
+      else setError(describeInstallError(body));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Install failed.");
     } finally {
@@ -188,6 +253,31 @@ export function DevInstallDialog({
           error={null}
           onCancel={() => setReview(null)}
           onConfirm={() => void approve()}
+        />
+      )}
+      {webhookReview && (
+        <WebhookReviewDialog
+          extensionName={webhookReview.name}
+          review={webhookReview.review}
+          submitting={busy}
+          error={null}
+          onCancel={() => setWebhookReview(null)}
+          onConfirm={() =>
+            void confirm(webhookReview, { ...webhookReview.approvals, approveWebhooks: webhookReview.review.hash })
+          }
+        />
+      )}
+      {contentReview && (
+        <ContentChangesDialog
+          extensionName={contentReview.name}
+          review={contentReview.review}
+          confirmLabel="Update anyway"
+          submitting={busy}
+          error={null}
+          onCancel={() => setContentReview(null)}
+          onConfirm={() =>
+            void confirm(contentReview, { ...contentReview.approvals, approveContentChanges: contentReview.review.hash })
+          }
         />
       )}
     </Dialog>

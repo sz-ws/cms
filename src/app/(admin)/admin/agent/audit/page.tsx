@@ -1,8 +1,12 @@
 import { AdminLink } from "@/components/admin/AdminLink";
 import { ArrowLeft } from "lucide-react";
-import { requireAuth } from "@/lib/auth";
+import { guardAdminPage } from "@/lib/access-guards";
 import { getLocale, getMessages } from "@/lib/i18n/server";
-import { listAgentAudit, formatAuditCursor } from "@/ext/agent-audit";
+import type { Locale } from "@/lib/i18n/index";
+import { format as fmt } from "@/lib/i18n/format";
+import { AGENT_AUDIT_KEEP_DAYS, listAgentAudit, formatAuditCursor, type AgentAuditRow } from "@/ext/agent-audit";
+import { plainCall } from "@/ext/agent-tool-results";
+import { buildAgentToolRegistry } from "@/ext/agent-tools-runtime";
 import { AuditLog } from "./AuditLog";
 import { AuditFilters } from "./AuditFilters";
 import { readAuditQuery, auditHref, type SearchParams } from "./audit-filter";
@@ -15,7 +19,7 @@ export const dynamic = "force-dynamic";
 // 跨使用者、跨時間。那是另一種閱讀方式,塞進對話流裡只會兩邊都難用。
 //
 // admin-only 兩道關,同 /admin/agent:sidebar 入口本來就只給 admin(這一頁掛在
-// 助理底下,連結在助理頁首),這裡再 requireAuth("admin")。
+// 助理底下,連結在助理頁首),這裡再 guardAdminPage()。
 //
 // 讀取只有一種形狀(最近 N 列 + 篩選,見 src/ext/agent-audit.ts 的說明);篩選與
 // 翻頁全走 URL(audit-filter.ts),沒有新的 API 端點。
@@ -26,16 +30,37 @@ function requestTimestamp(): number {
   return Date.now();
 }
 
+/**
+ * 0033 之前的列沒有存那句話:用 tool 名與參數推一句。標題推不出來(內容可能已經改名或刪掉),
+ * 參數被截斷、tool 已經移除的就維持 null,列表顯示 tool 名。
+ */
+async function withSummaries(rows: AgentAuditRow[], locale: Locale): Promise<AgentAuditRow[]> {
+  if (rows.every((row) => row.summary !== null)) return rows;
+  const registry = await buildAgentToolRegistry();
+  return rows.map((row) => {
+    const tool = row.summary === null ? registry.get(row.tool) : null;
+    if (!tool) return row;
+    let args: unknown = {};
+    try {
+      args = JSON.parse(row.args);
+    } catch {
+      // 截斷過的參數:說得出做了什麼動作就好。
+    }
+    return { ...row, summary: plainCall(tool, args, locale) ?? null };
+  });
+}
+
 interface AgentAuditPageProps {
   searchParams: Promise<SearchParams>;
 }
 
 export default async function AgentAuditPage({ searchParams }: AgentAuditPageProps) {
-  await requireAuth("admin");
+  await guardAdminPage();
   const query = readAuditQuery(await searchParams);
   const [page, locale] = await Promise.all([listAgentAudit(query.filter), getLocale()]);
   const m = getMessages(locale);
   const now = requestTimestamp();
+  const rows = await withSummaries(page.rows, locale);
 
   const filtered = query.view !== "all" || query.tool !== null;
   const olderHref = page.nextCursor
@@ -56,14 +81,14 @@ export default async function AgentAuditPage({ searchParams }: AgentAuditPagePro
           {m["agent.audit.title"]}
         </h1>
         <p className="text-[13px] leading-relaxed text-ink/40">
-          {m["agent.audit.subtitle"]}
+          {fmt(m["agent.audit.subtitle"], { days: AGENT_AUDIT_KEEP_DAYS })}
         </p>
       </div>
 
       <AuditFilters view={query.view} tool={query.tool} />
 
       <AuditLog
-        rows={page.rows}
+        rows={rows}
         now={now}
         view={query.view}
         tool={query.tool}

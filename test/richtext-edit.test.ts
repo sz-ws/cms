@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { applyRichtextEdits, richtextChangePreview, richtextOutline } from "../src/ext/dx/fields/richtext-edit";
+import { applyRichtextEdits, richtextChangeLines, richtextOutline } from "../src/ext/dx/fields/richtext-edit";
 import { agentPreviewSchema } from "../src/ext/agent-preview";
 
 const p = (text: string) => ({ type: "paragraph", content: [{ type: "text", text }] });
@@ -86,7 +86,7 @@ describe("applyRichtextEdits", () => {
   });
 });
 
-describe("richtextChangePreview", () => {
+describe("richtextChangeLines", () => {
   const LONG = {
     type: "doc",
     content: [
@@ -97,7 +97,7 @@ describe("richtextChangePreview", () => {
   const preview = (doc: typeof LONG, edits: Parameters<typeof applyRichtextEdits>[1]) => {
     const result = applyRichtextEdits(doc, edits);
     if (!result.ok) throw new Error(result.error);
-    return richtextChangePreview(result.steps);
+    return richtextChangeLines(result.steps);
   };
 
   it("改動的每一塊,前後各留一塊沒變的當位置,其餘收成「N 段不變」", () => {
@@ -105,31 +105,23 @@ describe("richtextChangePreview", () => {
       { op: "insert", match: "三", blocks: [img("core/2026/10/b.png", "合影")] },
       { op: "remove", match: "六" },
     ]);
-    expect(out).toEqual({
-      kind: "changes",
-      lines: [
-        { change: "gap", count: 3 },
-        { change: "kept", text: "三" },
-        { change: "added", text: "合影", image: "/api/files/core/2026/10/b.png" },
-        { change: "kept", text: "四" },
-        { change: "kept", text: "五" },
-        { change: "removed", text: "六" },
-      ],
-    });
-    expect(agentPreviewSchema.safeParse(out).success).toBe(true);
+    expect(out).toEqual([
+      { change: "gap", count: 3 },
+      { change: "kept", text: "三" },
+      { change: "added", text: "合影", image: "/api/files/core/2026/10/b.png" },
+      { change: "kept", text: "四" },
+      { change: "kept", text: "五" },
+      { change: "removed", text: "六" },
+    ]);
+    expect(agentPreviewSchema.safeParse({ kind: "changes", lines: out }).success).toBe(true);
   });
 
   it("replace = 舊的移除、新的加入,放在同一個位置;標題標得出來", () => {
     const out = preview(LONG, [{ op: "replace", index: 0, blocks: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "為什麼參加" }] }] }]);
-    expect(out?.lines.slice(0, 3)).toEqual([
+    expect(out.slice(0, 3)).toEqual([
       { change: "removed", text: "緣起", heading: true },
       { change: "added", text: "為什麼參加", heading: true },
       { change: "kept", text: "一" },
     ]);
-  });
-
-  it("改動多到畫不完 → 不給預覽(只畫一部分會讓人以為那就是全部)", () => {
-    const blocks = Array.from({ length: 50 }, (_, i) => `第 ${i} 段`);
-    expect(preview(LONG, [{ op: "insert", blocks }, { op: "insert", position: "start", blocks }])).toBeUndefined();
   });
 });

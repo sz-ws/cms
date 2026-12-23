@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useT } from "@/lib/i18n/I18nProvider";
 import type { DeclarativeScript } from "@/ext/dx/scripts";
 import { sourceLabel } from "./registry-types";
+import { contentReviewOf, type ContentReview } from "./ContentChangesDialog";
+import { webhookReviewOf, type WebhookReview } from "./WebhookReviewDialog";
 import { isNewerVersion } from "@/ext/semver";
 
 // 共用 install 流程:FeaturedCard / StoreCard / ExtensionDetail 原本各自複製一份
@@ -20,6 +22,9 @@ import { isNewerVersion } from "@/ext/semver";
 //   就在預覽這一步停下。
 // 1.52.0:付費插件沒開通(402 not_entitled)或來源金鑰不能用(source_key_invalid),
 //   預覽與安裝兩步都講白話(「尚未開通」+ 提供者的說明),不露出代碼。
+// 更新會影響既有內容:POST 回 409 與清單 → 開 ContentChangesDialog,確認後帶著同樣的
+//   表單值與核准、加上清單的 hash 再送一次。插件會把站上的資料送到別的伺服器時也一樣
+//   (WebhookReviewDialog)。
 
 export type InstallState = "idle" | "installing" | "installed" | "failed";
 
@@ -31,6 +36,15 @@ export interface ScriptReviewRequest {
   promptValues?: Record<string, unknown>;
   /** 1.50.0:管理員已確認改用這個來源(見 install route 的 confirmSource)。 */
   confirmSource?: string;
+}
+
+/** POST /api/registry/install 除了 id、source、version 以外要帶的東西。 */
+interface InstallAnswers {
+  promptValues?: Record<string, unknown>;
+  approveScripts?: string;
+  confirmSource?: string;
+  approveWebhooks?: string;
+  approveContentChanges?: string;
 }
 
 interface PreviewScripts {
@@ -118,6 +132,8 @@ export function describeInstallError(body: Record<string, unknown>): string {
       return message ? `Not activated for this site: ${message}` : "Not activated for this site.";
     case "source_key_invalid":
       return "The key for this registry source no longer works.";
+    case "installed_manifest_invalid":
+      return "The installed copy of this extension cannot be read.";
     case "missing_extensions":
       return message ?? "Required extensions are not installed and enabled.";
     case "rate_limited":
@@ -158,6 +174,8 @@ export function useInstallFlow(
   const [error, setError] = useState<string | null>(null);
   const [prompts, setPrompts] = useState<InstallPromptDef[] | null>(null);
   const [review, setReview] = useState<ScriptReviewRequest | null>(null);
+  const [contentReview, setContentReview] = useState<{ review: ContentReview; answers: InstallAnswers } | null>(null);
+  const [webhookReview, setWebhookReview] = useState<{ review: WebhookReview; answers: InstallAnswers } | null>(null);
   // 預覽拿到的 scripts 資訊;表單送出時決定要不要先開核准畫面。
   const [pending, setPending] = useState<Preview | null>(null);
 
@@ -174,6 +192,7 @@ export function useInstallFlow(
   function pluginErrorMessage(body: Record<string, unknown>): string | null {
     if (body.error === "identity_mismatch") return t("registryBrowser.plugins.conflict");
     if (body.error === "source_changed") return t("registryBrowser.error.sourceChanged");
+    if (body.error === "installed_manifest_invalid") return t("registryBrowser.error.installedBroken");
     if (body.error === "missing_extensions") {
       const ids = Array.isArray(body.missing)
         ? body.missing.filter((id): id is string => typeof id === "string")
@@ -205,11 +224,8 @@ export function useInstallFlow(
     );
   }
 
-  async function postInstall(
-    promptValues?: Record<string, unknown>,
-    approveScripts?: string,
-    confirmSource?: string,
-  ): Promise<boolean> {
+  async function postInstall(answers: InstallAnswers): Promise<boolean> {
+    const { promptValues, approveScripts, confirmSource, approveWebhooks, approveContentChanges } = answers;
     try {
       const res = await fetch("/api/registry/install", {
         method: "POST",
@@ -222,6 +238,8 @@ export function useInstallFlow(
             : {}),
           ...(approveScripts ? { approveScripts } : {}),
           ...(confirmSource ? { confirmSource } : {}),
+          ...(approveWebhooks ? { approveWebhooks } : {}),
+          ...(approveContentChanges ? { approveContentChanges } : {}),
           ...(entry.installVersion ? { version: entry.installVersion } : {}),
         }),
       });
@@ -232,7 +250,20 @@ export function useInstallFlow(
         router.refresh();
         return true;
       }
-      setError(errorMessage(await parseErrorBody(res)));
+      const body = await parseErrorBody(res);
+      const affected = contentReviewOf(body);
+      const webhooks = webhookReviewOf(body);
+      if (affected || webhooks) {
+        // 前面的表單與核准畫面都已經答完,收起來換成這一個。
+        setPrompts(null);
+        setReview(null);
+        setWebhookReview(webhooks && { review: webhooks, answers });
+        setContentReview(affected && { review: affected, answers });
+        setError(null);
+        setState("idle");
+        return false;
+      }
+      setError(errorMessage(body));
       setState("failed");
       return false;
     } catch {
@@ -253,7 +284,7 @@ export function useInstallFlow(
       setState("idle");
       return false;
     }
-    return postInstall(promptValues, undefined, preview.confirmSource);
+    return postInstall({ promptValues, confirmSource: preview.confirmSource });
   }
 
   /**
@@ -319,12 +350,46 @@ export function useInstallFlow(
     if (!review) return;
     setState("installing");
     setError(null);
-    const ok = await postInstall(review.promptValues, review.hash, review.confirmSource);
+    const ok = await postInstall({
+      promptValues: review.promptValues,
+      approveScripts: review.hash,
+      confirmSource: review.confirmSource,
+    });
     if (ok) setReview(null);
   }
 
   function closeReview(): void {
     setReview(null);
+    setState("idle");
+    setError(null);
+  }
+
+  /** 看過會影響哪些內容,仍要更新。 */
+  async function confirmContentReview(): Promise<void> {
+    if (!contentReview) return;
+    setState("installing");
+    setError(null);
+    const ok = await postInstall({ ...contentReview.answers, approveContentChanges: contentReview.review.hash });
+    if (ok) setContentReview(null);
+  }
+
+  function closeContentReview(): void {
+    setContentReview(null);
+    setState("idle");
+    setError(null);
+  }
+
+  /** 看過會送出什麼、送到哪裡,同意。 */
+  async function confirmWebhooks(): Promise<void> {
+    if (!webhookReview) return;
+    setState("installing");
+    setError(null);
+    const ok = await postInstall({ ...webhookReview.answers, approveWebhooks: webhookReview.review.hash });
+    if (ok) setWebhookReview(null);
+  }
+
+  function closeWebhooks(): void {
+    setWebhookReview(null);
     setState("idle");
     setError(null);
   }
@@ -339,5 +404,11 @@ export function useInstallFlow(
     review,
     confirmReview,
     closeReview,
+    webhookReview: webhookReview?.review ?? null,
+    confirmWebhooks,
+    closeWebhooks,
+    contentReview: contentReview?.review ?? null,
+    confirmContentReview,
+    closeContentReview,
   };
 }

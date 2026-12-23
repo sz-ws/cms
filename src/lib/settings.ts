@@ -14,6 +14,7 @@ import { DEFAULT_TIME_ZONE, TIME_ZONE_OPTIONS } from "./datetime";
 import { CURRENCY_OPTIONS, DEFAULT_CURRENCY } from "./units";
 import { SITE_NOTICE_KEYS, SITE_NOTICE_MAX_LENGTH } from "./site-notice";
 import { AI_NOTES_MAX_LENGTH, AI_NOTES_SETTING } from "./ai-notes";
+import { AI_SKILLS_SETTING } from "./ai-skills";
 import { declareVisitorFacing, wrote } from "./visitor-facing";
 
 // SettingField 型別(03 §1)。Phase 4 的 src/ext/types.ts 會 re-export 同一形狀;
@@ -34,6 +35,11 @@ export interface SettingFieldBase {
    * 沒宣告的 key(程式自己記的帳)一律不算。
    */
   visitorFacing?: boolean;
+  /**
+   * AI 助理可以提案改這個設定(core.settings.update),管理者看過改前改後、核准才寫入。沒標 = 不行。
+   * 只標一般的顯示設定:金鑰、付款、登入、權限、來源、AI、自訂程式碼一律不標;secret 欄位標了也不算。
+   */
+  agentEditable?: boolean;
   /**
    * 顯示分組(settings 頁一組一張卡)。設定頁的卡片完全由此欄位推導:任何
    * group id 都會長出自己的卡,不必另外登記;省略 → 落到
@@ -79,7 +85,7 @@ export type SettingNumberUnit = "minutes";
  *   - "date":`YYYY-MM-DD`,設定頁畫成日期選擇器。
  * 驗證在 lib/setting-validation.ts,規則本體在 lib/site-notice.ts。
  */
-export type SettingTextFormat = "line" | "link" | "date";
+export type SettingTextFormat = "line" | "link" | "date" | "origin";
 
 export type SettingField = SettingFieldBase &
   (
@@ -133,6 +139,7 @@ export const CORE_SETTINGS: SettingField[] = [
   },
   {
     key: "core.siteTitle",
+    agentEditable: true,
     group: "general",
     label: { en: "Site title", "zh-Hant": "網站名稱" },
     type: "text",
@@ -147,6 +154,7 @@ export const CORE_SETTINGS: SettingField[] = [
       "zh-Hant": "客人連到網站的網址，例如 https://example.com。付款完成後的返回、第三方登入與 sitemap 都用它組出完整連結。",
     },
     type: "text",
+    format: "origin",
     default: "",
   },
   {
@@ -159,10 +167,12 @@ export const CORE_SETTINGS: SettingField[] = [
       "zh-Hant": "能連到網站的另一個網址（例如好記的短網址）。分享連結會以它開頭，客人點進來後，登入與付款也都會回到這裡。搜尋引擎仍以網站網址為主，Google、LINE 等第三方登入也要允許此網址。沒填就只用網站網址。",
     },
     type: "text",
+    format: "origin",
     default: "",
   },
   {
     key: "core.siteDescription",
+    agentEditable: true,
     group: "general",
     label: { en: "Site description", "zh-Hant": "網站介紹" },
     description: {
@@ -174,6 +184,7 @@ export const CORE_SETTINGS: SettingField[] = [
   },
   {
     key: "core.locale",
+    agentEditable: true,
     group: "general",
     label: { en: "Admin language", "zh-Hant": "後台語言" },
     type: "select",
@@ -207,6 +218,7 @@ export const CORE_SETTINGS: SettingField[] = [
     // 沒有這個設定時 server 畫出來的時間在台灣會差 8 小時。儲存一律是 UTC 的 epoch ms,
     // 改這裡只改顯示與「某一天」的換算,不動資料。
     key: "core.timeZone",
+    agentEditable: true,
     group: "general",
     label: { en: "Time zone", "zh-Hant": "時區" },
     description: {
@@ -259,6 +271,7 @@ export const CORE_SETTINGS: SettingField[] = [
     // color-mix() 從這一色推(globals.css 的 --admin-accent)。只收 #rrggbb。
     // AdminTheme 的 SSR/sync 讀這個值;保留原 key 供舊站與 API 相容。
     key: "core.adminAccent",
+    agentEditable: true,
     visitorFacing: false,
     group: "general",
     label: { en: "Admin accent colour", "zh-Hant": "後台主色" },
@@ -274,6 +287,7 @@ export const CORE_SETTINGS: SettingField[] = [
     // 1.56.0:網站公告 —— 前台每一頁最上方的一行字(lib/site-notice*.ts)。core 的
     // (public)/layout.tsx 預設畫出來;站台自己的外框用 getSiteNotice() 自己畫。
     key: SITE_NOTICE_KEYS.enabled,
+    agentEditable: true,
     group: "notice",
     label: { en: "Show announcement", "zh-Hant": "顯示公告" },
     type: "boolean",
@@ -281,6 +295,7 @@ export const CORE_SETTINGS: SettingField[] = [
   },
   {
     key: SITE_NOTICE_KEYS.text,
+    agentEditable: true,
     group: "notice",
     showWhen: { key: SITE_NOTICE_KEYS.enabled, equals: true },
     label: { en: "Announcement", "zh-Hant": "公告內容" },
@@ -295,6 +310,7 @@ export const CORE_SETTINGS: SettingField[] = [
   },
   {
     key: SITE_NOTICE_KEYS.href,
+    agentEditable: true,
     group: "notice",
     showWhen: { key: SITE_NOTICE_KEYS.enabled, equals: true },
     label: { en: "Link", "zh-Hant": "連結" },
@@ -308,6 +324,7 @@ export const CORE_SETTINGS: SettingField[] = [
   },
   {
     key: SITE_NOTICE_KEYS.startsOn,
+    agentEditable: true,
     group: "notice",
     showWhen: { key: SITE_NOTICE_KEYS.enabled, equals: true },
     label: { en: "Show from", "zh-Hant": "開始日期" },
@@ -321,6 +338,7 @@ export const CORE_SETTINGS: SettingField[] = [
   },
   {
     key: SITE_NOTICE_KEYS.endsOn,
+    agentEditable: true,
     group: "notice",
     showWhen: { key: SITE_NOTICE_KEYS.enabled, equals: true },
     label: { en: "Show until", "zh-Hant": "結束日期" },
@@ -334,17 +352,19 @@ export const CORE_SETTINGS: SettingField[] = [
   },
   {
     key: "core.seo.robots",
+    agentEditable: true,
     group: "seo",
     label: { en: "Allow search engines", "zh-Hant": "允許搜尋引擎收錄" },
     description: {
-      en: "When off, /robots.txt asks every crawler to stay out of the whole site. Changes take up to 5 minutes.",
-      "zh-Hant": "關閉後，/robots.txt 會要求所有搜尋引擎不要收錄整個網站。改動最多 5 分鐘後生效。",
+      en: "When off, /robots.txt asks every crawler to stay out of the whole site. When on, search engines may also list images and files your pages link to. Changes take up to 5 minutes.",
+      "zh-Hant": "關閉後，/robots.txt 會要求所有搜尋引擎不要收錄整個網站。開啟時，頁面上的圖片與連結的檔案也可能被收錄。改動最多 5 分鐘後生效。",
     },
     type: "boolean",
     default: true,
   },
   {
     key: "core.seo.sitemap",
+    agentEditable: true,
     group: "seo",
     label: { en: "Publish sitemap.xml", "zh-Hant": "提供 sitemap.xml" },
     description: {
@@ -356,6 +376,7 @@ export const CORE_SETTINGS: SettingField[] = [
   },
   {
     key: "core.seo.rss",
+    agentEditable: true,
     group: "seo",
     label: { en: "Publish RSS feed", "zh-Hant": "提供 RSS 訂閱" },
     description: {
@@ -504,6 +525,16 @@ export const CORE_SETTINGS: SettingField[] = [
     type: "textarea",
     maxLength: AI_NOTES_MAX_LENGTH,
     default: "",
+  },
+  {
+    // 站長自己寫的技能(lib/ai-skills.ts)。值是 OwnerSkill[],只由設定頁的「AI 技能」卡寫入,不進
+    // 通用設定表單(settings/page.tsx 排除);setting-validation 用同一份 zod schema 擋壞值。
+    key: AI_SKILLS_SETTING,
+    visitorFacing: false,
+    group: "ai",
+    label: { en: "AI skills", "zh-Hant": "AI 技能" },
+    type: "textarea",
+    default: [],
   },
   {
     // 1.59.0:AI 連線(外部 AI App 經 /api/mcp 操作後台,src/lib/mcp/)。預設關:關著時

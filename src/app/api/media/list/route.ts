@@ -1,4 +1,4 @@
-import { authErrorResponse } from "@/lib/auth";
+import { guard } from "@/lib/api-guard";
 import { requireMediaAccess } from "@/lib/access-api";
 import { listFiles } from "@/lib/storage";
 
@@ -14,13 +14,8 @@ import { listFiles } from "@/lib/storage";
 // a cross-scope library. R2 list already caps page size at 100 with a cursor.
 
 export async function GET(req: Request): Promise<Response> {
-  try {
-    await requireMediaAccess("browse");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const admitted = await guard(() => requireMediaAccess("browse"));
+  if (admitted instanceof Response) return admitted;
 
   const url = new URL(req.url);
   const cursorParam = url.searchParams.get("cursor");

@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n/I18nProvider";
 import { StatusDot } from "@/components/admin/dashboard/StatusDot";
 import type { AgentToolCallLog } from "@/ext/agent-loop";
-import { toolLeaf, toolNamespace } from "./tools";
+import { ToolName } from "./ToolName";
 
 // docs/spec-admin-agent.md §5:GAIA UI 的 Tool Calls Section 在這裡的角色 ——
 // 「agent 這一輪實際查了什麼」的摺疊顯示。
@@ -26,6 +26,25 @@ interface ToolCallsSectionProps {
   calls: readonly AgentToolCallLog[];
 }
 
+/** 做了什麼;tool 的正名停在上面看得到。以前存下來的對話沒有這句話,照舊顯示正名。 */
+function CallName({ call }: { call: AgentToolCallLog }) {
+  const [first, ...rest] = call.changes ?? [];
+  const text = first ? `${first.summary}${rest.length > 0 ? ` × ${rest.length + 1}` : first.title ? ` · ${first.title}` : ""}` : call.label;
+  if (!text) return <ToolName name={call.toolName} className="min-w-0 flex-1 truncate" />;
+  return (
+    <span title={call.toolName} className="min-w-0 flex-1 truncate text-[12px] text-ink/70">
+      {text}
+    </span>
+  );
+}
+
+/** 收著也看得出做了什麼:「搜尋食譜 · 讀取食譜 ×10」。同一種只寫一次,依先後。 */
+function whatItDid(calls: readonly AgentToolCallLog[]): string {
+  const counts = new Map<string, number>();
+  for (const { label } of calls) if (label) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return [...counts].map(([label, count]) => (count > 1 ? `${label} ×${count}` : label)).join(" · ");
+}
+
 export function ToolCallsSection({ calls }: ToolCallsSectionProps) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -34,6 +53,7 @@ export function ToolCallsSection({ calls }: ToolCallsSectionProps) {
 
   const failed = calls.filter((c) => !c.ok).length;
   const truncated = calls.some((c) => c.truncated);
+  const did = whatItDid(calls);
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -41,21 +61,22 @@ export function ToolCallsSection({ calls }: ToolCallsSectionProps) {
         type="button"
         onClick={() => setOpen((was) => !was)}
         aria-expanded={open}
-        className="group/tools flex w-fit items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] py-1 pr-2 pl-1 text-[11.5px] text-ink/40 transition-colors duration-150 hover:bg-ink/[0.03] hover:text-ink/70"
+        className="group/tools flex w-fit max-w-full items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] py-1 pr-2 pl-1 text-[11.5px] text-ink/40 transition-colors duration-150 hover:bg-ink/[0.03] hover:text-ink/70"
       >
         <Wrench className="size-3.5 shrink-0 text-ink/25 transition-colors group-hover/tools:text-ink/45" />
-        <span className="tabular-nums">
+        <span className="shrink-0 tabular-nums">
           {calls.length === 1
             ? t("agent.toolCountOne")
             : t("agent.toolCount", { count: calls.length })}
         </span>
+        {did && <span className="min-w-0 truncate text-ink/55">{did}</span>}
         {failed > 0 && (
-          <span className="rounded-[calc(5px*var(--admin-radius-scale,1))] bg-red-50 px-1.5 py-px text-[10.5px] text-red-700 shadow-[0_0_0_1px_rgba(220,38,38,0.15)]">
+          <span className="shrink-0 rounded-[calc(5px*var(--admin-radius-scale,1))] bg-red-50 px-1.5 py-px text-[10.5px] text-red-700 shadow-[0_0_0_1px_rgba(220,38,38,0.15)]">
             {t("agent.toolFailed")}
           </span>
         )}
         {truncated && (
-          <span className="rounded-[calc(5px*var(--admin-radius-scale,1))] bg-ink/[0.045] px-1.5 py-px text-[10.5px] text-ink/45">
+          <span className="shrink-0 rounded-[calc(5px*var(--admin-radius-scale,1))] bg-ink/[0.045] px-1.5 py-px text-[10.5px] text-ink/45">
             {t("agent.toolTruncated")}
           </span>
         )}
@@ -76,10 +97,7 @@ export function ToolCallsSection({ calls }: ToolCallsSectionProps) {
               className="flex items-center gap-2.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-2 py-1.5"
             >
               <StatusDot tone={call.ok ? "good" : "draft"} className="shrink-0" />
-              <span className="min-w-0 flex-1 truncate font-mono text-[11px] lowercase">
-                <span className="text-ink/35">{toolNamespace(call.toolName)}.</span>
-                <span className="text-ink/75">{toolLeaf(call.toolName)}</span>
-              </span>
+              <CallName call={call} />
               {call.truncated && (
                 <span className="shrink-0 text-[10.5px] text-ink/35">
                   {t("agent.toolTruncated")}

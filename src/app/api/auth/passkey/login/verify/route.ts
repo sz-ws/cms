@@ -1,10 +1,10 @@
+import { refuseCrossOrigin } from "@/lib/api-guard";
 import { cookies } from "next/headers";
 import {
   createSession,
   purgeExpiredSessions,
   setSessionCookies,
 } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { finishAuthentication } from "@/lib/passkey";
 import { readBoundedJsonObject } from "@/lib/body-limit";
@@ -22,13 +22,8 @@ function clientIp(req: Request): string {
 // → finishAuthentication → createSession → set cookie → { ok: true }。
 // 任何 passkey 失敗一律 401 { error: "passkey_failed" }(消除 oracle)。
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const refused = refuseCrossOrigin(req);
+  if (refused) return refused;
 
   // rate limit(記一次 + 檢查;第 11 次 → 429)。
   const limited = await hitRateLimit(clientIp(req), {

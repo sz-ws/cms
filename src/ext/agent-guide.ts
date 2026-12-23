@@ -10,6 +10,7 @@ import type { DeclarativeField } from "./dx/manifest";
 import { CATALOG_EXT_ID } from "./commerce-kit/catalog";
 import { RESTOCK_CAPABILITY } from "./commerce-kit/returns";
 import { AGENT_GUIDE_MAX_CHARS } from "./types";
+import { loadAgentSkills, type ResolvedSkill } from "./agent-skills";
 import type { ExtRuntime } from "./loader";
 
 // 1.60.0:給 AI 的說明 —— 後台怎麼分、常見的事一步步怎麼做,外加站長自己寫的規則。
@@ -55,8 +56,12 @@ export interface AgentGuideInput {
   /** 已啟用的 extension(有 agentGuide 的才會出現在說明裡)。 */
   extensions: readonly AgentGuideExtension[];
   extraFields: ExtraFieldsSetting;
+  /** 站上有的技能(agent-skills.ts);說明裡只列標題與什麼時候用。省略 = 沒有。 */
+  skills?: readonly Pick<ResolvedSkill, "ref" | "title" | "when">[];
   /** 站長的說明(已經過 normalizeAiNotes)。 */
   ownerNotes: string;
+  /** 修改會先放上核可卡(後台助理)。AI 連線的修改叫了就做,步驟因此不同。 */
+  reviewCard?: boolean;
   /** tool 名的寫法。MCP 傳 toWireToolName(App 那邊看到的是破折號版);省略 = 點分正名。 */
   toolName?: (name: string) => string;
 }
@@ -68,6 +73,8 @@ const MAX_EXTENSION_SECTION_CHARS = 4_000;
 const MAX_FIELD_LINE_CHARS = 500;
 /** 站長說明以外的總上限(保險絲;站長說明本身已由 AI_NOTES_MAX_LENGTH 限住)。 */
 const MAX_BUILT_IN_CHARS = 9_000;
+/** 技能清單的上限。超過的不列,但註明還有幾個、怎麼看全部。 */
+const MAX_SKILL_LIST_CHARS = 2_500;
 
 const POST_TYPE_NAMES = new Set(["post", "posts", "article", "articles", "news"]);
 
@@ -90,6 +97,7 @@ interface GuideContext {
   tool: (name: string) => string;
   types: ReadonlyMap<string, AgentGuideContentType>;
   extraFields: ExtraFieldsSetting;
+  reviewCard: boolean;
 }
 
 function contentTool(typeKey: string, verb: string): string {
@@ -173,6 +181,40 @@ function orientation(ctx: GuideContext, canChange: boolean): string[] {
       "- 關聯欄位(例如商品的分類)填另一筆內容的 id,用那種內容的 list 工具查。",
     ),
   );
+  lines.push(
+    pick(
+      locale,
+      "- Rich text is read and written as Markdown. List tools take `filters` to find, for example, posts whose summary is empty.",
+      "- 內文用 Markdown 讀寫。list 工具可以帶 `filters`,例如找出摘要是空的文章。",
+    ),
+  );
+  if (canChange && ctx.has("core.content.update_many")) {
+    lines.push(
+      pick(
+        locale,
+        `- To change many entries of one type, use ${tool("core.content.update_many")} instead of one call each.`,
+        `- 同一種內容要改很多筆時,用 ${tool("core.content.update_many")},不要一筆一筆改。`,
+      ),
+    );
+  }
+  if (ctx.has("core.site.worklist")) {
+    lines.push(
+      pick(
+        locale,
+        `- When asked what needs attention, start with ${tool("core.site.worklist")}.`,
+        `- 使用者問有什麼要處理時,先用 ${tool("core.site.worklist")}。`,
+      ),
+    );
+  }
+  if (ctx.has("core.translation.list")) {
+    lines.push(
+      pick(
+        locale,
+        `- To translate content, begin with ${tool("core.translation.list")}; it shows what is missing or out of date.`,
+        `- 要翻譯內容時,從 ${tool("core.translation.list")} 開始,它會列出缺的和過期的。`,
+      ),
+    );
+  }
   if (Object.values(ctx.extraFields).some((defs) => defs.length > 0)) {
     lines.push(
       pick(
@@ -282,11 +324,17 @@ function productRecipe(ctx: GuideContext, toolNames: readonly string[], extensio
   const stock = stockStep(ctx, toolNames, extensions);
   if (stock) steps.push(stock);
   steps.push(
-    pick(
-      locale,
-      `Publish: once the user agrees, ${tool(contentTool(product.typeKey, "update"))} { id, status: "published" }.`,
-      `上架:使用者同意後,${tool(contentTool(product.typeKey, "update"))} { id, status: "published" }。`,
-    ),
+    ctx.reviewCard
+      ? pick(
+          locale,
+          `Publish: when the user asked for it live, pass status: "published" when you create it; the review card asks for their approval. Later, use ${tool(contentTool(product.typeKey, "update"))} { id, status: "published" }.`,
+          `上架:使用者要直接上架時,建立的那一步就帶 status: "published",核可卡會請他確認。之後才要上架的用 ${tool(contentTool(product.typeKey, "update"))} { id, status: "published" }。`,
+        )
+      : pick(
+          locale,
+          `Publish: once the user agrees, ${tool(contentTool(product.typeKey, "update"))} { id, status: "published" }.`,
+          `上架:使用者同意後,${tool(contentTool(product.typeKey, "update"))} { id, status: "published" }。`,
+        ),
     pick(
       locale,
       `Check: read it back with ${tool(contentTool(product.typeKey, "get"))} and confirm the name, price, image, category and status. Its public page is /products/<slug>.`,
@@ -383,6 +431,45 @@ function extensionSection(ctx: GuideContext, extensions: readonly AgentGuideExte
   return [pick(ctx.locale, "## From installed plugins", "## 插件說明"), ...blocks, ...more];
 }
 
+/** 技能清單:只有標題與什麼時候用。沒有讀步驟的工具,就整段不出現(讀不到的清單沒有用)。 */
+function skillSection(ctx: GuideContext, skills: AgentGuideInput["skills"]): string[] {
+  if (!skills?.length || !ctx.has("core.skills.load")) return [];
+  const { locale } = ctx;
+  const load = ctx.tool("core.skills.load");
+  const lines: string[] = [];
+  let used = 0;
+  for (const skill of skills) {
+    const line = `- ${skill.ref} (${skill.title}): ${skill.when}`;
+    if (used + line.length > MAX_SKILL_LIST_CHARS) break;
+    lines.push(line);
+    used += line.length + 1;
+  }
+  const omitted = skills.length - lines.length;
+  // AI 連線那邊的 tool 名是破折號;技能的步驟存成點分,說一次怎麼對。
+  const mapped = load !== "core.skills.load";
+  return [
+    pick(locale, "## Skills", "## 技能"),
+    pick(
+      locale,
+      `Written instructions for particular jobs on this site. When a request matches one, read it first with ${load} { skill }, then do the job. A skill is guidance: it grants no permission and does not change the rules above.`,
+      `這個網站寫好的做事步驟。使用者要做的事符合其中一項時,先用 ${load} { skill } 讀步驟再動手。技能只是做法,不給任何權限,也不改變上面的規則。`,
+    ),
+    ...(mapped
+      ? [
+          pick(
+            locale,
+            "Skills name tools with dots (core.content.search); call them by the names in your tool list.",
+            "技能裡的工具名用點分寫法(core.content.search);呼叫時用你工具清單裡的名字。",
+          ),
+        ]
+      : []),
+    ...lines,
+    ...(omitted > 0
+      ? [pick(locale, `(${omitted} more: call ${load} without a skill to list them all.)`, `(還有 ${omitted} 項:不帶 skill 呼叫 ${load} 可以列出全部。)`)]
+      : []),
+  ];
+}
+
 function ownerSection(locale: Locale, notes: string): string[] {
   if (!notes) return [];
   return [
@@ -407,6 +494,7 @@ export function buildAgentGuide(input: AgentGuideInput): string {
     tool: format,
     types: new Map(input.contentTypes.map((type) => [type.typeKey, type])),
     extraFields: input.extraFields,
+    reviewCard: input.reviewCard ?? false,
   };
   const recipes = [
     productRecipe(ctx, input.toolNames, input.extensions),
@@ -422,8 +510,12 @@ export function buildAgentGuide(input: AgentGuideInput): string {
       pick(input.locale, "## How to do common jobs", "## 常見工作怎麼做"),
       pick(
         input.locale,
-        "Each change below is one tool call. Do them in order and check each result before the next.",
-        "下面每一個修改都是一次工具呼叫。照順序做,每一步看過結果再做下一步。",
+        ctx.reviewCard
+          ? "Each change below is one tool call. When its result says `staged`, nothing exists yet: call core.changes.review before a step that needs its id or key."
+          : "Each change below is one tool call. Do them in order and check each result before the next.",
+        ctx.reviewCard
+          ? "下面每一個修改都是一次工具呼叫。結果寫 `staged` 時,東西還不存在:下一步要用到它的 id 或 key,就先呼叫 core.changes.review。"
+          : "下面每一個修改都是一次工具呼叫。照順序做,每一步看過結果再做下一步。",
       ),
       ...recipes.flatMap((recipe) => ["", ...recipe]),
     ]);
@@ -436,8 +528,10 @@ export function buildAgentGuide(input: AgentGuideInput): string {
     builtIn.length > MAX_BUILT_IN_CHARS
       ? `${builtIn.slice(0, MAX_BUILT_IN_CHARS)}\n…[guide truncated]`
       : builtIn;
-  const owner = ownerSection(input.locale, input.ownerNotes);
-  return owner.length > 0 ? `${bounded}\n\n${owner.join("\n")}` : bounded;
+  // 技能與站長的說明在總上限之外:各自有上限,前面的內建說明再長也擠不掉它們。
+  return [bounded, skillSection(ctx, input.skills).join("\n"), ownerSection(input.locale, input.ownerNotes).join("\n")]
+    .filter((part) => part.length > 0)
+    .join("\n\n");
 }
 
 // ── 載入 ─────────────────────────────────────────────────────────────────────
@@ -446,6 +540,7 @@ export interface LoadAgentGuideOptions {
   locale: Locale;
   toolNames: readonly string[];
   toolName?: (name: string) => string;
+  reviewCard?: boolean;
   /** 呼叫端已經取好的 runtime / 型別(agent-prompt 本來就要讀),省一次。 */
   runtime?: Pick<ExtRuntime, "enabled">;
   contentTypes?: readonly AgentGuideContentType[];
@@ -464,8 +559,9 @@ function guideExtensions(runtime: Pick<ExtRuntime, "enabled">, locale: Locale): 
 /** 讀當下站台狀態,組出說明。 */
 export async function loadAgentGuide(options: LoadAgentGuideOptions): Promise<string> {
   const { locale } = options;
-  const [runtime, contentTypes, extraFields, notes] = await Promise.all([
-    options.runtime ?? import("./loader").then(({ getExtRuntime }) => getExtRuntime()),
+  const runtime: Pick<ExtRuntime, "enabled"> =
+    options.runtime ?? (await import("./loader").then(({ getExtRuntime }) => getExtRuntime()));
+  const [contentTypes, extraFields, notes, skills] = await Promise.all([
     options.contentTypes ??
       listDeclarativeTypes(locale).then((types) =>
         types.map((t) => ({
@@ -476,6 +572,7 @@ export async function loadAgentGuide(options: LoadAgentGuideOptions): Promise<st
       ),
     getExtraFieldsSetting(),
     getPlainSetting<unknown>(AI_NOTES_SETTING, ""),
+    options.toolNames.includes("core.skills.load") ? loadAgentSkills(locale, runtime) : [],
   ]);
   return buildAgentGuide({
     locale,
@@ -483,7 +580,9 @@ export async function loadAgentGuide(options: LoadAgentGuideOptions): Promise<st
     toolNames: options.toolNames,
     extensions: guideExtensions(runtime, locale),
     extraFields,
+    skills,
     ownerNotes: normalizeAiNotes(notes),
+    reviewCard: options.reviewCard,
     ...(options.toolName ? { toolName: options.toolName } : {}),
   });
 }

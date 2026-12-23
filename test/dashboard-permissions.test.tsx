@@ -179,6 +179,19 @@ describe("getDashboardData", () => {
     });
   });
 
+  it("收件匣型別:沒有新增,最近更新連到收件匣裡的那一封(後台沒有它的編輯頁)", async () => {
+    state.types = [typeInfo("product", "/admin/ext/permcat"), { ...typeInfo("category", "/admin/ext/permcat/categories"), submission: true }];
+    const data = await load(null);
+    const inbox = data.types.find((t) => t.typeKey === "permcat.category")!;
+    expect(inbox.canCreate).toBe(false);
+    expect(data.types.find((t) => t.typeKey === "permcat.product")!.canCreate).toBe(true);
+    expect(data.recent.find((r) => r.id === "perm-c1")!.editHref).toBe("/admin/ext/permcat/categories?open=perm-c1");
+    expect(data.recent.find((r) => r.id === "perm-p1")!.editHref).toBe("/admin/ext/permcat/edit?id=perm-p1");
+    expect(data.recent.find((r) => r.id === "perm-c1")!.submission).toBe(true);
+    expect(data.recent.find((r) => r.id === "perm-p1")!.submission).toBe(false);
+    expect([...data.submissionTypes]).toEqual(["permcat.category"]);
+  });
+
   it("自訂角色什麼類型都打不開:沒有類型、數字是 0", async () => {
     const data = await load({ "/admin": "view" });
     expect(data.hasTypes).toBe(false);
@@ -207,6 +220,11 @@ describe("插件的儀表板卡", () => {
     expect(out.map((c) => c.adminHref)).toEqual(["/admin/ext/permcat", "/admin/ext/permcat/categories"]);
     expect(out[0].count).toBe(3);
     expect(out[1].entries?.[0].editHref).toBe("/admin/ext/permcat/categories/edit?id=perm-c1");
+  });
+
+  it("收件匣型別的最近更新連到收件匣", async () => {
+    const out = await resolveDashboardCards([ext("permcat", cards)], "zh-Hant", { hrefs, submissions: new Set(["permcat.category"]) });
+    expect(out[1].entries?.[0].editHref).toBe("/admin/ext/permcat/categories?open=perm-c1");
   });
 
   it("自訂角色:來源頁打不開的卡不顯示", async () => {

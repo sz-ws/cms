@@ -13,12 +13,15 @@
 //                        新 clone 因此 100% build 不出來(見下方該段註解)。
 //
 // 同 ensure-licensing-stub.mjs 的哲學:只在檔案缺席時寫,已存在就完全不動。
+//
+// 例外是 worker/stored-routes.generated.ts(哪些路由是存起來的頁面):它照 src/app 目前的樣子產生,每次都重寫。
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { WORKER_TYPES_STUB } from "./lib/worker-types-stub.mjs";
+import { storedRoutes, storedRoutesModule } from "./lib/stored-routes.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -129,3 +132,9 @@ for (const dir of [openNextDir, join(openNextDir, "split")]) {
   writeFileSync(join(dir, "worker.d.ts"), WORKER_TYPES_STUB);
   console.log(`[dev-env] ${dir.slice(root.length + 1)}/ 尚無產出物 —— 已放置 worker.d.ts 佔位型別供首次 build 使用。`);
 }
+
+// ---- worker/stored-routes.generated.ts ----------------------------------
+// Worker 入口靠它知道哪些網址的查詢字串要先拿掉(worker/stored-page-request.ts)。內容一樣就不寫。
+const routesFile = join(root, "worker", "stored-routes.generated.ts");
+const routesModule = storedRoutesModule(storedRoutes(join(root, "src", "app")));
+if (!existsSync(routesFile) || readFileSync(routesFile, "utf8") !== routesModule) writeFileSync(routesFile, routesModule);

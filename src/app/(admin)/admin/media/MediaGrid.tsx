@@ -1,6 +1,7 @@
 "use client";
 
 import { FileIcon } from "lucide-react";
+import { useT } from "@/lib/i18n/I18nProvider";
 import { cn } from "@/lib/utils";
 import { MediaImage } from "@/components/ui/media-image";
 import { MediaAltField } from "./MediaAltField";
@@ -49,6 +50,7 @@ function GridItem({
   onToggle: () => void;
   onAltSave: (alt: string) => Promise<boolean>;
 }) {
+  const t = useT();
   const img = isImage(file);
   return (
     <div
@@ -129,10 +131,13 @@ function GridItem({
               </>
             )}
           </span>
+          {file.location === "unknown" && (
+            <span className="text-[11px] leading-snug text-amber-800">{t("mediaGrid.mayHoldLocation")}</span>
+          )}
         </span>
       </button>
       {img && (
-        <MediaAltField key={file.alt ?? ""} alt={file.alt} onSave={onAltSave} />
+        <MediaAltField alt={file.alt} onSave={onAltSave} />
       )}
     </div>
   );
@@ -142,7 +147,7 @@ export function MediaGrid({ files, selected, onToggle, onAltSave }: MediaGridPro
   return (
     <ul className="flex flex-wrap gap-4">
       {files.map((file) => (
-        <li key={file.key} className="w-[11rem] max-w-full shrink-0">
+        <li key={file.key} className="w-[calc(50%-0.5rem)] shrink-0 sm:w-[11rem]">
           <GridItem
             file={file}
             selected={selected.has(file.key)}

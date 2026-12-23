@@ -6,6 +6,7 @@ import type { CoreServices } from "@/ext/services";
 import { formatMoney } from "@/ext/commerce-kit/money";
 import { getSiteCurrency } from "@/lib/units-server";
 import { BankTransferAdminPage } from "./admin-page";
+import { banktransferSkills } from "./skills";
 
 // 銀行轉帳(匯款)extension —— payment capability 的第一個 **manual** provider
 // (CORE_API 1.28.0 的 kind:"manual")。沒有 gateway、沒有回呼:createCheckout
@@ -88,7 +89,8 @@ export const banktransfer = defineExtension({
   // (讀設定不看資料庫記的版本);「套用更新」只寫入這三個設定的預設值、記下版本。
   // 0.3.0(core 2.1.0):收款帳戶沒填好時,訂單成立之前回答 not_configured(checkReady)。以前訂單管理插件
   // 先成立訂單、預留庫存,取付款指示時才知道,客人看到「付款方式尚未設定完成」,庫存被那張訂單佔到付款期限。
-  version: "0.3.0",
+  // 0.4.0:兩個給 AI 助理的技能(skills.ts:設定銀行轉帳、客人說已經匯款)。
+  version: "0.4.0",
   // ^2.1.0:checkReady 與 payment-kit 的 ready 選項是 core 2.1.0 新增。
   coreApi: "^2.1.0",
   description:
@@ -152,6 +154,7 @@ export const banktransfer = defineExtension({
       default: 5,
     },
   ],
+  agentSkills: banktransferSkills,
   migrations: [
     {
       id: "0001_orders",

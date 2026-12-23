@@ -1,3 +1,4 @@
+import type { ManualInstructionLine } from "@/ext/capabilities";
 import type { CartItem } from "./cart-store";
 
 // 結帳頁送出的內容與伺服器錯誤的說法(0.9.0 從 CheckoutView 拆出來;沒有 React,測試直接呼叫)。
@@ -12,8 +13,9 @@ const ERROR_HINT: Record<string, string> = {
   invalid_input: "資料不完整或格式不對，請檢查後再送出。",
   unknown_product: "購物車內有商品已下架，請回購物車移除後重試。",
   unpriced_product: "購物車內有商品目前無法結帳，請回購物車移除後重試。",
-  invalid_total: "訂單金額不正確。",
-  invalid_shipping: "請選擇配送方式。",
+  invalid_total: "合計不到 1 元或超過上限，沒辦法結帳，請調整商品或優惠碼。",
+  invalid_shipping: "配送方式剛剛有變動，請重新整理這一頁再選一次。",
+  invalid_region: "請選擇收件地區，運費會照地區計算。",
   promo_invalid: "優惠碼無法使用，請移除後重試。",
   method_not_enabled: "此付款方式目前未開放。",
   not_available: "付款服務暫時無法使用，請稍後再試。",
@@ -21,6 +23,7 @@ const ERROR_HINT: Record<string, string> = {
   rate_limited: "嘗試次數過多，請稍後再試。",
   unauthorized: "請先登入會員再結帳。",
   checkout_paused: "目前暫停結帳，請稍後再試。",
+  order_already_paid: "這份購物車的訂單已經付款，不用再付一次。要再買一份，請再按一次送出。",
 };
 
 export const PROMO_REASON: Record<string, string> = {
@@ -35,6 +38,62 @@ export const PROMO_REASON: Record<string, string> = {
 /** 伺服器的錯誤代碼 → 一句話;不認得的(例如接手訂單的插件回的一句話)接在「結帳失敗：」後面。 */
 export function explainCheckoutError(code: string): string {
   return ERROR_HINT[code] ?? `結帳失敗：${code}`;
+}
+
+/** 商品下架或不能賣時,說得出是哪一個(伺服器回 productId);不知道是哪一個就用一般的說法。 */
+export function explainProductError(code: string, productId: unknown, items: readonly CartItem[]): string {
+  const name = items.find((item) => item.productId === productId)?.name;
+  if (!name) return explainCheckoutError(code);
+  return `「${name}」${code === "unknown_product" ? "已下架" : "目前無法結帳"}，請回購物車移除後重試。`;
+}
+
+export interface CheckoutAmounts {
+  subtotal: number;
+  discount: number;
+  shipping: number;
+  total: number;
+}
+
+/**
+ * 409 total_changed:客人看到的合計和伺服器算的不一樣(商品改價、運費或折扣改了),沒有成立訂單。回新的單價與
+ * 金額;形狀不對是 null。
+ */
+export function changedTotal(
+  reply: { error?: unknown; amounts?: unknown; lines?: unknown },
+): { amounts: CheckoutAmounts; lines: Pick<CartItem, "productId" | "name" | "unitPrice">[] } | null {
+  if (reply.error !== "total_changed") return null;
+  const amounts = reply.amounts as Partial<CheckoutAmounts> | undefined;
+  const numbers = [amounts?.subtotal, amounts?.discount, amounts?.shipping, amounts?.total];
+  if (!numbers.every(Number.isSafeInteger) || !Array.isArray(reply.lines)) return null;
+  return { amounts: amounts as CheckoutAmounts, lines: reply.lines as Pick<CartItem, "productId" | "name" | "unitPrice">[] };
+}
+
+export interface ManualOrder {
+  orderNo: string;
+  instructions: ManualInstructionLine[];
+  note?: string;
+  /** 下單時填的 Email(回報匯款的憑證、給 afterOrder)。 */
+  email: string;
+  /** 0.11.0:付款期限(epoch ms,結帳回覆的 expiresAt);沒有 = 不知道(商店自己的訂單、較舊的訂單管理插件)。 */
+  expiresAt?: number | null;
+  /** 已經回報過匯款(重新載入這一頁時,不再請客人回報一次)。 */
+  reported?: boolean;
+}
+
+/** cart-store.ts 的 placedOrder() 記下的那筆;不像樣就是 null。 */
+export function parsePlacedOrder(value: unknown): ManualOrder | null {
+  if (value === null || typeof value !== "object") return null;
+  const { orderNo, instructions, note, email, expiresAt, reported } = value as Partial<ManualOrder>;
+  const lines = Array.isArray(instructions) && instructions.every((line) => typeof line?.label === "string" && typeof line.value === "string");
+  if (typeof orderNo !== "string" || !orderNo || typeof email !== "string" || !lines) return null;
+  return {
+    orderNo,
+    instructions,
+    email,
+    ...(typeof note === "string" ? { note } : {}),
+    expiresAt: paymentDeadline(expiresAt),
+    reported: reported === true,
+  };
 }
 
 /** 這個錯誤要客人先登入(說法旁邊放「登入」連結)。 */
@@ -132,4 +191,17 @@ export function requestFor(
 ): { fingerprint: string; id: string } {
   const fingerprint = JSON.stringify(checkoutBody(draft, ""));
   return previous?.fingerprint === fingerprint ? previous : { fingerprint, id: newId() };
+}
+
+/**
+ * 伺服器沒有接受這次送出時,要不要換一個新的 requestId 再送一次(= 當成新的一筆訂單)。
+ *
+ * 商店自己的結帳說得出原因:request_used(編號被不同的內容用過)、order_closed(那筆訂單取消或退款了)才換。
+ * 太頻繁、付款方式暫時不能用這類一時的錯誤留著原本的編號:那筆訂單可能已經成立,換了就變兩筆。已經付過
+ * (order_already_paid)也不換,先告訴客人;他再按一次才是新的一筆。
+ *
+ * 訂單管理插件接手時照舊:重送上次去付款的那一筆(replay)被拒絕,不管原因都當成新的一筆。
+ */
+export function sendAsNew(error: string, { managed, replay }: { managed: boolean; replay: boolean }): boolean {
+  return managed ? replay : error === "request_used" || error === "order_closed";
 }

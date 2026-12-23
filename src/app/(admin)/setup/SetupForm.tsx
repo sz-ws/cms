@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, Input } from "@/components/ui/legacy";
-import { useT } from "@/lib/i18n/I18nProvider";
+import { useLocale, useT } from "@/lib/i18n/I18nProvider";
 
 export function SetupForm() {
   const t = useT();
+  const locale = useLocale();
+  const formId = useId();
   const router = useRouter();
   const [siteTitle, setSiteTitle] = useState("");
   const [name, setName] = useState("");
@@ -24,7 +26,7 @@ export function SetupForm() {
       const res = await fetch("/api/setup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ siteTitle, name, email, password, setupToken }),
+        body: JSON.stringify({ siteTitle, name, email, password, setupToken, locale }),
       });
       if (res.ok) {
         router.push("/admin");
@@ -54,26 +56,33 @@ export function SetupForm() {
     <Card>
       <form onSubmit={onSubmit} className="flex flex-col gap-4">
         <div className="flex flex-col gap-1">
-          <label className="text-sm font-medium text-foreground">
+          <label htmlFor={`${formId}-site`} className="text-sm font-medium text-foreground">
             {t("setup.siteTitle")}
           </label>
           <Input
+            id={`${formId}-site`}
             value={siteTitle}
             onChange={(e) => setSiteTitle(e.target.value)}
             required
           />
         </div>
         <div className="flex flex-col gap-1">
-          <label className="text-sm font-medium text-foreground">
+          <label htmlFor={`${formId}-name`} className="text-sm font-medium text-foreground">
             {t("setup.adminName")}
           </label>
-          <Input value={name} onChange={(e) => setName(e.target.value)} required />
+          <Input
+            id={`${formId}-name`}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+          />
         </div>
         <div className="flex flex-col gap-1">
-          <label className="text-sm font-medium text-foreground">
+          <label htmlFor={`${formId}-email`} className="text-sm font-medium text-foreground">
             {t("setup.email")}
           </label>
           <Input
+            id={`${formId}-email`}
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -82,10 +91,11 @@ export function SetupForm() {
           />
         </div>
         <div className="flex flex-col gap-1">
-          <label className="text-sm font-medium text-foreground">
+          <label htmlFor={`${formId}-password`} className="text-sm font-medium text-foreground">
             {t("setup.password")}
           </label>
           <Input
+            id={`${formId}-password`}
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -95,21 +105,23 @@ export function SetupForm() {
           />
         </div>
         <div className="flex flex-col gap-1">
-          <label className="text-sm font-medium text-foreground">
+          <label htmlFor={`${formId}-token`} className="text-sm font-medium text-foreground">
             {t("setup.setupToken")}
           </label>
           <Input
+            id={`${formId}-token`}
             value={setupToken}
             onChange={(e) => setSetupToken(e.target.value)}
             required
             autoComplete="off"
             spellCheck={false}
+            aria-describedby={`${formId}-token-hint`}
           />
-          <p className="text-xs text-muted-foreground">
+          <p id={`${formId}-token-hint`} className="text-xs text-muted-foreground">
             {t("setup.setupTokenHint")}
           </p>
         </div>
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div className="flex justify-end">
           <Button type="submit" disabled={pending}>
             {pending ? t("setup.creating") : t("setup.createAdmin")}

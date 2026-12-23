@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
+import { MediaCleanCard } from "./MediaCleanCard";
 import { MediaUploadZone } from "./MediaUploadZone";
 import { MediaToolbar } from "./MediaToolbar";
 import { MediaGrid } from "./MediaGrid";
 import { MediaEmpty } from "./MediaEmpty";
-import { matchesQuery, type StoredFileDTO } from "./media-utils";
+import { isUncheckedPhoto, matchesQuery, type StoredFileDTO } from "./media-utils";
 import { useT } from "@/lib/i18n/I18nProvider";
 
 // Task #7 §2: the /admin/media library shell. Reuses the C.5b list/upload
@@ -30,6 +31,8 @@ export function MediaLibrary({ initialFiles, initialCursor }: MediaLibraryProps)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Decided once per visit: the card must stay to show its result after the work is done.
+  const [offerClean] = useState(() => initialFiles.some(isUncheckedPhoto));
 
   const visible = useMemo(
     () => files.filter((f) => matchesQuery(f, query)),
@@ -136,6 +139,8 @@ export function MediaLibrary({ initialFiles, initialCursor }: MediaLibraryProps)
   return (
     <div className="flex flex-col gap-5">
       <MediaUploadZone onUploaded={handleUploaded} />
+
+      {offerClean && <MediaCleanCard />}
 
       {error && <p className="text-[12px] text-red-700">{error}</p>}
 

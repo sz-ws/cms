@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useDateFormatter } from "@/components/DateTimeProvider";
 import type { ManualInstructionLine } from "@/ext/capabilities";
 import type { TransferReportSpec } from "@/ext/payment-kit/report-spec";
+import type { ManualOrder } from "./checkout-request";
 import { CODE } from "./checkout-styles";
 import { PageHeader } from "./PageHeader";
 import { TransferReportForm } from "./TransferReportForm";
@@ -74,15 +75,7 @@ export function InstructionLines({ lines }: { lines: ManualInstructionLine[] }) 
   );
 }
 
-export interface ManualOrder {
-  orderNo: string;
-  instructions: ManualInstructionLine[];
-  note?: string;
-  /** 下單時填的 Email(回報匯款的憑證、給 afterOrder)。 */
-  email: string;
-  /** 0.11.0:付款期限(epoch ms,結帳回覆的 expiresAt);沒有 = 不知道(商店自己的訂單、較舊的訂單管理插件)。 */
-  expiresAt?: number | null;
-}
+export type { ManualOrder };
 
 /** 付款指示上面那一句:知道期限就寫期限;不知道時照以前的說法。 */
 function Intro({
@@ -115,6 +108,7 @@ export function ManualResult({
   managed,
   ordersHref,
   afterOrder,
+  onReported,
 }: {
   order: ManualOrder;
   /** 收款方式要客人回報什麼(reportSpec)。 */
@@ -125,6 +119,8 @@ export function ManualResult({
   /** 客人看自己訂單的頁面;null = 沒有。 */
   ordersHref: string | null;
   afterOrder?: (order: { orderNo: string; email: string }) => ReactNode;
+  /** 回報成功之後(結帳頁記下來,重新載入時不再請客人回報一次)。 */
+  onReported?: () => void;
 }) {
   // 付款期限照站台時區寫(和訂單頁、查單頁同一個 formatter)。
   const dates = useDateFormatter("zh-Hant");
@@ -150,6 +146,8 @@ export function ManualResult({
           email={reportEmail}
           guest={asGuest}
           ordersHref={ordersHref}
+          reported={order.reported}
+          onReported={onReported}
         />
         {afterOrder ? afterOrder({ orderNo: order.orderNo, email: order.email }) : null}
       </div>

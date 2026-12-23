@@ -1,5 +1,5 @@
 import { sqliteTable, text, integer, index, uniqueIndex, primaryKey } from "drizzle-orm/sqlite-core";
-import { eq, isNotNull } from "drizzle-orm";
+import { eq, isNotNull, sql } from "drizzle-orm";
 
 // migrations/0021_staff_roles.sql:站台自己取名的角色(會計、訂單管理人……)。
 // access = JSON 物件 { "<後台頁路徑>": "view" | "edit" },沒列的頁 = 無權限;規則與
@@ -40,7 +40,10 @@ export const sessions = sqliteTable("sessions", {
   userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   expiresAt: integer("expires_at").notNull(),
   createdAt: integer("created_at").notNull(),
-});
+}, (t) => [
+  // migrations/0034:登入時清掉這個人過期的那些;沒有它要讀完所有人的。
+  index("sessions_user").on(t.userId),
+]);
 
 export const loginAttempts = sqliteTable("login_attempts", {
   key: text("key").primaryKey(),
@@ -68,7 +71,10 @@ export const settings = sqliteTable("settings", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),
   updatedAt: integer("updated_at").notNull(),
-});
+}, (t) => [
+  // migrations/0034:每個請求問一次 MAX(updated_at)(src/lib/stamps.ts)。
+  index("settings_updated").on(t.updatedAt),
+]);
 
 // roadmap #1:Public Content API 的 inbound bearer token。raw token 只在建立當下
 // 回傳一次,永不落庫;D1 只存 SHA-256(raw) 的 hex(token_hash,與 session 同手法)。
@@ -173,6 +179,17 @@ export const extMigrations = sqliteTable("ext_migrations", {
 // migrations/0011(手寫,見該檔頭):多語內容 = 一列一個 (entry, locale)。同批 migration
 // 亦重建了 content_fts 虛擬表(加 locale UNINDEXED 欄)—— FTS5 在 drizzle 無法建模
 //(見 migrations/0005 檔頭),此處記錄以免那個 raw-SQL 構造失聯。
+/** data 裡放發佈日期的欄位,依優先順序。 */
+export const PUBLISHED_DATE_KEYS = ["publishedAt", "publishDate", "date"] as const;
+
+/**
+ * 一筆內容的發佈日期:data 的日期欄 → publish_at → created_at;不是數字的值當沒填。索引 contents_feed 建在這個
+ * 運算式上,查詢要一字不差才用得到,所以 seo-cache.ts 直接拿這一段;改它要配一個新的 migration。
+ */
+export const FEED_DATE_SQL = `coalesce(CASE WHEN json_valid(data) THEN coalesce(${PUBLISHED_DATE_KEYS.map(
+  (key) => `CASE WHEN json_type(data, '$.${key}') IN ('integer', 'real') THEN json_extract(data, '$.${key}') END`,
+).join(", ")}) END, publish_at, created_at)`;
+
 export const contents = sqliteTable(
   "contents",
   {
@@ -210,8 +227,25 @@ export const contents = sqliteTable(
     // locale-agnostic 掃描(seo-cache / dashboard aggregate / widget trend)保留 ——
     // (type, locale, updated_at) 的前綴不涵蓋 (type, updated_at)。
     index("contents_type_updated").on(t.type, t.updatedAt),
+    // migrations/0035:首頁的內容動態。刻意不帶 type:會搶走以 type 找的查詢(見該檔檔頭)。
+    index("contents_created").on(t.createdAt),
+    // migrations/0032:公開頁不帶語言查 slug(getBySlug)。不是 unique:同 slug 跨 locale 合法。
+    index("contents_type_slug").on(t.type, t.slug).where(isNotNull(t.slug)),
+    // migrations/0032:等待排程的草稿。cron 每分鐘問一次(src/lib/wake.ts、jobs.ts 的 publish-due)。
+    index("contents_scheduled").on(t.publishAt).where(sql`status = 'draft' AND publish_at IS NOT NULL`),
+    // migrations/0034:公開列表頁與 Content API 照建立時間排;收件匣的保留期限清理(schedule-jobs.ts)。
+    index("contents_type_created").on(t.type, t.createdAt),
+    // migrations/0034:RSS 最近發佈的那幾筆(seo-cache.ts)。
+    index("contents_feed").on(t.type, sql.raw(FEED_DATE_SQL)).where(sql`status = 'published'`),
   ],
 );
+
+// migrations/0032:哪一筆內容在全文索引 content_fts 的哪一個 rowid。content_fts 的 content_id 沒有索引,
+// 沒有這張表,每次存檔都要掃完整個索引才找得到舊的那一列。只有 src/lib/search.ts 讀寫它。
+export const searchIndexRows = sqliteTable("search_index_rows", {
+  contentId: text("content_id").primaryKey(),
+  ftsRowid: integer("fts_rowid").notNull(),
+});
 
 // 內容版本歷史(migrations/0010_content_revisions.sql,手寫,照 0006–0009 precedent)。
 // 每次有意義的寫入在此留一列**完整快照**(非 diff):slug/status/publishAt/data 合起來
@@ -241,8 +275,68 @@ export const contentRevisions = sqliteTable(
       enum: ["create", "update", "restore"],
     }).notNull(),
     createdAt: integer("created_at").notNull(),
+    // migrations/0028:誰寫的(人 / 後台助理 / AI 連線)。NULL = 不知道(0028 之前的版本,
+    // 或沒有登入者的寫入)。originId 是 mcp_grants.id(刻意無 FK),originApp 是當時 App 的名字。
+    origin: text("origin", { enum: ["person", "assistant", "mcp"] }),
+    originId: text("origin_id"),
+    originApp: text("origin_app"),
   },
-  (t) => [index("content_revisions_content").on(t.contentId, t.createdAt)],
+  (t) => [
+    index("content_revisions_content").on(t.contentId, t.createdAt),
+    // migrations/0028:舊網址查詢(lib/forwarding-address.ts)。
+    index("content_revisions_type_slug").on(t.type, t.slug, t.createdAt),
+  ],
+);
+
+// 垃圾桶(migrations/0031):刪除的內容整列搬到這裡,不留在 contents。讀 contents 的地方因此不必
+// 知道有垃圾桶這件事,也就漏不出去。除了 src/lib/content-trash.ts,任何地方都不該讀這兩張表。
+// 欄位與 contents / content_revisions 同名(搬的時候照名字對);那兩張加欄位時這裡也要加。
+export const contentTrash = sqliteTable(
+  "content_trash",
+  {
+    id: text("id").primaryKey(),
+    type: text("type").notNull(),
+    locale: text("locale").notNull(),
+    translationGroup: text("translation_group").notNull(),
+    slug: text("slug"),
+    /** 刪除前的狀態,只拿來顯示;還原一律是草稿。 */
+    status: text("status").notNull(),
+    data: text("data").notNull(), // JSON
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    // 原本掛在這一筆上的 content_translations / content_submissions 那一列(JSON)。
+    translation: text("translation"),
+    submission: text("submission"),
+    deletedAt: integer("deleted_at").notNull(),
+    deletedBy: text("deleted_by").references(() => users.id, { onDelete: "set null" }),
+    deletedOrigin: text("deleted_origin", { enum: ["person", "assistant", "mcp"] }),
+  },
+  (t) => [
+    index("content_trash_type_deleted").on(t.type, t.deletedAt),
+    index("content_trash_deleted").on(t.deletedAt),
+  ],
+);
+
+export const contentTrashRevisions = sqliteTable(
+  "content_trash_revisions",
+  {
+    id: text("id").primaryKey(),
+    contentId: text("content_id")
+      .notNull()
+      .references(() => contentTrash.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    slug: text("slug"),
+    status: text("status").notNull(),
+    publishAt: integer("publish_at"),
+    data: text("data").notNull(),
+    actorId: text("actor_id").references(() => users.id, { onDelete: "set null" }),
+    reason: text("reason", { enum: ["create", "update", "restore"] }).notNull(),
+    createdAt: integer("created_at").notNull(),
+    origin: text("origin", { enum: ["person", "assistant", "mcp"] }),
+    originId: text("origin_id"),
+    originApp: text("origin_app"),
+  },
+  (t) => [index("content_trash_revisions_content").on(t.contentId)],
 );
 
 // core-v2 §3.2:declarative extension —— 儲存於 D1 的驗證後 manifest,request 時由 core 解讀。
@@ -260,6 +354,20 @@ export const declarativeExtensions = sqliteTable("declarative_extensions", {
   // 1.48.0(migrations/0020):manifest.scripts 的核准紀錄 JSON {hash, by, at}。
   // NULL = 沒核准或已停用;hash 與目前 manifest.scripts 對不上也不執行(ext/dx/scripts.ts)。
   scriptsApproval: text("scripts_approval"),
+});
+
+// migrations/0030:譯本跟著哪一份原文、翻的時候原文每一段的雜湊。用來回答「原文改了之後,譯本哪幾段
+// 過期了」。讀寫都在 src/ext/dx/translation.ts;手動建立的譯本沒有列。
+export const contentTranslations = sqliteTable("content_translations", {
+  contentId: text("content_id")
+    .primaryKey()
+    .references(() => contents.id, { onDelete: "cascade" }),
+  sourceId: text("source_id").notNull(),
+  sourceUpdatedAt: integer("source_updated_at").notNull(),
+  sourceHashes: text("source_hashes").notNull(), // JSON
+  /** 1 = 還有沒翻的欄位或段落。 */
+  pending: integer("pending").notNull().default(0),
+  updatedAt: integer("updated_at").notNull(),
 });
 
 // migrations/0027:宣告式插件被更新換掉之前的那一份(一個插件一列),後台「回到上一版」用。
@@ -370,7 +478,7 @@ export const storageHistory = sqliteTable(
 
 // Admin AI agent 稽核軌跡(migrations/0016_agent_audit.sql,手寫,照 0006–0015
 // precedent)。docs/spec-admin-agent.md §1.3:每一次 agent tool 執行(read 與 write
-// 都記)一列。**append-only** —— 應用層只有 INSERT,沒有 UPDATE/DELETE 路徑
+// 都記)一列。寫下之後不改;result 只記讀了哪一筆、不記內容(migrations/0037),90 天後刪掉
 // (執行期契約見 src/ext/agent-audit.ts)。
 //
 // user_id 刻意無 FK:刪一個管理員不該連帶抹掉他做過什麼;user_email 反正規化存下
@@ -385,8 +493,9 @@ export const agentAudit = sqliteTable(
     userEmail: text("user_email").notNull(),
     tool: text("tool").notNull(),
     kind: text("kind", { enum: ["read", "write"] }).notNull(),
-    // "chat" = loop 內自動執行的 read;"execute" = admin 按下確認卡後執行。
-    // 確認制的可查證形式:不該存在 kind='write' AND source='chat' 的列。
+    // "chat" = loop 內自動執行;"execute" = admin 按下確認卡後執行。
+    // kind='write' AND source='chat' 的列只有一種來源:人選了「草稿自己動手」,而且 server
+    // 當下判定那一次的風險是 draft(src/ext/agent-loop.ts 的 runWrite)。
     // "mcp"(migrations/0025):外部 AI App 經 /api/mcp 執行,確認發生在那個 App 裡。
     source: text("source", { enum: ["chat", "execute", "mcp"] }).notNull(),
     args: text("args").notNull(),
@@ -397,11 +506,21 @@ export const agentAudit = sqliteTable(
     // migrations/0025:source = "mcp" 時那個 App 的名字(反正規化,連線撤銷後仍讀得懂);
     // 其餘來源為 NULL。
     app: text("app"),
+    // migrations/0028:這次執行寫出的版本,與它之前的那一版(復原 = 還原成那一版)。
+    // 沒寫內容、或一次寫了不只一筆 = NULL。無 FK:稽核列比版本活得久。
+    revisionId: text("revision_id"),
+    previousRevisionId: text("previous_revision_id"),
+    // migrations/0033:這次做的是什麼,給人看的一句(「更新食譜 · 家常菜」)。記當下的說法:
+    // 之後改名或刪掉,紀錄還是當時那件事。之前的列是 NULL。
+    summary: text("summary"),
   },
-  // 唯一的掃描路徑是「最近 N 列」。migration 的 SQL 建的是 `(at DESC)`;drizzle 的
+  // 掃描路徑是「最近 N 列」,加上「最近 N 列失敗的」(migrations/0035,partial)。migration 的 SQL 建的是 `(at DESC)`;drizzle 的
   // index builder 型別在本版不接受欄位的排序方向,故此處只宣告欄位 —— 名稱與欄位
   // 一致即足夠(db:generate 已停用,schema.ts 是描述不是產生器的輸入)。
-  (t) => [index("agent_audit_at_desc").on(t.at)],
+  (t) => [
+    index("agent_audit_at_desc").on(t.at),
+    index("agent_audit_failed").on(t.at, t.id).where(sql`ok = 0`),
+  ],
 );
 
 // AI token 用量(migrations/0017_ai_usage.sql,手寫,照 0006–0016 precedent)。
@@ -429,6 +548,9 @@ export const aiUsage = sqliteTable(
     // NULL = 上游沒回報(**不是 0**)。
     inputTokens: integer("input_tokens"),
     outputTokens: integer("output_tokens"),
+    // migrations/0029:inputTokens 是整份 prompt;這兩欄是其中從快取讀 / 寫進快取的部分。
+    cacheReadTokens: integer("cache_read_tokens"),
+    cacheWriteTokens: integer("cache_write_tokens"),
     // 無 .references():見上。
     userId: text("user_id").notNull(),
     userEmail: text("user_email").notNull(),
@@ -439,6 +561,57 @@ export const aiUsage = sqliteTable(
   // 唯一被設計出來要便宜的查詢是「某使用者某期間的總和」:等值欄(user_id)在前、
   // 範圍欄(at)在後,SQLite 才吃得到整個索引。順序的完整理由見 migration 檔頭。
   (t) => [index("ai_usage_user_at").on(t.userId, t.at)],
+);
+
+// 後台助理的一次執行與它準備的變更(migrations/0029_agent_runs.sql,手寫)。
+// 暫存資料:7 天後清掉,長期紀錄在 agent_audit。執行期契約與狀態說明見
+// src/ext/agent-runs.ts 與 migration 檔頭。
+export const agentRuns = sqliteTable(
+  "agent_runs",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    createdAt: integer("created_at").notNull(),
+    steps: integer("steps").notNull().default(0),
+    tokens: integer("tokens").notNull().default(0),
+    // 0/1。管理員按了停止;loop 在下一個檢查點收尾。
+    stopRequested: integer("stop_requested").notNull().default(0),
+    // JSON:任務清單、重複呼叫的計數、已載入的 tool。
+    state: text("state").notNull(),
+  },
+  (t) => [index("agent_runs_created").on(t.createdAt)],
+);
+
+export const agentChanges = sqliteTable(
+  "agent_changes",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id").notNull(),
+    // staged 時為 NULL;放上確認卡時才有。
+    setId: text("set_id"),
+    userId: text("user_id").notNull(),
+    // 同一次執行裡的編號(畫面與模型看到的 c1、c2…)。
+    seq: integer("seq").notNull(),
+    createdAt: integer("created_at").notNull(),
+    tool: text("tool").notNull(),
+    // 完整的參數,不截斷:執行的就是這一份。
+    args: text("args").notNull(),
+    risk: text("risk", { enum: ["draft", "live", "sensitive"] }).notNull(),
+    // 卡片發出時看到的版本(agent-runs.ts 的 ChangeBasis);staged 時為 NULL。
+    basis: text("basis"),
+    state: text("state", {
+      enum: ["staged", "pending", "approved", "rejected", "running", "done", "failed", "stale"],
+    }).notNull(),
+    decidedAt: integer("decided_at"),
+    reason: text("reason"),
+    result: text("result"),
+    error: text("error"),
+  },
+  (t) => [
+    index("agent_changes_set").on(t.setId, t.seq),
+    index("agent_changes_run").on(t.runId, t.state),
+    index("agent_changes_created").on(t.createdAt),
+  ],
 );
 
 // 排程心跳(migrations/0018_heartbeats.sql,手寫,照 0006–0017 precedent)。

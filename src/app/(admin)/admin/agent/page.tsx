@@ -1,9 +1,12 @@
 import Link from "next/link";
 import { Sparkles } from "lucide-react";
-import { requireAuth } from "@/lib/auth";
+import { guardAdminPage } from "@/lib/access-guards";
 import { isAgentAvailable } from "@/lib/ai";
 import { getLocale, getMessages } from "@/lib/i18n/server";
 import { buildAgentToolRegistry } from "@/ext/agent-tools-runtime";
+import { resolveAgentPage } from "@/ext/dx/agent-page";
+import { pageSuggestions, siteSuggestions, type SuggestionFacts } from "@/ext/dx/agent-suggestions";
+import { buildAdminMenu } from "@/lib/admin-nav";
 import { AgentPanelLoader } from "@/components/admin/agent/AgentPanelLoader";
 import type { AgentToolSummary } from "@/components/admin/agent/tools";
 
@@ -12,7 +15,7 @@ export const dynamic = "force-dynamic";
 // docs/spec-admin-agent.md §5:/admin/agent。
 //
 // **admin-only,兩道關**(spec §1.1,不可協商):sidebar 入口只在 role === "admin"
-// 時渲染(admin/layout.tsx),這一頁自己再 requireAuth("admin")。兩道都要有 ——
+// 時渲染(admin/layout.tsx),這一頁自己再 guardAdminPage()。兩道都要有 ——
 // 入口不渲染只是「看不到」,直接輸入網址仍然到得了;而 API 端點各自也有第三道。
 //
 // tool 清單在 **server 端**取出後傳給面板(spec §5 的 Slash Command Dropdown 資料
@@ -24,8 +27,11 @@ export const dynamic = "force-dynamic";
 // 把 server 端才拿得到的三樣東西遞下去:tool 清單、標題字、使用者 id。理由見
 // AgentPanelLoader 檔頭 —— 簡短版是那顆按鈕必須與標題共用一行(零額外高度),而它
 // 需要面板的狀態,所以持有它的必須是面板的**父層**而不是這個 server component。
-export default async function AgentPage() {
-  const user = await requireAuth("admin");
+//
+// ?page=<站內路徑>:從哪一頁打開的(後台頂欄與草稿預覽列的「請小幫手處理」)。標籤上的字由這裡
+// 認出來;之後每一次對話只送路徑,/chat 自己再認一次。
+export default async function AgentPage({ searchParams }: { searchParams: Promise<{ page?: string | string[] }> }) {
+  const user = await guardAdminPage();
 
   const locale = await getLocale();
   const m = getMessages(locale);
@@ -58,7 +64,16 @@ export default async function AgentPage() {
     );
   }
 
-  const registry = await buildAgentToolRegistry();
+  const { page: from } = await searchParams;
+  const [registry, page] = await Promise.all([
+    buildAgentToolRegistry(),
+    typeof from === "string" ? resolveAgentPage(from, locale, () => buildAdminMenu({ agent: false, people: true })) : null,
+  ]);
+  const facts: SuggestionFacts = new Map();
+  const [forPage, forSite] = await Promise.all([
+    pageSuggestions(page, locale, facts),
+    siteSuggestions({ registry, locale, facts }),
+  ]);
   const tools: AgentToolSummary[] = registry.list().map((tool) => ({
     name: tool.name,
     description: tool.description,
@@ -70,6 +85,9 @@ export default async function AgentPage() {
     // (見 AgentPanelLoader 檔頭的推導),改這裡要一起改那裡。
     <div className="flex flex-col gap-5">
       <AgentPanelLoader
+        key={page?.path ?? ""}
+        page={page}
+        suggestions={{ page: forPage, site: forSite }}
         tools={tools}
         title={m["agent.title"]}
         // 對話存在 localStorage,key 綁 user id —— 換人登入撿不到別人的對話

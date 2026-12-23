@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { db } from "./db";
+import { getDB } from "./cf";
 import { isMediaKey } from "@/ext/dx/media-key";
 import { isTiptapDoc, richtextToPlainText } from "@/ext/dx/fields/richtext-schema";
 
@@ -134,31 +135,111 @@ export function unsegmentCjk(input: string): string {
 }
 
 // ---- FTS 行維護(app-layer indexing)----
+//
+// content_fts 的 content_id 是 UNINDEXED:用它找一列要讀完整個索引。所以 search_index_rows(migrations/0032)
+// 記每一筆內容在哪一個 rowid,刪舊的那一列時直接用 rowid 找。那張表是線索不是依據:刪之前核對 rowid 上真的是
+// 這一筆(部署空檔或退版時,舊版程式會寫進沒登記的列),對不上就退回掃描,順便補登記。
+
+// 這幾句用 D1 的原生介面:drizzle 的 batch() 不收 sql`` 語句。
+
+/** 新的一列與它的登記;兩句要在同一個 batch 裡(rowid 沒指定時,FTS5 給目前最大的 +1)。 */
+function insertStatements(id: string, typeKey: string, locale: string, data: Record<string, unknown>): D1PreparedStatement[] {
+  return [
+    insertStatement(id, typeKey, locale, data),
+    getDB()
+      .prepare(
+        "INSERT INTO search_index_rows (content_id, fts_rowid) VALUES (?1, (SELECT rowid FROM content_fts ORDER BY rowid DESC LIMIT 1)) ON CONFLICT(content_id) DO UPDATE SET fts_rowid = excluded.fts_rowid",
+      )
+      .bind(id),
+  ];
+}
+
+function insertStatement(id: string, typeKey: string, locale: string, data: Record<string, unknown>): D1PreparedStatement {
+  const { title, body } = extractSearchText(data);
+  return getDB()
+    .prepare("INSERT INTO content_fts (content_id, type_key, locale, title, body) VALUES (?1, ?2, ?3, ?4, ?5)")
+    .bind(id, typeKey, locale, segmentCjk(title), segmentCjk(body));
+}
+
+/** 逐列掃描整個索引(content_id 沒有索引)。只在不知道 rowid 時用。 */
+const deleteByScan = (id: string) => getDB().prepare("DELETE FROM content_fts WHERE content_id = ?1").bind(id);
 
 /**
- * upsert 一筆 entry 的 FTS 行(先刪後插,以 content_id 為鍵)。draft/published 皆索引。
+ * 刪掉一筆 entry 的 FTS 行。rowid 在執行的當下才查:兩個同時的存檔排隊執行時,後到的刪得到先到的剛寫的那一列。
+ */
+const deleteByRowid = (id: string) =>
+  getDB()
+    .prepare(
+      "DELETE FROM content_fts WHERE rowid = (SELECT fts_rowid FROM search_index_rows WHERE content_id = ?1) AND content_id = ?1",
+    )
+    .bind(id);
+
+/** 登記的 rowid 上真的是這一筆內容。 */
+async function rowKnown(id: string): Promise<boolean> {
+  const rows = await db().all<{ known: number }>(
+    sql`SELECT 1 AS known FROM content_fts WHERE rowid = (SELECT fts_rowid FROM search_index_rows WHERE content_id = ${id}) AND content_id = ${id}`,
+  );
+  return rows.length > 0;
+}
+
+/**
+ * upsert 一筆 entry 的 FTS 行(先刪後插)。draft/published 皆索引。
  * 直接對 content_fts 操作(FTS5 手動維護行,無 trigger)。
+ * `isNew`:剛建立的內容,索引裡不可能有它,不必找舊的那一列。
  */
 export async function indexContentEntry(
   id: string,
   typeKey: string,
   locale: string,
   data: Record<string, unknown>,
+  { isNew = false }: { isNew?: boolean } = {},
 ): Promise<void> {
-  const { title, body } = extractSearchText(data);
-  await removeContentIndex(id);
-  await db().run(
-    sql`INSERT INTO content_fts (content_id, type_key, locale, title, body) VALUES (${id}, ${typeKey}, ${locale}, ${segmentCjk(title)}, ${segmentCjk(body)})`,
-  );
+  try {
+    if (isNew) {
+      await getDB().batch(insertStatements(id, typeKey, locale, data));
+      return;
+    }
+    const remove = (await rowKnown(id)) ? deleteByRowid(id) : deleteByScan(id);
+    await getDB().batch([remove, ...insertStatements(id, typeKey, locale, data)]);
+  } catch (error) {
+    // 0032 還沒套用(程式先部署了):照舊的方式寫,之後第一次存檔會補登記。
+    if (!isMissingRowTable(error)) throw error;
+    await getDB().batch([deleteByScan(id), insertStatement(id, typeKey, locale, data)]);
+  }
 }
 
 /** 移除一筆 entry 的 FTS 行(delete 時呼叫)。 */
 export async function removeContentIndex(id: string): Promise<void> {
-  await db().run(sql`DELETE FROM content_fts WHERE content_id = ${id}`);
+  try {
+    const remove = (await rowKnown(id)) ? deleteByRowid(id) : deleteByScan(id);
+    await getDB().batch([remove, getDB().prepare("DELETE FROM search_index_rows WHERE content_id = ?1").bind(id)]);
+  } catch (error) {
+    if (!isMissingRowTable(error)) throw error;
+    await deleteByScan(id).run();
+  }
 }
 
-interface CountRow {
-  n: number;
+/** 連內容一起移除插件之後:它的文字也不留在索引裡(搜尋查不到,但字還在資料庫)。 */
+export async function removeExtensionIndex(extId: string): Promise<void> {
+  await getDB().prepare("DELETE FROM content_fts WHERE type_key LIKE ?1").bind(`${extId}.%`).run();
+}
+
+/** drizzle 把 D1 的錯誤包在 cause 裡,所以沿著 cause 找。 */
+function isMissingRowTable(error: unknown): boolean {
+  for (let e: unknown = error; e instanceof Error; e = e.cause) {
+    if (/no such table:\s*(main\.)?search_index_rows/.test(e.message)) return true;
+  }
+  return false;
+}
+
+/** contents.data 欄 → 物件;壞掉的 JSON 當成空內容(照樣有一筆索引)。 */
+function parseEntryData(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 /** contents 全表 → 重建 content_fts(先清空)。匯出供未來 admin 手動 reindex 呼叫。 */
@@ -172,36 +253,95 @@ export async function reindexAll(): Promise<number> {
   }>(sql`SELECT id, type, locale, data FROM contents`);
   let indexed = 0;
   for (const row of rows) {
-    let parsed: Record<string, unknown> = {};
-    try {
-      const j = JSON.parse(row.data) as unknown;
-      if (j && typeof j === "object") parsed = j as Record<string, unknown>;
-    } catch {
-      parsed = {};
-    }
-    const { title, body } = extractSearchText(parsed);
-    await db().run(
-      sql`INSERT INTO content_fts (content_id, type_key, locale, title, body) VALUES (${row.id}, ${row.type}, ${row.locale}, ${segmentCjk(title)}, ${segmentCjk(body)})`,
-    );
+    await insertStatement(row.id, row.type, row.locale, parseEntryData(row.data)).run();
     indexed++;
   }
+  await markComplete(Date.now());
   return indexed;
 }
 
+// ---- 補齊索引 ----
+//
+// 剛套用 migration、剛還原備份(`cms restore` 只重建空的索引表)、或某次寫入時索引失敗,都會讓 contents 有、
+// 索引沒有。找出它們要把兩張表整個比一遍,所以不是每次搜尋都比。每次搜尋只看兩件事(索引裡一列,加最新
+// RECENT 筆內容):
+//   - 索引裡有沒有「比對過了」的記號(rowid 0,時間記在 locale 欄)。記號放在索引裡面而不是別的表:還原備份時
+//     普通的表照樣複製回來,只有索引是空的,記號跟著消失,下一次搜尋就會整個比一遍。
+//   - 最新的幾筆內容有沒有登記在 search_index_rows:剛建立、索引卻沒寫成的那一筆馬上補得到。
+// 其餘的(例如有人直接改資料庫)最晚 FULL_CHECK_MS 之後補上。
+const MARKER_ROWID = 0;
+const RECENT = 20;
+const FULL_CHECK_MS = 24 * 60 * 60_000;
+
+/** 登記每一筆內容的 rowid,並在索引裡留下「比對過了」的記號。 */
+async function markComplete(now: number): Promise<void> {
+  try {
+    await getDB().batch([
+      getDB()
+        .prepare(
+          "INSERT INTO search_index_rows (content_id, fts_rowid) SELECT content_id, MAX(rowid) FROM content_fts WHERE rowid > ?1 GROUP BY content_id ON CONFLICT(content_id) DO UPDATE SET fts_rowid = excluded.fts_rowid",
+        )
+        .bind(MARKER_ROWID),
+      getDB()
+        .prepare("INSERT OR REPLACE INTO content_fts (rowid, content_id, type_key, locale, title, body) VALUES (?1, '', '', ?2, '', '')")
+        .bind(MARKER_ROWID, String(now)),
+    ]);
+  } catch (error) {
+    // 0032 還沒套用:沒有登記表,每次搜尋都整個比一遍(同以前)。
+    if (!isMissingRowTable(error)) throw error;
+  }
+}
+
+/** 這次搜尋可以不必整個比一遍。 */
+async function indexLooksComplete(now: number): Promise<boolean> {
+  try {
+    const rows = await db().all<{ checkedAt: string | null; gap: number }>(sql`
+      SELECT
+        (SELECT locale FROM content_fts WHERE rowid = ${MARKER_ROWID} AND content_id = '') AS checkedAt,
+        EXISTS (
+          SELECT 1 FROM (SELECT id FROM contents ORDER BY rowid DESC LIMIT ${RECENT}) AS recent
+          WHERE NOT EXISTS (SELECT 1 FROM search_index_rows AS r WHERE r.content_id = recent.id)
+        ) AS gap
+    `);
+    const checkedAt = Number(rows[0]?.checkedAt ?? NaN);
+    return rows[0]?.gap === 0 && now - checkedAt < FULL_CHECK_MS;
+  } catch (error) {
+    if (!isMissingRowTable(error)) throw error;
+    return false;
+  }
+}
+
+// 一次搜尋最多補幾筆、每個 INSERT 帶幾筆。D1 一個語句最多 100 個參數(一筆 5 個),
+// Free plan 一個請求最多 50 個查詢;更大的站分幾次搜尋補完。
+const BACKFILL_MAX = 800;
+const BACKFILL_CHUNK = 20;
+
 /**
- * 惰性 backfill:FTS 表為空但 contents 非空時(例如剛套用 migration、尚未有任何寫入
- * 觸發過索引),重建一次。使得無需手動 reindex 步驟。
+ * 惰性 backfill:contents 有、content_fts 沒有的那幾筆,搜尋前補進索引。使得無需手動 reindex 步驟。
+ *
+ * 不能只看「索引是不是空的」:還原之後有人先存了一篇再搜尋,索引就有一筆,其他全部永遠搜不到。
  */
 async function maybeBackfill(): Promise<void> {
-  const ftsRows = await db().all<CountRow>(
-    sql`SELECT count(*) AS n FROM content_fts`,
+  const now = Date.now();
+  if (await indexLooksComplete(now)) return;
+  const missing = await db().all<{ id: string; type: string; locale: string; data: string }>(
+    sql`SELECT id, type, locale, data FROM contents WHERE id NOT IN (SELECT content_id FROM content_fts) LIMIT ${BACKFILL_MAX}`,
   );
-  if ((ftsRows[0]?.n ?? 0) > 0) return;
-  const contentRows = await db().all<CountRow>(
-    sql`SELECT count(*) AS n FROM contents`,
-  );
-  if ((contentRows[0]?.n ?? 0) === 0) return;
-  await reindexAll();
+  for (let i = 0; i < missing.length; i += BACKFILL_CHUNK) {
+    const chunk = missing.slice(i, i + BACKFILL_CHUNK);
+    const values = chunk.map((row) => {
+      const { title, body } = extractSearchText(parseEntryData(row.data));
+      return sql`(${row.id}, ${row.type}, ${row.locale}, ${segmentCjk(title)}, ${segmentCjk(body)})`;
+    });
+    // 寫入當下再確認一次還是缺的:同一時間正在存檔的那一篇可能剛補上自己的索引。
+    await db().run(sql`
+      INSERT INTO content_fts (content_id, type_key, locale, title, body)
+      SELECT column1, column2, column3, column4, column5 FROM (VALUES ${sql.join(values, sql`, `)})
+      WHERE column1 NOT IN (SELECT content_id FROM content_fts)
+    `);
+  }
+  // 補滿上限代表可能還有:不留記號,下一次搜尋接著補。
+  if (missing.length < BACKFILL_MAX) await markComplete(now);
 }
 
 // ---- 查詢 ----

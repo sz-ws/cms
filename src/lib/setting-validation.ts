@@ -1,5 +1,6 @@
 import { normalizeHex } from "./color";
 import { adminThemeSchema } from "./admin-theme";
+import { AI_SKILLS_SETTING, ownerSkillsSchema } from "./ai-skills";
 import { EXTRA_FIELDS_SETTING, extraFieldsSettingSchema } from "./extra-fields";
 import { isIsoDay, isNoticeLink, isPlainLine, textLength } from "./site-notice";
 
@@ -10,7 +11,7 @@ export type SettingValueField = {
   secret?: boolean;
   options?: readonly { value: string }[];
   /** 1.56.0:text 的格式與字數上限(只有 core 設定會帶);1.60.0 起 textarea 也可以有字數上限。 */
-  format?: "line" | "link" | "date";
+  format?: "line" | "link" | "date" | "origin";
   maxLength?: number;
 };
 
@@ -23,15 +24,31 @@ export type SettingValueErrorCode =
   | "invalid_color"
   | "invalid_theme"
   | "invalid_extra_fields"
+  | "invalid_ai_skills"
   | "too_long"
   | "not_plain_text"
   | "invalid_link"
   | "invalid_date"
+  | "invalid_origin"
   | "not_serializable";
 
 export interface SettingValueError {
   key: string;
   code: SettingValueErrorCode;
+}
+
+/**
+ * 網站自己的網址:`https://example.com`(結尾的 / 可以有)。付款通知、登入回呼與 sitemap 都直接在它後面
+ * 接路徑,少了 https:// 或多了一段路徑,付款服務就通知不到網站。http 留給本機與還沒上憑證的站。
+ */
+export function isSiteAddress(value: string): boolean {
+  if (!/^https?:\/\//i.test(value) || /[\s\\]/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return url.pathname === "/" && !/[?#]/.test(value) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
 }
 
 /** 1.56.0:text 欄位的字數與格式(format / maxLength 都沒給就不檢查)。 */
@@ -50,6 +67,8 @@ function textFieldError(
       return isNoticeLink(trimmed) ? null : "invalid_link";
     case "date":
       return isIsoDay(trimmed) ? null : "invalid_date";
+    case "origin":
+      return isSiteAddress(trimmed) ? null : "invalid_origin";
     default:
       return null;
   }
@@ -80,6 +99,10 @@ export function validateSettingValue(
   // JSON」:整份照 schema 驗,重複代號、超過上限都在這裡擋掉。
   if (field.key === EXTRA_FIELDS_SETTING) {
     return extraFieldsSettingSchema.safeParse(value).success ? null : "invalid_extra_fields";
+  }
+  // 站長寫的技能會進 AI 的說明:形狀、字數、個數整份照 schema 驗。
+  if (field.key === AI_SKILLS_SETTING) {
+    return ownerSkillsSchema().safeParse(value).success ? null : "invalid_ai_skills";
   }
   const empty =
     value === undefined ||

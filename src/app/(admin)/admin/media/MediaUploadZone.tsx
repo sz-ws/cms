@@ -25,6 +25,8 @@ export function MediaUploadZone({ onUploaded }: MediaUploadZoneProps) {
   const [dragging, setDragging] = useState(false);
   const [queue, setQueue] = useState<QueueState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Files stored unchanged because their format could not be read; they may still hold a location. */
+  const [unread, setUnread] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const uploadOne = useCallback(
@@ -40,6 +42,7 @@ export function MediaUploadZone({ onUploaded }: MediaUploadZoneProps) {
         throw new Error(res.status === 413 ? "too_large" : "upload_failed");
       }
       const data = (await res.json()) as StoredFileDTO;
+      if (data.location === "unknown") setUnread((names) => [...names, file.name]);
       onUploaded(data);
     },
     [onUploaded],
@@ -49,6 +52,7 @@ export function MediaUploadZone({ onUploaded }: MediaUploadZoneProps) {
     async (list: File[]) => {
       if (list.length === 0) return;
       setError(null);
+      setUnread([]);
       setQueue({ total: list.length, done: 0 });
       let failures = 0;
       for (const file of list) {
@@ -109,6 +113,7 @@ export function MediaUploadZone({ onUploaded }: MediaUploadZoneProps) {
         <span className="text-[11px] text-ink/35">
           {t("mediaUpload.hint")}
         </span>
+        <span className="text-[11px] text-ink/35">{t("mediaUpload.privacyHint")}</span>
       </button>
       <input
         ref={inputRef}
@@ -122,6 +127,11 @@ export function MediaUploadZone({ onUploaded }: MediaUploadZoneProps) {
         }}
       />
       {error && <p className="text-[12px] text-red-700">{error}</p>}
+      {unread.length > 0 && (
+        <p role="status" className="text-[12px] leading-relaxed text-amber-800 [overflow-wrap:anywhere]">
+          {t("mediaUpload.locationUnread", { names: unread.join(", ") })}
+        </p>
+      )}
     </div>
   );
 }

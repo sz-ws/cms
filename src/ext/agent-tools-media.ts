@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { listFiles, MAX_ALT_LENGTH, type StoredFile } from "@/lib/storage";
+import { headFile, listFiles, MAX_ALT_LENGTH, normalizeAlt, updateFileAlt, type StoredFile } from "@/lib/storage";
 import { MEDIA_UPLOAD_MAX_BYTES, saveMediaUpload } from "@/lib/media-upload";
 import {
   REMOTE_IMAGE_URL_MAX,
@@ -11,13 +11,16 @@ import { getPlainSetting } from "@/lib/settings";
 import type { Locale } from "@/lib/i18n/index";
 import { defineAgentTool, readStringArg } from "./agent-tools";
 import type { AgentTool, AgentToolCtx } from "./agent-tools";
+import { previewText, type AgentPreviewLine } from "./agent-preview";
 import type { UploadProvider } from "./capabilities";
+import { isMediaKey } from "./dx/media-key";
 
 // 1.60.0:媒體庫的 agent tools —— 後台助理與 AI 連線(MCP)共用同一份 registry,所以兩邊
 // 同時拿到。
 //
 //   core.media.list    read   找已經在媒體庫裡的檔案(key、網址、尺寸、替代文字)。
 //   core.media.upload  write  從公開網址或 base64 加一張圖進媒體庫,回傳 key。
+//   core.media.set_alt write  一次替多張圖寫替代文字。公開頁在內容自己沒寫時用它。
 //
 // ── 為什麼 upload 回傳的重點是 key ───────────────────────────────────────────
 // 內容的圖片欄位(declarative 的 media 型別:商品的 image、文章的 cover…)存的是 storage
@@ -112,6 +115,7 @@ function formatListCursor(position: ListPosition): string {
 interface ListArgs {
   query?: string;
   imagesOnly?: boolean;
+  missingAlt?: boolean;
   limit?: number;
   cursor?: string;
 }
@@ -121,6 +125,8 @@ async function listMedia(ctx: AgentToolCtx, args: ListArgs) {
   const needle = args.query?.trim().toLowerCase() ?? "";
   const imagesOnly = args.imagesOnly ?? true;
   const matches = (file: StoredFile) =>
+    // 頭像不是內容的圖片,不需要替代文字。
+    (!args.missingAlt || (isImage(file) && !file.alt && isAltTarget(file.key))) &&
     (!imagesOnly || isImage(file)) &&
     (needle.length === 0 ||
       file.key.toLowerCase().includes(needle) ||
@@ -153,6 +159,64 @@ async function listMedia(ctx: AgentToolCtx, args: ListArgs) {
   }
 
   return { items, cursor: next ? formatListCursor(next) : null };
+}
+
+// ---- set_alt ----
+
+const SET_ALT_MAX = 20;
+
+/** 可以寫替代文字的檔案:媒體庫管的 key,而且不是帳號頭像。 */
+const isAltTarget = (key: string): boolean => isMediaKey(key) && !key.startsWith("avatars/");
+
+const setAltSchema = z
+  .object({
+    items: z
+      .array(
+        z
+          .object({
+            key: z.string().refine(isAltTarget, { message: "not a media library key; take it from core.media.list" }),
+            alt: z.string().max(MAX_ALT_LENGTH),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(SET_ALT_MAX)
+      .refine((items) => new Set(items.map((item) => item.key)).size === items.length, {
+        message: "the same key is in the list twice",
+      }),
+  })
+  .strict();
+
+type SetAltArgs = z.output<typeof setAltSchema>;
+
+async function setAlt(args: SetAltArgs) {
+  const results: { index: number; key: string; ok: boolean; alt?: string; error?: string }[] = [];
+  // 一張一張來:R2 不能只改 metadata,每張都要整份讀出來再放回去,一起做記憶體會不夠。
+  for (const [index, { key, alt }] of args.items.entries()) {
+    try {
+      const result = await updateFileAlt(key, alt);
+      results.push(result.ok ? { index, key, ok: true, alt: result.file.alt ?? "" } : { index, key, ok: false, error: result.reason });
+    } catch (error) {
+      results.push({ index, key, ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  const updated = results.filter((r) => r.ok).length;
+  return { updated, failed: results.length - updated, results };
+}
+
+/** 每張圖一行:看得到圖,也看得到換掉的舊文字。 */
+async function altPreview(args: SetAltArgs) {
+  const lines = await Promise.all(
+    args.items.map(async ({ key, alt }): Promise<AgentPreviewLine[]> => {
+      const before = (await headFile(key))?.alt;
+      const next = normalizeAlt(alt);
+      return [
+        ...(before && before !== next ? [{ change: "removed" as const, text: previewText(before) }] : []),
+        { change: "added" as const, text: previewText(next), image: `/api/files/${key}` },
+      ];
+    }),
+  );
+  return { kind: "changes" as const, lines: lines.flat() };
 }
 
 // ---- upload 的摘要 ----
@@ -190,22 +254,50 @@ export function mediaAgentTools(): AgentTool[] {
   return [
     defineAgentTool({
       name: "core.media.list",
+      label: { en: "Look through the media library", "zh-Hant": "查看媒體庫" },
       description:
         "List files in the site's media library: each file's key, public URL, content type, size, pixel width/height and alt text where known. " +
         "Use it to reuse an image that is already uploaded instead of uploading it again — image fields store the `key`. " +
         "`query` matches the alt text or the key, case-insensitive; keys look like core/2026/09/<id>.jpg, so \"2026/09\" finds uploads from September 2026. " +
-        "Images only unless imagesOnly is false. Files come in storage order (oldest month first), a few at a time; " +
+        "Images only unless imagesOnly is false. missingAlt: true lists only pictures without alt text (then write it with core.media.set_alt). Files come in storage order (oldest month first), a few at a time; " +
         "when `cursor` is not null there may be more matches, so pass it back to continue.",
       kind: "read",
       schema: z
         .object({
           query: z.string().max(200).optional(),
           imagesOnly: z.boolean().optional(),
+          missingAlt: z.boolean().optional(),
           limit: z.number().int().min(1).max(LIST_MAX_LIMIT).optional(),
           cursor: z.string().max(2000).optional(),
         })
         .strict(),
       run: (ctx, args) => listMedia(ctx, args),
+    }),
+
+    defineAgentTool({
+      name: "core.media.set_alt",
+      description:
+        `Write the alt text of up to ${SET_ALT_MAX} pictures in the media library in one call. ` +
+        "Alt text says in one short sentence what the picture shows, for people who can't see it; pages use it wherever the content gives no alt text of its own. " +
+        "Describe only what you have actually seen or been told: when you can't see a picture, ask the user, or go by the entry that uses it, and never invent details from the key. " +
+        "An empty alt clears it. Each picture is saved on its own and the result lists each one by `index`. " +
+        'Example: { items: [{ key: "core/2026/10/abc.jpg", alt: "Two chairs by a window" }] }',
+      kind: "write",
+      // 媒體庫的替代文字直接畫在公開頁上。
+      risk: "live",
+      schema: setAltSchema,
+      summarize: (args, locale) => {
+        const items = typeof args === "object" && args !== null ? (args as { items?: unknown }).items : undefined;
+        const count = Array.isArray(items) ? items.length : 0;
+        return locale === "zh-Hant" ? `寫 ${count} 張圖片的替代文字` : `Write alt text for ${count} ${count === 1 ? "picture" : "pictures"}`;
+      },
+      subject: async (_ctx, args) => ({
+        versions: Object.fromEntries(
+          await Promise.all(args.items.map(async ({ key }) => [key, (await headFile(key))?.alt ?? ""] as const)),
+        ),
+      }),
+      preview: (_ctx, args) => altPreview(args),
+      run: (_ctx, args) => setAlt(args),
     }),
 
     defineAgentTool({
@@ -223,6 +315,9 @@ export function mediaAgentTools(): AgentTool[] {
       kind: "write",
       // 只新增一個檔案,不動任何既有資料(外部 AI App 據此少一次警告,見 AgentTool.destructive)。
       destructive: false,
+      // 新檔案還沒有任何頁面用到,訪客看不到。給網址的不算:那會從 server 連到模型寫的位址,而
+      // 模型讀過的內容可能是訪客寫的 —— 位址裡就能把讀到的東西帶出去,所以一定要有人看過。
+      risk: async (_ctx, args) => (args.url === undefined ? "draft" : "sensitive"),
       schema: z
         .object({
           url: z.string().min(1).max(REMOTE_IMAGE_URL_MAX).optional(),

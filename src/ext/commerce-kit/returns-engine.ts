@@ -357,30 +357,28 @@ export function createReturnsEngine(
   async function fullyReturned(orderNos: readonly string[]): Promise<string[]> {
     const unique = [...new Set(orderNos)];
     if (unique.length === 0) return [];
-    const list = JSON.stringify(unique);
-    const [orderRows, returnRows] = await Promise.all([
-      db
-        .prepare(`SELECT order_no, lines FROM ${orders} WHERE order_no IN (SELECT value FROM json_each(?))`)
-        .bind(list)
-        .all<{ order_no: string; lines: string }>(),
-      db
-        .prepare(`SELECT order_no, status, lines FROM ${t.returns} WHERE order_no IN (SELECT value FROM json_each(?))`)
-        .bind(list)
-        .all<{ order_no: string; status: string; lines: string }>(),
-    ]);
-    const byOrder = new Map<string, { status: string; lines: string }[]>();
-    for (const r of returnRows.results) {
-      const rows = byOrder.get(r.order_no);
-      if (rows) rows.push(r);
-      else byOrder.set(r.order_no, [r]);
+    // 這一頁的編號 → 退貨 → 訂單:大多數訂單沒有退貨,不必讀出來。CROSS JOIN 就是照這個順序。
+    const { results } = await db
+      .prepare(
+        `SELECT o.order_no, o.lines AS ordered, r.status, r.lines FROM json_each(?) page
+         CROSS JOIN ${t.returns} r ON r.order_no = page.value
+         CROSS JOIN ${orders} o ON o.order_no = r.order_no`,
+      )
+      .bind(JSON.stringify(unique))
+      .all<{ order_no: string; ordered: string; status: string; lines: string }>();
+    const byOrder = new Map<string, { ordered: string; returns: { status: string; lines: string }[] }>();
+    for (const row of results) {
+      const order = byOrder.get(row.order_no);
+      if (order) order.returns.push(row);
+      else byOrder.set(row.order_no, { ordered: row.ordered, returns: [row] });
     }
-    return orderRows.results
-      .filter((order) => {
-        const ordered = mergeQty(asArray<OrderLine>(order.lines));
-        const taken = takenQty(byOrder.get(order.order_no) ?? []);
+    return [...byOrder]
+      .filter(([, order]) => {
+        const ordered = mergeQty(asArray<OrderLine>(order.ordered));
+        const taken = takenQty(order.returns);
         return ordered.size > 0 && [...ordered].every(([productId, qty]) => (taken.get(productId) ?? 0) >= qty);
       })
-      .map((order) => order.order_no);
+      .map(([orderNo]) => orderNo);
   }
 
   /** 店家代客人建立:金額由店家填(後台預設帶建議退款金額)。 */

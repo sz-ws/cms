@@ -1,28 +1,30 @@
-import { and, asc, desc, eq, gt, inArray, lt, or, type SQL } from "drizzle-orm";
+import { and, asc, eq, isNotNull, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { contents } from "@/lib/schema";
+import { contents, FEED_DATE_SQL } from "@/lib/schema";
 import { getSetting } from "@/lib/settings";
 import { parseManifest } from "./manifest";
 import { enabledCompatibleManifests } from "./enabled-manifests";
-import type { DeclarativeField } from "./manifest";
+import type { DeclarativeContentType } from "./manifest";
 import { displayValue, pickTitleField } from "./views/field-utils";
+import { publishedDate } from "./seo-metadata";
+import { allowedPublicRoutes } from "./submission";
 import { detailPath } from "./route-matcher";
 import { SitemapPaths } from "../core-slots";
 import { isSitePath } from "../site-path";
 
 // SEO 基礎(robots.txt / sitemap.xml / feed.xml)共用的 isolate 內 TTL cache。
-// 三個公開端點都經 getSeoSnapshot() 讀資料:settings(core.seo.* / core.siteUrl /
-// core.siteTitle / core.siteDescription)+ declarative manifest 掃描(哪些 content
-// type 有 detail/list public route)+ 一輪 keyset paged `contents` 查詢,全部包進同一份
-// snapshot。TTL(5 分鐘)內重複呼叫 = 直接回傳快取物件,零 settings 讀、零 contents
-// 查詢——照 src/lib/oidc.ts 的 discoveryCache precedent(isolate 內 Map + at 時戳,
-// 非 next/cache,worker isolate 存活期間有效)。
+// 資料分四份,各自最多舊 5 分鐘,用到哪一份才讀哪一份:
+//   - 設定(core.seo.* / core.siteUrl / core.siteTitle / core.siteDescription)—— robots 只要這份;
+//   - 路由(declarative manifest 掃描:哪些 content type 有 detail/list public route);
+//   - sitemap(有詳情頁的類型的每一筆已發佈內容);
+//   - feed(最近發佈的 50 筆)。
+// 以前四份綁成一份:爬蟲每來問一次 robots.txt,冷的 isolate 就把全站內容讀兩遍。
+// TTL 內重複呼叫 = 直接回傳快取物件,零 settings 讀、零 contents 查詢 —— 照 src/lib/oidc.ts
+// 的 discoveryCache precedent(isolate 內變數 + at 時戳,非 next/cache)。
 //
 // 為何直查 `contents` 而不是走 CoreContentProvider.query():provider.query() 的
-// perPage 上限是 100(單一 content type 分頁用),sitemap 需要跨多個 content type 聚合，
-// 所以用 `type IN (...)` 的 keyset 掃描。sitemap 的每個 child page 直接讀同一份
-// snapshot，不會因為 crawler 請了第 N 個 child 就重做第 N 次 D1 掃描；RSS 的最近 50
-// 筆亦從這份已排序結果取。
+// perPage 上限是 100(單一 content type 分頁用),sitemap 需要跨多個 content type 聚合。
+// 排序都在 JS 做或靠索引:SQL 自己排序的話,排的每一列 D1 會再算一次讀取。
 
 const TTL_MS = 5 * 60 * 1000;
 /** sitemap 規格上限是 50,000 URLs / 50MB；10,000 留足 URL 與 XML 體積餘裕。 */
@@ -93,36 +95,43 @@ export interface SitemapPage {
 }
 
 export interface FeedItem {
+  id: string;
+  /** "<extId>.<typeName>" */
+  type: string;
   title: string;
   path: string;
-  pubDate: number; // epoch ms(publishAt ?? updatedAt)
+  /** epoch ms。發佈日期欄 → publishAt → 建立時間;改內容不會動它,讀者不會再收到一次。 */
+  pubDate: number;
 }
 
-export interface SeoSnapshot {
+export interface SeoSettings {
   robotsEnabled: boolean;
   sitemapEnabled: boolean;
   rssEnabled: boolean;
   siteUrl: string;
   siteTitle: string;
   siteDescription: string;
+}
+
+export interface SeoSnapshot extends SeoSettings {
   /** 全量資料保留給既有 SEO consumer；child sitemap route 改讀 sitemapPages。 */
   sitemapUrls: SitemapUrl[];
   sitemapPages: SitemapPage[];
   feedItems: FeedItem[];
+  /** 有詳情頁的型別("<extId>.<typeName>" → 宣告)。 */
+  detailTypes: ReadonlyMap<string, DeclarativeContentType>;
 }
 
 interface DetailRouteInfo {
   type: string; // "<extId>.<typeName>"
   base: string; // detail pattern with the trailing :slug segment dropped
-  titleField?: DeclarativeField;
+  contentType: DeclarativeContentType;
 }
 
 interface SitemapContentRow {
   id: string;
   type: string;
-  slug: string | null;
-  data: string;
-  publishAt: number | null;
+  slug: string;
   updatedAt: number;
 }
 
@@ -162,7 +171,7 @@ async function buildRouteIndex(): Promise<{
       (manifest.contentTypes ?? []).map((ct) => [ct.name, ct] as const),
     );
 
-    for (const pr of manifest.publicRoutes ?? []) {
+    for (const pr of allowedPublicRoutes(manifest, manifest.publicRoutes ?? [])) {
       const { parts, hasParam } = splitPattern(pr.pattern);
       if (pr.view === "list") {
         if (!hasParam) listPaths.push(`/${parts.join("/")}`);
@@ -175,100 +184,107 @@ async function buildRouteIndex(): Promise<{
       detailRoutes.push({
         type: `${row.id}.${ct.name}`,
         base: `/${parts.join("/")}`,
-        titleField: pickTitleField(ct.fields, ct.slugField),
+        contentType: ct,
       });
     }
   }
   return { detailRoutes, listPaths };
 }
 
-async function computeSnapshot(): Promise<SeoSnapshot> {
-  const [robotsEnabled, sitemapEnabled, rssEnabled, siteUrl, siteTitle, siteDescription] =
-    await Promise.all([
-      getSetting<boolean>("core.seo.robots", true),
-      getSetting<boolean>("core.seo.sitemap", true),
-      getSetting<boolean>("core.seo.rss", true),
-      getSetting<string>("core.siteUrl", ""),
-      getSetting<string>("core.siteTitle", "My Site"),
-      getSetting<string>("core.siteDescription", ""),
-    ]);
+/**
+ * 最新發佈的 FEED_MAX 筆:每個類型各拿最新的 FEED_MAX 筆(照索引 contents_feed 的順序,不必讀完整個類型),再合起來排。
+ * 日期以類型現在宣告的日期欄為準;索引看的是固定的三個欄名,所以只有「欄位已經拿掉、資料裡還留著數字」的內容,
+ * 兩者會不一樣 —— 它可能因此排不進這 50 筆,但日期不會寫錯。
+ */
+async function loadFeedItems(byType: ReadonlyMap<string, DetailRouteInfo>): Promise<FeedItem[]> {
+  if (byType.size === 0) return [];
+  const conn = db();
+  // 述詞的 'published' 寫成字面值:綁成參數的話,partial index 用不上。
+  const newest = (type: string) =>
+    conn
+      .select({ id: contents.id, type: contents.type, slug: contents.slug, data: contents.data, publishAt: contents.publishAt, createdAt: contents.createdAt })
+      .from(contents)
+      .where(and(eq(contents.type, type), sql`${contents.status} = 'published'`))
+      .orderBy(sql.raw(`${FEED_DATE_SQL} DESC`))
+      .limit(FEED_MAX);
+  const [first, ...others] = [...byType.keys()].map(newest);
+  const rows = (await conn.batch([first!, ...others]))
+    .flat()
+    .map((row) => {
+      const data = parseEntryData(row.data);
+      const pubDate = publishedDate(byType.get(row.type)!.contentType, data) ?? row.publishAt ?? row.createdAt;
+      return { ...row, data, pubDate };
+    })
+    .sort((a, b) => b.pubDate - a.pubDate || (a.id < b.id ? -1 : 1))
+    .slice(0, FEED_MAX);
 
-  const { detailRoutes, listPaths } = await buildRouteIndex();
-  const byType = new Map(detailRoutes.map((r) => [r.type, r] as const));
-  const types = [...byType.keys()];
+  const items = new Map<string, FeedItem>(); // 多語內容可共用網址,只留一筆
+  for (const row of rows) {
+    const info = byType.get(row.type);
+    if (!row.slug || !info) continue;
+    const path = detailPath(info.base, row.slug);
+    if (items.has(path)) continue;
+    const titleField = pickTitleField(info.contentType.fields, info.contentType.slugField);
+    const title = titleField ? displayValue(titleField, row.data[titleField.key]).trim() : "";
+    items.set(path, { id: row.id, type: row.type, title: title || row.slug, path, pubDate: row.pubDate });
+  }
+  return [...items.values()];
+}
 
-  const sitemapUrls: SitemapUrl[] = [];
-  const feedItems: FeedItem[] = [];
-  const sitemapPathSet = new Set<string>();
+/** 壞資料當空的:標題落回 slug。 */
+export function parseEntryData(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
 
-  // updated_at 相同在實務很常見，必須再以 id 打破平手；兩個欄位組成 cursor，才不會
-  // 在下一個 D1 page 漏列或重列。絕不用 OFFSET，避免頁數愈深掃描愈慢。
-  let after: { updatedAt: number; id: string } | null = null;
-  if (types.length > 0) {
+/** 一個類型裡有網址的已發佈內容,照 (slug, rowid) 往後翻:contents_type_slug 就是這個順序,不必排序,也不用 OFFSET。 */
+function sitemapRows(type: string, after: { slug: string; rowid: number } | null) {
+  const conditions: SQL[] = [eq(contents.type, type), isNotNull(contents.slug), sql`${contents.status} = 'published'`];
+  if (after) conditions.push(sql`(${contents.slug}, rowid) > (${after.slug}, ${after.rowid})`);
+  return db()
+    .select({ id: contents.id, slug: contents.slug, updatedAt: contents.updatedAt, rowid: sql<number>`rowid` })
+    .from(contents)
+    .where(and(...conditions))
+    .orderBy(asc(contents.slug), sql`rowid`)
+    .limit(SITEMAP_PAGE_SIZE);
+}
+
+/** 有詳情頁的類型的每一筆已發佈內容,最近改的在前。 */
+async function publishedEntries(types: readonly string[]): Promise<SitemapContentRow[]> {
+  if (types.length === 0) return [];
+  // 每個類型的第一頁一趟拿齊;超過一頁的類型再往後翻。
+  const [first, ...others] = types.map((type) => sitemapRows(type, null));
+  const firstPages = await db().batch([first!, ...others]);
+  const all: SitemapContentRow[] = [];
+  for (const [i, type] of types.entries()) {
+    let rows = firstPages[i] ?? [];
     for (;;) {
-      const conditions: SQL[] = [
-        inArray(contents.type, types),
-        eq(contents.status, "published"),
-      ];
-      if (after) {
-        conditions.push(
-          or(
-            lt(contents.updatedAt, after.updatedAt),
-            and(eq(contents.updatedAt, after.updatedAt), gt(contents.id, after.id)),
-          )!,
-        );
-      }
-      const rows: SitemapContentRow[] = await db()
-        .select({
-          id: contents.id,
-          type: contents.type,
-          slug: contents.slug,
-          data: contents.data,
-          publishAt: contents.publishAt,
-          updatedAt: contents.updatedAt,
-        })
-        .from(contents)
-        .where(and(...conditions))
-        .orderBy(desc(contents.updatedAt), asc(contents.id))
-        .limit(SITEMAP_PAGE_SIZE);
-
-      if (rows.length === 0) break;
-      for (const row of rows) {
-        if (!row.slug) continue;
-        const info = byType.get(row.type);
-        if (!info) continue;
-        // sitemap <loc> / RSS <link> 必須是合法 URL:中文 slug 要 percent-encode,
-        // 不能原樣塞進 XML(見 detailPath)。
-        const path = detailPath(info.base, row.slug);
-        // 多語內容可合法共用 slug，但目前 public detail route 不帶 locale。保留排序靠前
-        // (最新) 的 lastmod，避免 sitemap 重覆同一 canonical URL。
-        if (!sitemapPathSet.has(path)) {
-          sitemapPathSet.add(path);
-          sitemapUrls.push({ path, lastModified: row.updatedAt });
-        }
-
-        if (feedItems.length < FEED_MAX) {
-          let data: Record<string, unknown> = {};
-          try {
-            const parsed = JSON.parse(row.data) as unknown;
-            if (parsed && typeof parsed === "object")
-              data = parsed as Record<string, unknown>;
-          } catch {
-            // 壞資料:title 落回 slug(下方 fallback)。
-          }
-          const title =
-            (info.titleField
-              ? displayValue(info.titleField, data[info.titleField.key])
-              : ""
-            ).trim() || row.slug;
-          feedItems.push({ title, path, pubDate: row.publishAt ?? row.updatedAt });
-        }
-      }
-
-      const tail: SitemapContentRow = rows[rows.length - 1]!;
-      after = { updatedAt: tail.updatedAt, id: tail.id };
-      if (rows.length < SITEMAP_PAGE_SIZE) break;
+      for (const row of rows) if (row.slug) all.push({ id: row.id, type, slug: row.slug, updatedAt: row.updatedAt });
+      const tail = rows[rows.length - 1];
+      if (!tail?.slug || rows.length < SITEMAP_PAGE_SIZE) break;
+      rows = await sitemapRows(type, { slug: tail.slug, rowid: tail.rowid });
     }
+  }
+  return all.sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : 1));
+}
+
+async function buildSitemap(): Promise<{ urls: SitemapUrl[]; pages: SitemapPage[] }> {
+  const { byType, listPaths } = await seoRoutes();
+  const sitemapUrls: SitemapUrl[] = [];
+  const sitemapPathSet = new Set<string>();
+  for (const row of await publishedEntries([...byType.keys()])) {
+    // sitemap <loc> / RSS <link> 必須是合法 URL:中文 slug 要 percent-encode,
+    // 不能原樣塞進 XML(見 detailPath)。
+    const path = detailPath(byType.get(row.type)!.base, row.slug);
+    // 多語內容可合法共用 slug，但目前 public detail route 不帶 locale。保留排序靠前
+    // (最新) 的 lastmod，避免 sitemap 重覆同一 canonical URL。
+    if (sitemapPathSet.has(path)) continue;
+    sitemapPathSet.add(path);
+    sitemapUrls.push({ path, lastModified: row.updatedAt });
   }
 
   // list route 本身也進 sitemap(不含 lastModified 語意,落 now)。首頁每個站都有
@@ -283,42 +299,94 @@ async function computeSnapshot(): Promise<SeoSnapshot> {
   const sitemapPages: SitemapPage[] = [];
   for (let start = 0; start < sitemapUrls.length; start += SITEMAP_PAGE_SIZE) {
     const urls = sitemapUrls.slice(start, start + SITEMAP_PAGE_SIZE);
-    sitemapPages.push({
-      id: sitemapPages.length,
-      urls,
-      // rows 已按 updatedAt DESC 走，list route 則是 snapshot 的 now；取 max 可涵蓋兩者。
-      lastModified: Math.max(...urls.map((url) => url.lastModified)),
-    });
+    // 內容已按 updatedAt DESC 走，list route 則是 snapshot 的 now；取 max 可涵蓋兩者。
+    let lastModified = 0;
+    for (const url of urls) lastModified = Math.max(lastModified, url.lastModified);
+    sitemapPages.push({ id: sitemapPages.length, urls, lastModified });
   }
+  return { urls: sitemapUrls, pages: sitemapPages };
+}
 
-  return {
-    robotsEnabled,
-    sitemapEnabled,
-    rssEnabled,
-    siteUrl,
-    siteTitle,
-    siteDescription,
-    sitemapUrls,
-    sitemapPages,
-    feedItems,
+const clearers: (() => void)[] = [];
+
+/** TTL 內回傳同一個物件;過了才重算。 */
+function memo<T>(compute: () => Promise<T>): () => Promise<T> {
+  let cached: { at: number; value: T } | null = null;
+  clearers.push(() => {
+    cached = null;
+  });
+  return async () => {
+    const now = Date.now();
+    if (cached && now - cached.at < TTL_MS) return cached.value;
+    const value = await compute();
+    cached = { at: now, value };
+    return value;
   };
 }
 
-let cache: { at: number; value: SeoSnapshot } | null = null;
+/** robots.txt 只要這一份:不讀任何內容。 */
+export const getSeoSettings = memo(async (): Promise<SeoSettings> => {
+  const [robotsEnabled, sitemapEnabled, rssEnabled, siteUrl, siteTitle, siteDescription] =
+    await Promise.all([
+      getSetting<boolean>("core.seo.robots", true),
+      getSetting<boolean>("core.seo.sitemap", true),
+      getSetting<boolean>("core.seo.rss", true),
+      getSetting<string>("core.siteUrl", ""),
+      getSetting<string>("core.siteTitle", "My Site"),
+      getSetting<string>("core.siteDescription", ""),
+    ]);
+  return { robotsEnabled, sitemapEnabled, rssEnabled, siteUrl, siteTitle, siteDescription };
+});
 
-/** robots.ts / sitemap routes / feed.xml route 共用的入口。TTL 內回傳同一個快取物件
- * (referential equality——測試靠這點驗證「零重算」,不必額外 mock DB 呼叫計數)。 */
-export async function getSeoSnapshot(): Promise<SeoSnapshot> {
-  const now = Date.now();
-  if (cache && now - cache.at < TTL_MS) return cache.value;
-  const value = await computeSnapshot();
-  cache = { at: now, value };
-  return value;
+const seoRoutes = memo(async () => {
+  const { detailRoutes, listPaths } = await buildRouteIndex();
+  return {
+    listPaths,
+    byType: new Map(detailRoutes.map((r) => [r.type, r] as const)),
+    detailTypes: new Map(detailRoutes.map((r) => [r.type, r.contentType] as const)),
+  };
+});
+
+const sitemapData = memo(buildSitemap);
+const feedData = memo(async () => loadFeedItems((await seoRoutes()).byType));
+
+export type SitemapSnapshot = SeoSettings & Pick<SeoSnapshot, "sitemapPages">;
+export type FeedSnapshot = SeoSettings & Pick<SeoSnapshot, "feedItems" | "detailTypes">;
+
+/** sitemap 的 route 用。關掉 sitemap 時不讀內容。 */
+export async function getSitemapSnapshot(): Promise<SitemapSnapshot> {
+  const settings = await getSeoSettings();
+  return { ...settings, sitemapPages: settings.sitemapEnabled ? (await sitemapData()).pages : [] };
 }
 
-/** 測試用:清 isolate 內 SEO snapshot cache(同 oidc.ts __clearOidcCaches precedent)。 */
+/** feed.xml 用。關掉 RSS 時不讀內容。 */
+export async function getFeedSnapshot(): Promise<FeedSnapshot> {
+  const settings = await getSeoSettings();
+  if (!settings.rssEnabled) return { ...settings, feedItems: [], detailTypes: new Map() };
+  return { ...settings, feedItems: await feedData(), detailTypes: (await seoRoutes()).detailTypes };
+}
+
+let whole: { parts: readonly unknown[]; value: SeoSnapshot } | null = null;
+
+/** 四份合起來。核心自己的 route 用上面比較小的那幾支;每一份都沒重算時回傳同一個物件。 */
+export async function getSeoSnapshot(): Promise<SeoSnapshot> {
+  const settings = await getSeoSettings();
+  const { detailTypes } = await seoRoutes();
+  const feedItems = settings.rssEnabled ? await feedData() : [];
+  const sitemap = await sitemapData();
+  const parts = [settings, detailTypes, settings.rssEnabled && feedItems, sitemap];
+  if (whole?.parts.every((part, i) => part === parts[i])) return whole.value;
+  whole = {
+    parts,
+    value: { ...settings, sitemapUrls: sitemap.urls, sitemapPages: sitemap.pages, feedItems, detailTypes },
+  };
+  return whole.value;
+}
+
+/** 測試用:清 isolate 內 SEO cache(同 oidc.ts __clearOidcCaches precedent)。 */
 export function __clearSeoCache(): void {
-  cache = null;
+  for (const clear of clearers) clear();
+  whole = null;
 }
 
 /**

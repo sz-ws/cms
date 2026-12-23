@@ -138,6 +138,16 @@ describe("每一筆在某個狀態下的描述(lib)", () => {
     expect(notes.SM3.cancelled).toBeUndefined();
   });
 
+  it("一次問 100 筆以上也讀得到(D1 一句最多綁 100 個值)", async () => {
+    await setStatusNote("shop-operations:orders", "R0", "paid", "第一筆", null);
+    await setStatusNote("shop-operations:orders", "R199", "paid", "最後一筆", null);
+    await setStatusNote("dealer:orders", "R5", "paid", "別組的", null);
+    const ids = Array.from({ length: 200 }, (_, i) => `R${i}`);
+    const notes = await getStatusNotes("shop-operations:orders", ids);
+    expect(Object.keys(notes).sort()).toEqual(["R0", "R199"]);
+    expect(Object.keys(await getStatusNotes("shop-operations:orders", ids.slice(0, 100)))).toEqual(["R0"]);
+  });
+
   it("不同狀態組互不干擾;壞的狀態值被擋下", async () => {
     await setStatusNote("shop-operations:orders", "X1", "paid", "A", null);
     await setStatusNote("dealer:orders", "X1", "paid", "B", null);

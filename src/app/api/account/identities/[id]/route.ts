@@ -1,6 +1,6 @@
+import { guardMutation } from "@/lib/api-guard";
 import { eq, and } from "drizzle-orm";
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { requireAuth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { userIdentities, users, passkeys } from "@/lib/schema";
 import { SENTINEL_PASSWORD_HASH } from "@/lib/oidc";
@@ -13,22 +13,8 @@ export async function DELETE(
   req: Request,
   ctx: { params: Promise<{ id: string }> },
 ): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  let user;
-  try {
-    user = await requireAuth("guest");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const user = await guardMutation(req, () => requireAuth("guest"));
+  if (user instanceof Response) return user;
 
   const { id } = await ctx.params;
 

@@ -86,7 +86,7 @@ export function CollectionPagination({
             value={String(perPage)}
             onValueChange={(next) => setParam("perPage", String(next))}
           >
-            <SelectTrigger size="sm" className="tabular-nums">
+            <SelectTrigger size="sm" aria-label={t("collection.perPage")} className="tabular-nums">
               <SelectValue />
             </SelectTrigger>
             <SelectContent align="end" alignItemWithTrigger={false}>

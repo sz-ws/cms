@@ -1,6 +1,6 @@
-import { notFound } from "next/navigation";
 import { getContentProvider, toTypeDef } from "@/ext/dx/runtime";
 import { displayValue, fieldLabel } from "@/ext/dx/views/field-utils";
+import { forwardOrNotFound } from "@/ext/dx/views/DetailView";
 import type { DetailSurfaceProps } from "@/ext/overrides";
 import { getLocale } from "@/lib/i18n/server";
 
@@ -26,12 +26,13 @@ export async function GalleryDetailOverride({
   extId,
   contentType,
   slug,
+  detailBase,
 }: DetailSurfaceProps) {
   const locale = await getLocale();
   const def = toTypeDef(extId, contentType);
   const provider = await getContentProvider();
   const entry = await provider.getBySlug(def.type, slug);
-  if (!entry || entry.status !== "published") notFound();
+  if (!entry || entry.status !== "published") return forwardOrNotFound(def.type, slug, detailBase);
 
   const titleField =
     contentType.fields.find((f) => f.key === contentType.slugField) ??
@@ -89,7 +90,7 @@ export async function GalleryDetailOverride({
               <dt className="text-xs font-medium uppercase tracking-wide text-gray-400">
                 {fieldLabel(f, locale)}
               </dt>
-              <dd className="text-base text-gray-800">{displayValue(f, value)}</dd>
+              <dd className="text-base text-gray-800">{displayValue(f, value, undefined, locale)}</dd>
             </div>
           );
         })}

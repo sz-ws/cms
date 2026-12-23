@@ -1,4 +1,5 @@
 import { and, desc, eq, isNotNull, lte, or, sql } from "drizzle-orm";
+import { totalsChanged } from "@/ext/dx/content-totals";
 import { db } from "./db";
 import { getDB } from "./cf";
 import { contents, extJobs, storageHistory } from "./schema";
@@ -7,6 +8,8 @@ import { runInRequestScope } from "./request-scope";
 import { clearWake, SAFETY_INTERVAL_MS, wokenAt } from "./wake";
 import { indexContentEntry } from "./search";
 import { wrote } from "./visitor-facing";
+import { purgeTrash } from "./content-trash";
+import { purgeAgentLogs } from "@/ext/agent-audit";
 
 // Core jobs surface（v1）+ scheduled publishing。
 //
@@ -115,9 +118,6 @@ function errorMessage(e: unknown): string {
 interface DueRow {
   id: string;
   type: string;
-  /** migrations/0011:FTS 重新索引要帶 locale(每個 locale 列各自獨立排程)。 */
-  locale: string;
-  data: string;
 }
 
 function parseData(raw: string): Record<string, unknown> {
@@ -139,8 +139,6 @@ const publishDueJob: CoreJob = {
       .select({
         id: contents.id,
         type: contents.type,
-        locale: contents.locale,
-        data: contents.data,
       })
       .from(contents)
       .where(
@@ -166,19 +164,23 @@ const publishDueJob: CoreJob = {
       // 不再匹配 → RETURNING 空 → 略過,確保 hook/index 不重複觸發。
       const flipped = await db()
         .update(contents)
-        .set({ status: "published", updatedAt: now, publishAt: null })
+        .set({ status: "published", updatedAt: sql`max(${now}, ${contents.updatedAt} + 1)`, publishAt: null })
         .where(
           and(
             eq(contents.id, row.id),
             eq(contents.status, "draft"),
-            isNotNull(contents.publishAt),
+            // 再比一次時間:撈出來之後編輯者可能剛把它延到以後。
+            lte(contents.publishAt, now),
           ),
         )
-        .returning({ id: contents.id });
+        .returning({ locale: contents.locale, data: contents.data });
       if (flipped.length === 0) continue;
 
       processed++;
-      const data = parseData(row.data);
+      await totalsChanged(row.type); // updated_at 是這一輪開始的時間,可能比別人剛存的舊
+      // 發佈出去的是現在這一列,不是撈的時候那一份。
+      const { locale, data: raw } = flipped[0];
+      const data = parseData(raw);
 
       // hook:與 CoreContentProvider.update 同形狀 payload。doAction 內部已逐 handler
       // catch,不會 throw;仍以 try/catch 圍住 runtime 取得過程(best-effort)。
@@ -196,7 +198,7 @@ const publishDueJob: CoreJob = {
 
       // FTS 重建(best-effort,同 CoreContentProvider.index 哲學)。
       try {
-        await indexContentEntry(row.id, row.type, row.locale, data);
+        await indexContentEntry(row.id, row.type, locale, data);
       } catch (e) {
         console.error("[jobs:publish-due] reindex failed", row.id, e);
       }
@@ -519,6 +521,22 @@ function formatBytes(n: number): string {
 
 const STORAGE_PROBE_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 小時
 
+/**
+ * 一天一次的清理:過了期限的執行紀錄。每次都走時間索引,只讀到要刪的那幾列。
+ *
+ * 「今天做過了沒」不另外查:storage-probe 本來就讀出上一次探測的時間,跨過一天(UTC)的那一次
+ * 順便做。失敗不影響探測,明天再試。
+ */
+async function dailyCleanup(now: number): Promise<void> {
+  try {
+    await purgeAgentLogs(now);
+  } catch (e) {
+    console.error("[jobs] the daily cleanup failed", e);
+  }
+}
+
+const utcDay = (at: number) => Math.floor(at / (24 * 60 * 60 * 1000));
+
 const storageProbeJob: CoreJob = {
   id: "storage-probe",
   async run(now: number): Promise<JobRunResult> {
@@ -528,6 +546,7 @@ const storageProbeJob: CoreJob = {
     if (typeof sizeAfter !== "number") {
       // 舊版 workerd / 未來欄位改名都可能走到這。降級成明確的觀測訊息,
       // 不 throw —— 拿不到大小不代表其他 job 該連帶失敗。
+      await dailyCleanup(now);
       return { ok: true, processed: 0, detail: "size_after 不可用" };
     }
 
@@ -540,6 +559,8 @@ const storageProbeJob: CoreJob = {
     if (latest && now - latest.at < STORAGE_PROBE_INTERVAL_MS) {
       return { ok: true, processed: 0, detail: "not_due" };
     }
+
+    if (!latest || utcDay(latest.at) !== utcDay(now)) await dailyCleanup(now);
 
     await db()
       .insert(storageHistory)
@@ -562,12 +583,19 @@ const storageProbeJob: CoreJob = {
   },
 };
 
-// ---- core-jobs registry(publish-due + ext-jobs + license-checkin + storage-probe)──
+// ---- trash-purge:垃圾桶裡放滿期限的內容真的刪掉(./content-trash.ts)。走索引,沒有就是一次空刪。
+const trashPurgeJob: CoreJob = {
+  id: "trash-purge",
+  run: async (now) => ({ ok: true, processed: await purgeTrash(now) }),
+};
+
+// ---- core-jobs registry(publish-due + ext-jobs + license-checkin + storage-probe + trash-purge)──
 const CORE_JOBS: readonly CoreJob[] = [
   publishDueJob,
   extJobsJob,
   licenseCheckinJob,
   storageProbeJob,
+  trashPurgeJob,
 ];
 
 /**
@@ -596,7 +624,7 @@ async function runJobs(now: number): Promise<JobRunReport[]> {
     bookkeeping[lastRunKey(job.id)] = now;
     reports.push({ id: job.id, ...result });
   }
-  // 四支 job 的 lastRun 一句 upsert 寫完。心跳表不在任何版本戳裡,寫它不會讓
+  // 每支 job 的 lastRun 一句 upsert 寫完。心跳表不在任何版本戳裡,寫它不會讓
   // settings 快取失效(migrations/0018)。
   // bookkeeping 仍是 best-effort：失敗不改變各 job 的真實執行結果。
   try {

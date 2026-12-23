@@ -1,6 +1,6 @@
+import { refuseCrossOrigin } from "@/lib/api-guard";
 import { z } from "zod";
 import { getDB } from "@/lib/cf";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
 import { readBoundedJsonObject } from "@/lib/body-limit";
 import { isPlaceholderEmail } from "@/lib/placeholder-email";
 import { getLocale } from "@/lib/i18n/server";
@@ -31,13 +31,8 @@ function clientIp(req: Request): string {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const refused = refuseCrossOrigin(req);
+  if (refused) return refused;
 
   const body = await readBoundedJsonObject(req, MAX_BODY_BYTES, "password-reset");
   if (!body.ok) {

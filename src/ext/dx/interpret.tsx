@@ -17,9 +17,10 @@ import { CollectionView } from "./views/CollectionView";
 import type { CollectionViewProps } from "./views/CollectionView";
 import { InboxView } from "./views/InboxView";
 import type { InboxViewProps } from "./views/InboxView";
+import { TrashView } from "./views/TrashView";
 import { FormViewPage } from "./views/FormViewPage";
 import type { FormViewPageProps } from "./views/FormViewPage";
-import { FormView } from "./views/FormView";
+import { FormView } from "./views/lazy";
 import { ListView } from "./views/ListView";
 import type { ListViewProps } from "./views/ListView";
 import { DetailView } from "./views/DetailView";
@@ -28,7 +29,9 @@ import { ExtThemeScope } from "./theme-scope";
 import { Slot } from "@/components/Slot";
 import { adminCollectionSlot, adminFormSlot } from "../core-slots";
 import { buildCrudRoutes } from "./crud";
-import { compilePattern, matchSegments } from "./route-matcher";
+import { compilePattern, matchListPage, matchSegments, segmentsPath, templateSegments } from "./route-matcher";
+import { loadPublicList, ownsPublicPath, publicPageSize } from "./public-list";
+import { EntryJsonLd, ListJsonLd, detailMetadata, typePageMetadata, type DetailSeoRoute } from "./public-seo";
 import { makeWebhookHandler } from "./webhook";
 import { publicScriptsWidget } from "./scripts-widget";
 import { normalizePublicWidgets } from "../public-widgets";
@@ -87,7 +90,7 @@ export interface DeclarativeRow {
 export type ManifestInterpretation =
   | { status: "ready"; extension: Extension }
   | { status: "incompatible"; coreApi: string }
-  | { status: "invalid" };
+  | { status: "invalid"; error: string };
 
 /** local content type name → def(供 view/route 查找)。 */
 function typeByName(
@@ -100,6 +103,22 @@ function typeByName(
 
 // ---- admin pages(collection + edit form)----
 
+/**
+ * 垃圾桶頁(不進選單,從列表與收件匣的連結進去)。能開列表的人就能開;能不能還原與永久刪除看
+ * CRUD API 的「編輯」。
+ */
+function trashPage(extId: string, slug: string, title: AdminPage["title"], ct: DeclarativeContentType, inbox: boolean): AdminPage {
+  return {
+    slug: slug ? `${slug}/trash` : "trash",
+    title,
+    showInMenu: false,
+    accessAs: slug ? `${extId}/${slug}` : extId,
+    component: ({ searchParams }) => (
+      <TrashView extId={extId} title={title} adminSlug={slug} contentType={ct} searchParams={searchParams} inbox={inbox} />
+    ),
+  };
+}
+
 function buildAdminPages(
   extId: string,
   manifest: DeclarativeManifest,
@@ -107,6 +126,8 @@ function buildAdminPages(
   submissions: Set<string>,
 ): AdminPage[] {
   const pages: AdminPage[] = [];
+  // 排在最後:manifest 自己有一頁叫 trash 的話,先到先贏的是它。
+  const trashPages: AdminPage[] = [];
   for (const ap of manifest.adminPages ?? []) {
     const ct = types.get(ap.contentType);
     if (!ct) continue; // 指向不存在的 type:跳過(schema 不強制交叉檢查)。
@@ -137,6 +158,7 @@ function buildAdminPages(
           />
         ),
       });
+      trashPages.push(trashPage(extId, slug, ap.title, ct, true));
       continue;
     }
 
@@ -202,8 +224,9 @@ function buildAdminPages(
         );
       },
     });
+    trashPages.push(trashPage(extId, slug, ap.title, ct, false));
   }
-  return pages;
+  return [...pages, ...trashPages];
 }
 
 // ---- public form body(spec §1 #3/#14:public 頁無 I18nProvider,故 title / success
@@ -244,12 +267,16 @@ async function PublicFormBody({
 
 // ---- public routes ----
 
+/** 頁碼放進 params 的鍵。pattern 的參數名只有英數字,不會撞名。 */
+const LIST_PAGE_PARAM = "@page";
+
 function buildPublicRoutes(
   extId: string,
   manifest: DeclarativeManifest,
   types: Map<string, DeclarativeContentType>,
 ): PublicRoute[] {
   const routes: PublicRoute[] = [];
+  const pageRoutes: PublicRoute[] = []; // 列表第 2 頁起
   // 隱私硬需求:收件匣型別**永遠**不生成公開可讀路由。判定與過濾住在純模組
   // (dx/submission.ts),因為這是本功能最重要的正確性需求,必須能被測試直接斷言 ——
   // 而本檔經 views 拉進 next/navigation 等相依,在 workers pool 測試環境載不起來
@@ -277,11 +304,18 @@ function buildPublicRoutes(
     return `/${parts.join("/")}`;
   };
 
+  // 麵包屑用:同一個型別的列表頁(網址裡有參數的組不出來,不算)。
+  const listOf = (ct: DeclarativeContentType): DetailSeoRoute["list"] => {
+    const list = byType.find((r) => r.contentType === ct.name && r.view === "list" && !r.pattern.includes(":"));
+    return list ? { path: list.pattern, label: ct.label ?? ct.name } : null;
+  };
+
   for (const pr of byType) {
     const ct = types.get(pr.contentType);
     if (!ct) continue;
     const template = compilePattern(pr.pattern);
     const contentType = `${extId}.${ct.name}`; // 完整 type key(surface 鍵)
+    const pathOf = (params: Record<string, string>) => segmentsPath(templateSegments(template, params));
 
     if (pr.view === "list") {
       const detailBase = detailBaseFor(pr.contentType);
@@ -291,19 +325,59 @@ function buildPublicRoutes(
         surfaceIds.publicList(contentType),
         ListView,
       );
+      const surface = surfaceIds.publicList(contentType);
+      const overridden = overrideRegistry.has(extId, surface);
+      const renderList = async (params: Record<string, string>, page: number) => {
+        const basePath = pathOf(params);
+        return (
+          <>
+            {!overridden && page === 1 && <ListJsonLd contentType={ct} path={basePath} />}
+            <ExtThemeScope extId={extId} theme={theme}>
+              <List
+                extId={extId}
+                contentType={ct}
+                detailBase={detailBase}
+                layout={pr.layout} // §3.5 缺省 → table(view 內處理)
+                page={page}
+                perPage={await publicPageSize(extId, manifest.settings)}
+                basePath={basePath}
+              />
+            </ExtThemeScope>
+          </>
+        );
+      };
       routes.push({
         match: (segments) => matchSegments(template, segments),
-        component: () => (
-          <ExtThemeScope extId={extId} theme={theme}>
-            <List
-              extId={extId}
-              contentType={ct}
-              detailBase={detailBase}
-              layout={pr.layout} // §3.5 缺省 → table(view 內處理)
-            />
-          </ExtThemeScope>
-        ),
+        component: ({ params }) => renderList(params, 1),
+        metadata: (params) => typePageMetadata(ct, pathOf(params)),
       });
+      // 第 2 頁起。排在這個插件所有的路由後面,manifest 自己寫的網址先比對。
+      if (!overridden || overrideRegistry.handlesPages(extId, surface)) {
+        /** 這一頁有東西,而且第一頁現在還是由這個插件回答(站台換掉或藏起列表時,後面幾頁也沒有)。 */
+        const exists = async (params: Record<string, string>, page: number): Promise<boolean> => {
+          if (!(await ownsPublicPath(extId, templateSegments(template, params)))) return false;
+          const perPage = await publicPageSize(extId, manifest.settings);
+          return (await loadPublicList(contentType, page, perPage)).items.length > 0;
+        };
+        pageRoutes.push({
+          match: (segments) => {
+            const hit = matchListPage(template, segments);
+            return hit && { ...hit.params, [LIST_PAGE_PARAM]: String(hit.page) };
+          },
+          component: async ({ params }) => {
+            const page = Number(params[LIST_PAGE_PARAM]);
+            if (!(await exists(params, page))) {
+              const { notFound } = await import("next/navigation"); // 動態載入:這個檔在 workers 測試環境也要載得起來
+              notFound();
+            }
+            return renderList(params, page);
+          },
+          metadata: async (params) => {
+            const page = Number(params[LIST_PAGE_PARAM]);
+            return (await exists(params, page)) ? typePageMetadata(ct, pathOf(params), page) : {};
+          },
+        });
+      }
     } else if (pr.view === "form") {
       // 公開表單現在直接共用泛用 FormView,不再維護一個 public-only thin shell。
       // public:true 仍由 dispatch(/api/ext/...) 控制匿名 POST 權限。title / success
@@ -321,6 +395,7 @@ function buildPublicRoutes(
             stepped={stepped}
           />
         ),
+        metadata: (params) => typePageMetadata(ct, pathOf(params)),
       });
     } else {
       // §3.6:detail surface —— override(public:<type>:detail)或泛用 baseline。
@@ -329,21 +404,36 @@ function buildPublicRoutes(
         surfaceIds.publicDetail(contentType),
         DetailView,
       );
+      // 舊網址轉址用:這一條路由自己的前綴。`:slug` 不在最後一段的 pattern 組不出網址,就不轉。
+      const detailBase = /^(.*)\/:slug$/.exec(pr.pattern)?.[1];
+      const seo: DetailSeoRoute = {
+        extId,
+        contentType: ct,
+        list: listOf(ct),
+        ogTemplate: Boolean(manifest.og?.image?.template),
+      };
+      const overridden = overrideRegistry.has(extId, surfaceIds.publicDetail(contentType));
       routes.push({
+        detailOf: ct.name,
         match: (segments) => matchSegments(template, segments),
         component: ({ params }) => (
-          <ExtThemeScope extId={extId} theme={theme}>
-            <Detail
-              extId={extId}
-              contentType={ct}
-              slug={params.slug ?? ""}
-            />
-          </ExtThemeScope>
+          <>
+            {!overridden && <EntryJsonLd route={seo} slug={params.slug ?? ""} path={pathOf(params)} />}
+            <ExtThemeScope extId={extId} theme={theme}>
+              <Detail
+                extId={extId}
+                contentType={ct}
+                slug={params.slug ?? ""}
+                detailBase={detailBase !== undefined && !detailBase.includes(":") ? detailBase : undefined}
+              />
+            </ExtThemeScope>
+          </>
         ),
+        metadata: (params) => detailMetadata(seo, params.slug ?? "", pathOf(params)),
       });
     }
   }
-  return routes;
+  return [...routes, ...pageRoutes].map((route) => ({ ...route, siteTitle: true }));
 }
 
 // ---- api routes ----
@@ -409,12 +499,12 @@ export function interpretManifest(row: DeclarativeRow): ManifestInterpretation {
     json = JSON.parse(row.manifest);
   } catch {
     console.error(`[dx:interpret] ext=${row.id} manifest not valid JSON`);
-    return { status: "invalid" };
+    return { status: "invalid", error: "manifest is not valid JSON" };
   }
   const parsed = parseManifest(json);
   if (!parsed.ok || !parsed.manifest) {
     console.error(`[dx:interpret] ext=${row.id} invalid manifest: ${parsed.error}`);
-    return { status: "invalid" };
+    return { status: "invalid", error: parsed.error ?? "unknown error" };
   }
   const manifest = parsed.manifest;
   if (!isManifestCompatible(manifest)) {
@@ -449,6 +539,8 @@ export function interpretManifest(row: DeclarativeRow): ManifestInterpretation {
       dashboardCards: manifest.dashboardCards,
       // 1.57.0:後台預設風格直接透傳(設定 → 風格的選項;admin-theme.ts pluginAdminPresets)。
       appearances: manifest.appearances,
+      // 教 AI 助理怎麼做的事,直接透傳(agent-skills.ts)。
+      agentSkills: manifest.agentSkills,
       // B(docs/spec-declarative-notify-schedule.md):manifest.schedule[] → jobs,
       // 騎在 ext-jobs 引擎上(src/lib/jobs.ts 既有 reconcile/claim/執行,零引擎改動)。
       jobs: buildScheduleJobs(manifest.id, manifest, types),

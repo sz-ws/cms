@@ -1,8 +1,8 @@
-import { authErrorResponse } from "@/lib/auth";
+import { guardMutation } from "@/lib/api-guard";
 import { requireMediaAccess } from "@/lib/access-api";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { MEDIA_UPLOAD_MAX_BYTES, saveMediaUpload } from "@/lib/media-upload";
+import { fetchRemoteImage, ImageSourceError } from "@/lib/remote-image";
 import { createServices } from "@/ext/services";
 
 // C.5b §2: admin media upload. POST multipart/form-data { file } → stores via
@@ -13,24 +13,14 @@ import { createServices } from "@/ext/services";
 //
 // 1.60.0: the store step is lib/media-upload.ts#saveMediaUpload, shared with
 // the AI upload tool (core.media.upload) so both write identical files.
+//
+// The form can carry `url` instead of `file`: the site downloads that picture
+// (lib/remote-image.ts, same guards as the AI tool). The rich text editor sends it
+// for pictures inside a pasted web page or document.
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  let user;
-  try {
-    user = await requireMediaAccess("upload");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const user = await guardMutation(req, () => requireMediaAccess("upload"));
+  if (user instanceof Response) return user;
 
   // Phase E §4: rate limit by user.id, 30/min.
   if (
@@ -50,6 +40,9 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json({ error: "invalid_form" }, { status: 400 });
   }
 
+  const url = form.get("url");
+  if (typeof url === "string") return importFromUrl(url);
+
   const file = form.get("file");
   if (!(file instanceof File)) {
     return Response.json({ error: "no_file" }, { status: 400 });
@@ -66,4 +59,19 @@ export async function POST(req: Request): Promise<Response> {
   });
 
   return Response.json(saved, { status: 201 });
+}
+
+async function importFromUrl(url: string): Promise<Response> {
+  try {
+    const image = await fetchRemoteImage(url, { maxBytes: MEDIA_UPLOAD_MAX_BYTES });
+    const saved = await saveMediaUpload(await createServices("core"), {
+      filename: `image.${image.format.ext}`,
+      body: new Blob([image.bytes], { type: image.format.contentType }),
+      contentType: image.format.contentType,
+    });
+    return Response.json(saved, { status: 201 });
+  } catch (e) {
+    if (!(e instanceof ImageSourceError)) throw e;
+    return Response.json({ error: e.code }, { status: e.code === "too_large" ? 413 : 400 });
+  }
 }

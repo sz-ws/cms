@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useOptimistic, useState } from "react";
+import { startTransition, useEffect, useOptimistic, useRef, useState } from "react";
 import { AdminLink } from "@/components/admin/AdminLink";
 import { useRouter } from "next/navigation";
 import { Archive, CornerUpLeft, Inbox, MailOpen, Trash2 } from "lucide-react";
@@ -65,6 +65,10 @@ export interface InboxTableProps {
   total: number;
   /** server 端的「現在」;相對時間 SSR/CSR 一致的前提(同 RevisionHistory)。 */
   now: number;
+  /** 網址的 ?open=:一進來就打開的那一封。 */
+  openId?: string;
+  /** 要打開的那一封不在這一頁時,另外帶過來。 */
+  opened?: InboxRowDTO | null;
   /** 1.50.0:只能檢視這一頁的角色 —— 打開不標已讀,明細不給動作。 */
   readOnly?: boolean;
 }
@@ -87,6 +91,8 @@ export function InboxTable({
   perPage,
   total,
   now,
+  openId: requestedId,
+  opened = null,
   readOnly = false,
 }: InboxTableProps) {
   const t = useT();
@@ -100,9 +106,15 @@ export function InboxTable({
   // sheet 以 id 尋址,內容永遠取自 shownRows:樂觀變更馬上反映在 sheet 上。
   // InboxSheet 用 `row !== held` 留住最後一筆,靠的是 stableReducer 讓同一列在
   // transition 期間的每次 render 都是同一個物件(見 src/lib/optimistic.ts)。
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(requestedId ?? null);
+  // 已經在收件匣時又從搜尋點了另一封:網址換了、元件沒有重新掛載,跟著網址打開。
+  const [appliedId, setAppliedId] = useState(requestedId);
+  if (requestedId !== appliedId) {
+    setAppliedId(requestedId);
+    if (requestedId) setOpenId(requestedId);
+  }
   const open = openId
-    ? (shownRows.find((r) => r.id === openId) ?? null)
+    ? (shownRows.find((r) => r.id === openId) ?? (opened?.id === openId ? opened : null))
     : null;
   const [error, setError] = useState<string | null>(null);
 
@@ -154,6 +166,27 @@ export function InboxTable({
         method: "DELETE",
       }),
     );
+
+  // 從連結打開的那一封跟點開的一樣標成已讀;一封只做一次,之後「標記未讀」才留得住。
+  const markedRef = useRef<string | null>(null);
+  const unreadRequest =
+    !readOnly && requestedId && open?.id === requestedId && open.state === "unread" ? requestedId : null;
+  useEffect(() => {
+    if (!unreadRequest || markedRef.current === unreadRequest) return;
+    markedRef.current = unreadRequest;
+    patch(unreadRequest, { state: "read" }).catch(() => {});
+    // patch 每次 render 都是新的函式;要看的只有「哪一封」。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unreadRequest]);
+
+  /** 關掉:網址上的 ?open= 一起拿掉,重新整理才不會又打開。 */
+  const close = () => {
+    setOpenId(null);
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("open")) return;
+    url.searchParams.delete("open");
+    window.history.replaceState(null, "", url);
+  };
 
   const columns: CoreColumn<InboxRowDTO>[] = [
     ...listFields.map((f, i) => ({
@@ -267,11 +300,11 @@ export function InboxTable({
         now={now}
         error={error}
         readOnly={readOnly}
-        onClose={() => setOpenId(null)}
+        onClose={close}
         onPatch={patch}
         onRemove={(id) => {
           // 先關 sheet:列已經從列表拿掉了。失敗時列會回來,錯誤顯示在列表上方。
-          setOpenId(null);
+          close();
           return remove(id);
         }}
       />

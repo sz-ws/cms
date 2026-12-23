@@ -1,5 +1,5 @@
 // Command table entries for the day-to-day operations: rollback, domains,
-// secrets, CI and destroy. Part of the one table in commands.ts.
+// secrets, CI, backup and destroy. Part of the one table in commands.ts.
 
 import type { CommandSpec, FlagSpec } from "./spec.js";
 
@@ -120,6 +120,47 @@ export const OPERATIONS: readonly CommandSpec[] = [
     examples: ["cms ci init", "cms ci init --force"],
     exitCodes: [0, 1, 2],
     errorCodes: ["DEST_EXISTS"],
+    parser: "table",
+  },
+  {
+    name: "backup",
+    summary: "Save the site's database (plugin tables included) as an SQL file with a manifest of row counts and checksums",
+    notes: [
+      "The live database by default; --local reads the one `pnpm dev` uses. Only reads. Files in R2 and Worker secrets are not included.",
+      "Keep it private: it holds password hashes, customer data and orders. Files are 0600, in a gitignored folder. Sessions are left out unless --include-sessions.",
+      "Encrypted settings (API keys) need the original SECRETS_KEY, and passwords the original AUTH_PEPPER.",
+    ],
+    positionals: [],
+    flags: [
+      { name: "out", type: "string", valueName: "dir", summary: "folder to create (default: .cms/backups/<worker>-<time>)" },
+      { name: "local", type: "boolean", summary: "back up the local development database instead of the live one" },
+      { name: "include-sessions", type: "boolean", summary: "also save signed-in sessions" },
+    ],
+    mutates: "local",
+    examples: ["cms backup", "cms backup --out ../acme-backup --json", "cms backup --local"],
+    exitCodes: [0, 1, 2, 3, 5, 130],
+    errorCodes: [...SITE, ...CONNECT, "WRANGLER_FAILED", "DEPENDENCIES_MISSING", "DEST_EXISTS"],
+    parser: "table",
+  },
+  {
+    name: "restore",
+    summary: "Restore a backup into an empty database (local by default) and compare every table with the manifest",
+    notes: [
+      "A database that already has a table is refused (DATABASE_NOT_EMPTY); nothing is overwritten.",
+      "--remote restores into the live database named in wrangler.jsonc. Non-interactive runs then need --yes and --confirm <database-name>.",
+      "Encrypted settings (API keys) need the original SECRETS_KEY, and passwords the original AUTH_PEPPER.",
+    ],
+    positionals: [{ name: "dir", required: true, summary: "the folder cms backup wrote" }],
+    flags: [
+      { name: "remote", type: "boolean", summary: "restore into the live database instead of the local one" },
+      DRY_RUN,
+      YES,
+      { name: "confirm", type: "string", valueName: "database-name", summary: "the database name, typed out (needed with --remote --yes)" },
+    ],
+    mutates: "remote",
+    examples: ["cms restore .cms/backups/cms-acme-2026-11-14-12-00-00", "cms restore ../acme-backup --remote --dry-run", "cms restore ../acme-backup --remote --yes --confirm cms-acme-db --json"],
+    exitCodes: REMOTE_EXITS,
+    errorCodes: [...SITE, ...CONNECT, "WRANGLER_FAILED", "DEPENDENCIES_MISSING", "BACKUP_INVALID", "DATABASE_NOT_EMPTY", "RESTORE_FAILED", "RESTORE_MISMATCH", "CONFIRMATION_REQUIRED", "BAD_VALUE"],
     parser: "table",
   },
   {

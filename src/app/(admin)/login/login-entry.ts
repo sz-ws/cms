@@ -2,7 +2,8 @@
 // searchParams 決定的事,現在由瀏覽器讀網址決定;純函式,沒有任何 server 依賴。
 //
 // 決定的順序與 1.55.0 起的伺服器版本相同:
-//   1. 還沒有任何使用者 → /setup。
+//   1. 還沒有任何使用者 → /setup。除非就是 /setup 說「已經有人了」送回來的(?from=setup):那表示存起來的
+//      這一頁是首次設定之前的(快取沒更新到,或備份還原到全新的站),再轉過去會無止盡地來回,誰都登入不了。
 //   2. 網站有自己的登入頁(插件宣告 signInPage)且不是 ?form=1 → 轉過去,帶著 next 與錯誤碼
 //      (錯誤碼改名 login_error)。已經登入的人由那一頁處理。
 //   3. 瀏覽器帶著登入提示(signed-in-hint.ts)→ 交給 /api/auth/continue:伺服器驗 session、驗 next、
@@ -33,8 +34,8 @@ function withQuery(path: string, params: URLSearchParams): string {
 }
 
 export function decideLoginEntry(input: LoginEntryInput): LoginEntryDecision {
-  if (input.needsSetup) return { kind: "go", href: "/setup" };
   const sp = new URLSearchParams(input.search);
+  if (input.needsSetup && sp.get("from") !== "setup") return { kind: "go", href: "/setup" };
   const next = sp.get("next") ?? undefined;
   const oauthError = sp.get("error") ?? undefined;
   const formOnly = sp.get("form") === "1";

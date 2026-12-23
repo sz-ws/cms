@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { stableReducer } from "@/lib/optimistic";
 import { useT } from "@/lib/i18n/I18nProvider";
 import type { ExtensionRuntimeIssue } from "@/ext/loader";
+import type { WebhookTarget } from "@/ext/dx/webhook-targets";
 import {
   applyExtensionsAction,
   type ExtensionsAction,
@@ -43,6 +44,8 @@ export interface ExtensionRow {
    * 1.51.0:compiled = 前台已編進網站,script 不會輸出,也不用核准。
    */
   scripts?: "running" | "stopped" | "compiled" | null;
+  /** 宣告式插件會把站上的什麼送到哪些伺服器(manifest.on);不送就是空的。 */
+  webhooks?: WebhookTarget[];
   /** 1.50.0:需要、但沒裝(missing / different)或停用(disabled)的插件;都齊了 = 不給。 */
   needs?: { id: string; name: string; state: "missing" | "disabled" | "different" }[];
   /** 1.74.0:代理商那一層或站台自己那一層(Extension.layer)—— 網站本身的一部分,不能啟用、停用或移除。 */

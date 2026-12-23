@@ -1915,4 +1915,80 @@
 // instrumentation-client.ts sets zod's `jitless` in the browser before any schema is built, so zod no longer probes
 // `new Function("")`, which both public policies reported on every visit. Server code is unchanged (on Workers zod
 // skips the probe already). No API change.
-export const CORE_API_VERSION = "2.1.0";
+// 2.3.0 (2.2.0 is taken by the admin dashboard slot): plugins can teach the assistant, and the assistant can build.
+// `agentSkills` on compiled plugins and declarative manifests (a manifest that uses it needs coreApi "^2.3.0"): up to 8
+// `{ id, title, when, instructions }`, loaded with `core.skills.load`. `registerAgentSkills` is for code that accompanies
+// a declarative plugin. `AgentTool.risk` ("draft" | "live" | "sensitive", unset = sensitive) and `AgentTool.panelOnly`
+// (never offered to an outside AI connection). `settings[].agentEditable` lets the assistant propose a change to a
+// setting that is not secret (compiled plugins only; declarative manifests refuse it). New tools: `core.tools.find`, `core.section.get/draft/install/update`,
+// `core.settings.update`. Sections made on the site are stored with source `site`; replacing one from a registry needs
+// `confirmSource`. `ContentProvider.update` takes optional `{ expectedUpdatedAt }` and throws `ContentConflictError` when the
+// entry changed since. Content PUT accepts `x-entry-version`: 409 `edit_conflict` with the current entry, 400
+// `invalid_version`; without it, as before. Admin layouts receive `initialUpdatedAt`, `viewerId` and `editing`;
+// `useEntryEditing` provides the conflict dialog, the recovery copy and the leave warning.
+// `AgentTool` gains optional `subject(ctx, args)` (title and current versions; an approval for an older version is
+// refused), `split(args)` (one call into separately approved changes) and `moreHint` (added to cut-off notices). A
+// result's `adminUrl` becomes a link on the card. `/api/admin/agent/execute` takes `{ changeSetId, approve, reject }`,
+// never a tool name or arguments (migration 0029).
+// `AgentTool.label` (a read tool's name for people); `subject` may return `summary` and `entry`; preview lines accept
+// `label` and `{ change: "more", count }`, and hold up to 2,000 characters (migration 0033).
+// `ContentProvider.getMany?(type, ids)` (optional) reads many entries in one call; providers without it are read one by
+// one, as before.
+// `ContentProvider.delete` moves an entry to the trash, restorable for 30 days; pass `{ permanent: true }` to delete for
+// good. New optional `restore(type, id)`. `content:deleted` fires as before; a restore fires `content:created`.
+// `filter.status` also accepts `scheduled`, `unscheduled` and comma lists; `draft` still includes scheduled drafts.
+// Custom editor layouts can show `PublishCheck` (migration 0031).
+// Declarative public pages get their own title, description, canonical, share card and JSON-LD, and lists get
+// `<list>/page/<N>`. New: `PublicRoute.detailOf` and `siteTitle`; `overrideRegistry.register(…, { pages: true })`;
+// ListView `page`/`perPage`/`basePath`; `renderRichtext(value, { origins, dims })` (the second argument is an options
+// object); `<EntryJsonLd>`. Share images need a published entry and a public detail route.
+// commerce-kit: `<OrderDesk>`, `<OrderPacking>`, `countOrders`, `listOrders` `provider`/`offset`, `cartLink`/`parseCartLink`
+// with `createCartItemsHandler`, and `transitionOrder` `promoTable` (a cancelled order gives its promo use back).
+// Payments that do not match their order: hook `payment:repeated`, `payment:succeeded` carries `tradeNo`,
+// `CommerceOrder.paymentIssue`, `reconcilePayment`, `sweepPayments`, `listPaymentIssues`, `countPaymentIssues`,
+// `resolvePaymentIssue`, `createPaymentIssueHandler`. A plugin with its own order table needs the column; the built-in
+// shop adds it in its migration 0008.
+// Additive: plugins on "^2.0.0" load unchanged.
+// Unversioned (2026-12-23): POST /api/registry/install answers 409 `content_changes_review_required` (or
+// `content_changes_changed`) with `changes` and `hash` when an update or a rollback affects existing entries; send the
+// hash back as `approveContentChanges`. `ExtensionRuntimeIssue` gains `manifest-invalid` with `error`. A rollback works
+// when the installed manifest cannot be read.
+// Unversioned (2026-12-23): assistant and AI connections read and write rich text as Markdown (`format: "json"` returns
+// the stored document); lists take `filters` and a cursor; `core.content.update_many` changes up to 25 entries; writes
+// return a short result with `warnings` and `revisionId` instead of the entry; new `core.site.worklist`,
+// `core.media.set_alt`, `core.translation.*` (migration 0030). Public pages use the library's alt text where the content
+// has none. Publishing by hand, or taking down without a new `publishAt`, clears the schedule. Content API: a malformed
+// `sort` answers 400 `invalid_sort`, an undeclared field is ignored.
+// Unversioned (2026-12-23): version history knows who wrote a version (person, assistant, or one AI connection; migration
+// 0028); an agent's write is never merged into a person's version. Restoring brings back content and slug, never the
+// published state or the schedule; `?onlyIfLatest=` undoes one write. An address an entry was published under forwards
+// (307) to its present one; overrides call `forwardOrNotFound()` instead of `notFound()`.
+// Unversioned (2026-12-23): visitors no longer download the admin's editor and tables. A client site whose
+// extensions/registry.ts still has `import "./blog/layout"` should drop that line, or it keeps part of the old weight.
+// Migration 0032 adds the publish-check and (type, slug) indexes and `search_index_rows`. The Worker drops the query
+// string of every stored page before rendering (keeping it on redirects), so no visitor's link ends up in a page that
+// everyone gets.
+// Unversioned (2026-12-23): far fewer D1 rows read. robots.txt, the feed and the sitemap are cached apart
+// (`getSeoSettings`, `getFeedSnapshot`, `getSitemapSnapshot`; `getSeoSnapshot` is unchanged). List totals and the
+// per-request settings stamp are only counted again after a write. Code that deletes `contents` rows itself calls
+// `totalsChanged(type)`; code that deletes `settings` rows runs `SETTINGS_REMOVED_SQL`; without that, others see the
+// change within 5 minutes and 1 minute. Migration 0034 adds four indexes.
+// Unversioned (2026-12-23): checkout accepts an optional `expectedTotal` (409 `total_changed` with `lines` and `amounts`)
+// and requires a listed region when the chosen shipping method has region rules (422 `invalid_region`). Confirming a
+// transfer uses the order's own manual provider. `listOrders({ provider })` and `CommerceOrdersTable.transferProvider`
+// accept several ids; `CommerceOrdersTable` accepts `emptyText`.
+// Unversioned (2026-12-23): `ContentQuery.total: false` skips counting the matches; `total` is then the number of items
+// returned. Left out, nothing changes. Migration 0035 adds two indexes.
+// Unversioned (2026-12-23): `ContentProvider.update` without `expectedUpdatedAt` applies its fields to the newest copy
+// of the entry; it throws `ContentConflictError` only when it loses to other writers ten times in a row.
+// Unversioned (2026-12-23): a visitor's message opens at `<list>?open=<id>` (`entryHref`; `DeclarativeTypeInfo.submission`).
+// New setting text `format: "origin"`. `POST /api/setup` accepts an optional `locale`. `displayValue` takes an optional
+// locale. `guardAdminPage()`: an admin-only page answers 404 to everyone else instead of an error page.
+// Unversioned (2026-12-23): the `tool_done` event of /api/admin/agent/chat carries `log`, the same entry `outcome.toolCalls` gets.
+// Unversioned (2026-12-23): `putFile` removes the place, time and device from photos and videos (nothing is re-encoded);
+// `StoredFile.location` says whether a file was checked. POST /api/registry/install answers 409
+// `webhooks_review_required` (or `webhooks_changed`) with `webhooks` and `hash` when a manifest would send site data to
+// a new address; send the hash back as `approveWebhooks`. `AgentTool.privateText`: the activity log keeps no words from
+// that tool. The log keeps ids and counts, not results, and is deleted after 90 days (migration 0037). A failed query's
+// error no longer carries its values.
+export const CORE_API_VERSION = "2.3.0";

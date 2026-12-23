@@ -1,4 +1,4 @@
-import { requireAuth } from "@/lib/auth";
+import { guardAdminPage } from "@/lib/access-guards";
 import { db } from "@/lib/db";
 import {
   extensions as extTable,
@@ -8,6 +8,7 @@ import {
 import { getExtRuntime } from "@/ext/loader";
 import { pendingCodeUpgrades } from "@/ext/manager";
 import { parseManifest } from "@/ext/dx/manifest";
+import { webhookTargets } from "@/ext/dx/webhook-targets";
 import { installedScriptsState } from "@/ext/dx/scripts-compiled";
 import { getLocale, getMessages } from "@/lib/i18n/server";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
@@ -24,11 +25,11 @@ export const dynamic = "force-dynamic";
 
 // 05 §2 / core-v2 §3.3:列出 code registry(rt.all)+ declarative_extensions 列。
 // 每列 name/version/description/狀態 Badge + Enable/Disable(declarative 標「Declarative」badge)。
-// Phase E §5: requireAuth("admin") mirrors admin/media/page.tsx — installing/
+// Phase E §5: guardAdminPage() mirrors admin/media/page.tsx — installing/
 // enabling/disabling extensions is admin-only, not just any authenticated
 // (editor) session.
 export default async function ExtensionsPage() {
-  await requireAuth("admin");
+  await guardAdminPage();
 
   const locale = await getLocale();
   const m = getMessages(locale);
@@ -86,6 +87,7 @@ export default async function ExtensionsPage() {
         issue: r.enabled === 1 ? (rt.unavailableById.get(r.id) ?? null) : null,
         // 1.48.0 執行中 / 已停用;1.51.0 起多一個「已編進網站」。
         scripts: await installedScriptsState(r.id, dm, r.scriptsApproval),
+        webhooks: webhookTargets(dm),
         needs: needsOf("declarative", r.id),
         previousVersion: previousById.get(r.id) ?? null,
       };

@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { DateTimeText } from "@/components/DateTimeProvider";
 import { MoneyText } from "@/components/CurrencyProvider";
+import { PILL, PILL_AMBER, PILL_GREEN, PILL_NEUTRAL, PILL_RED } from "./pills";
 
 // payment-kit:金流 extension adminPage 的共用積木(server 端)。
 // 樣式常數鏡射 extensions/cron/admin-page.tsx 的 Paper & Ink 慣例 —— 各金流
@@ -10,15 +11,7 @@ import { MoneyText } from "@/components/CurrencyProvider";
 export const CARD =
   "rounded-[14px] bg-white px-6 py-5 shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_1px_2px_-1px_rgba(0,0,0,0.06),0_2px_4px_0_rgba(0,0,0,0.04)]";
 
-export const PILL =
-  "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium";
-export const PILL_GREEN =
-  "bg-[rgba(16,145,90,0.10)] text-[rgb(18,124,88)] shadow-[inset_0_0_0_1px_rgba(16,145,90,0.16)]";
-export const PILL_AMBER =
-  "bg-amber-500/10 text-amber-700 shadow-[inset_0_0_0_1px_rgba(217,119,6,0.18)]";
-export const PILL_RED =
-  "bg-red-600/10 text-red-700 shadow-[inset_0_0_0_1px_rgba(220,38,38,0.16)]";
-export const PILL_NEUTRAL = "bg-black/[0.04] text-black/55";
+export { PILL, PILL_AMBER, PILL_GREEN, PILL_NEUTRAL, PILL_RED };
 
 export interface PaymentOrderRow {
   order_no: string;

@@ -102,7 +102,8 @@ export async function stampNewSubmission(
  */
 export async function listSubmissions(
   type: string,
-  opts: { state?: SubmissionState; page?: number; perPage?: number } = {},
+  /** `total: false`:呼叫端已經有各狀態的筆數(submissionCounts),不再數一次;回傳的 total 是這一頁的筆數。 */
+  opts: { state?: SubmissionState; page?: number; perPage?: number; total?: boolean } = {},
 ): Promise<{ items: SubmissionRow[]; total: number }> {
   const perPage = Math.min(Math.max(1, Math.floor(opts.perPage ?? 25)), PER_PAGE_CAP);
   const page = Math.max(1, Math.floor(opts.page ?? 1));
@@ -128,11 +129,14 @@ export async function listSubmissions(
     .limit(perPage)
     .offset((page - 1) * perPage);
 
-  const countRows = await db()
-    .select({ n: count() })
-    .from(contents)
-    .leftJoin(contentSubmissions, eq(contentSubmissions.contentId, contents.id))
-    .where(where);
+  const countRows =
+    opts.total === false
+      ? [{ n: rows.length }]
+      : await db()
+          .select({ n: count() })
+          .from(contents)
+          .leftJoin(contentSubmissions, eq(contentSubmissions.contentId, contents.id))
+          .where(where);
 
   return {
     items: rows.map((row) => ({
@@ -143,6 +147,30 @@ export async function listSubmissions(
       data: parseData(row.data),
     })),
     total: countRows[0]?.n ?? 0,
+  };
+}
+
+/** 一封訊息(收件匣的 ?open=:要打開的那一封可能不在目前這一頁)。不是這個 type 的回 null。 */
+export async function getSubmission(type: string, id: string): Promise<SubmissionRow | null> {
+  const [row] = await db()
+    .select({
+      id: contents.id,
+      createdAt: contents.createdAt,
+      data: contents.data,
+      state: contentSubmissions.state,
+      repliedAt: contentSubmissions.repliedAt,
+    })
+    .from(contents)
+    .leftJoin(contentSubmissions, eq(contentSubmissions.contentId, contents.id))
+    .where(and(eq(contents.id, id), eq(contents.type, type)))
+    .limit(1);
+  if (!row) return null;
+  return {
+    id: row.id,
+    state: row.state ?? DEFAULT_SUBMISSION_STATE,
+    repliedAt: row.repliedAt ?? null,
+    createdAt: row.createdAt,
+    data: parseData(row.data),
   };
 }
 
@@ -255,7 +283,7 @@ export async function setSubmissionReplied(
 
 /**
  * 刪除某列的收件紀錄。migration 已宣告 ON DELETE CASCADE,但 **D1 是否開啟 FK
- * enforcement 不在本層的掌控內**(src/lib/revisions.ts 的 deleteRevisionsFor 為了
+ * enforcement 不在本層的掌控內**(src/lib/content-trash.ts 的 REMOVE_ENTRY 為了
  * 同一個理由也明確再刪一次),故內容刪除路徑會再明確刪一次。best-effort:失敗只記錄
  * —— 殘留的孤兒列讀不到也不會外洩(所有讀取都從 contents LEFT JOIN 過來),
  * 只是佔一點空間,絕不值得讓刪除本身失敗。

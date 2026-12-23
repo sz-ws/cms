@@ -1,18 +1,22 @@
 import { nanoid } from "nanoid";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { contents } from "@/lib/schema";
 import type {
+  ContentDeleteOptions,
   ContentEntry,
   ContentFieldDef,
   ContentProvider,
   ContentQuery,
+  ContentRestoreResult,
   ContentTypeDef,
+  ContentUpdateOptions,
 } from "../capabilities";
 import type { HookBus } from "../hooks";
 import { isTiptapDoc, isValidRichtextDoc, normalizeRichtextImages, stringToDoc } from "./fields/richtext-schema";
 import { GALLERY_MAX, isMediaKey } from "./media-key";
+import { rowsWithTotal, totalsChanged } from "./content-totals";
 import { slugify } from "./slug";
 import { declareVisitorFacing, wrote } from "@/lib/visitor-facing";
 import { indexContentEntry, removeContentIndex } from "@/lib/search";
@@ -20,11 +24,8 @@ import {
   DEFAULT_CONTENT_LOCALE,
   getDefaultContentLocale,
 } from "@/lib/settings";
-import {
-  captureRevision,
-  deleteRevisionsFor,
-  revisionKeep,
-} from "@/lib/revisions";
+import { captureRevision, revisionKeep } from "@/lib/revisions";
+import { deleteForGood, getTrashed, moveOutOfTrash, moveToTrash } from "@/lib/content-trash";
 
 // core-v2 §2.4:default ContentProvider("core")over the `contents` table。
 //
@@ -41,6 +42,7 @@ import {
 
 const PER_PAGE_CAP = 100;
 const SLUG_UNIQUE_MAX = 50; // 唯一化嘗試上限(禁止無界迴圈)。
+const GET_MANY_CHUNK = 90; // 加上 type 仍在 D1 一句 100 個綁定值之內。
 
 // Phase E §3: DoS caps. repeater/blocks arrays were previously unbounded
 // whenever a manifest omitted `max` (and a manifest-declared `max` was
@@ -120,6 +122,14 @@ export class ContentValidationError extends Error {
     super(message);
     this.name = "ContentValidationError";
     this.fields = { ...fields };
+  }
+}
+
+/** update() 帶了 expectedUpdatedAt,而那一筆已經被改過;什麼都沒寫。CRUD route 轉為 409。 */
+export class ContentConflictError extends Error {
+  constructor(type: string, id: string) {
+    super(`entry "${id}" in "${type}" changed since it was loaded`);
+    this.name = "ContentConflictError";
   }
 }
 
@@ -449,6 +459,24 @@ export async function getContentPublishAt(id: string): Promise<number | null> {
   return rows[0]?.publishAt ?? null;
 }
 
+/** 這幾筆裡排了發佈時間的:id → 時間(列表的「已排程」用)。已發佈的沒有排程。 */
+export async function getPublishTimes(ids: readonly string[]): Promise<Map<string, number>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db()
+    .select({ id: contents.id, publishAt: contents.publishAt })
+    .from(contents)
+    .where(and(sql`${contents.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`, isNotNull(contents.publishAt)));
+  return new Map(rows.flatMap((row) => (row.publishAt === null ? [] : [[row.id, row.publishAt]])));
+}
+
+/** filter.status 的一個值 → 條件(收得下哪些值見 ./entry-state.ts 的 STATUS_FILTERS)。 */
+function statusCondition(value: string): SQL | undefined {
+  if (value.includes(",")) return or(...value.split(",").map(statusCondition));
+  if (value === "scheduled") return and(eq(contents.status, "draft"), isNotNull(contents.publishAt));
+  if (value === "unscheduled") return and(eq(contents.status, "draft"), isNull(contents.publishAt));
+  return eq(contents.status, value);
+}
+
 // ---- row <-> entry ----
 
 interface ContentRow {
@@ -501,6 +529,25 @@ function rowToEntry(row: ContentRow): ContentEntry {
 
 // ---- provider 實作 ----
 
+/** 這份 data 的網址代稱(還沒看有沒有撞名);沒有來源是 null。 */
+export function derivedSlug(def: ContentTypeDef | undefined, data: Record<string, unknown>): string | null {
+  // 明確 slug 欄位優先,其次 slugField 指定的來源欄位。手打的 slug 與標題走同一支
+  // slugify(./slug.ts,client 的 SlugField 也用它),所以存下來的就是表單上預覽的那個;
+  // 明確給了但正規化後是空的(純標點 / 純 emoji)→ "",不退回標題 —— 沿用既有契約。
+  const explicit = data["slug"];
+  if (typeof explicit === "string" && explicit.length > 0)
+    return slugify(explicit);
+  const src = def?.slugField;
+  if (src) {
+    const v = data[src];
+    if (typeof v === "string" && v.length > 0) return slugify(v);
+  }
+  return null;
+}
+
+/** 沒給版本的更新最多重做幾次(同一筆同時有這麼多人在寫才會用完)。 */
+const UPDATE_TRIES = 10;
+
 export class CoreContentProvider implements ContentProvider {
   // type def 快取:僅供 validation 用(ensureType 無 DDL 副作用)。
   private readonly typeDefs = new Map<string, ContentTypeDef>();
@@ -515,13 +562,14 @@ export class CoreContentProvider implements ContentProvider {
   // 索引失敗(如 migration 尚未套用、content_fts 不存在)絕不連累主要內容寫入 ——
   // 索引只是次級結構,失去一次同步可由 reindexAll/惰性 backfill 補回。故此處吞掉
   // 例外(不 throw),但主寫入的成功與否完全由上游的 insert/update/delete 決定。
-  private async index(entry: ContentEntry): Promise<void> {
+  private async index(entry: ContentEntry, isNew = false): Promise<void> {
     try {
       await indexContentEntry(
         entry.id,
         entry.type,
         entry.locale ?? DEFAULT_CONTENT_LOCALE,
         entry.data,
+        { isNew },
       );
     } catch {
       // 見上方註解:FTS 為 best-effort,不阻斷寫入。
@@ -566,52 +614,35 @@ export class CoreContentProvider implements ContentProvider {
     excludeId?: string,
   ): Promise<string> {
     const safeBase = base.length > 0 ? base : type.split(".").pop() ?? "item";
-    if (!(await this.slugTaken(type, locale, safeBase, excludeId)))
-      return safeBase;
-    for (let n = 2; n <= SLUG_UNIQUE_MAX; n++) {
-      const candidate = `${safeBase}-${n}`;
-      if (!(await this.slugTaken(type, locale, candidate, excludeId)))
-        return candidate;
-    }
-    return `${safeBase}-${nanoid(6)}`;
+    if ((await this.slugsTaken(type, locale, [safeBase], excludeId)).size === 0) return safeBase;
+    // 撞名才問其餘的,一次問完:同名的第 10 篇以前要問 10 次。
+    const candidates = Array.from({ length: SLUG_UNIQUE_MAX - 1 }, (_, i) => `${safeBase}-${i + 2}`);
+    const taken = await this.slugsTaken(type, locale, candidates, excludeId);
+    return candidates.find((slug) => !taken.has(slug)) ?? `${safeBase}-${nanoid(6)}`;
   }
 
-  private async slugTaken(
+  /** 這些 slug 裡已經被別的項目用掉的。筆數上限 SLUG_UNIQUE_MAX,在 D1 一句 100 個綁定值之內。 */
+  private async slugsTaken(
     type: string,
     locale: string,
-    slug: string,
+    slugs: readonly string[],
     excludeId?: string,
-  ): Promise<boolean> {
+  ): Promise<Set<string>> {
     const rows = await this.conn()
-      .select({ id: contents.id })
+      .select({ id: contents.id, slug: contents.slug })
       .from(contents)
       .where(
         and(
           eq(contents.type, type),
           eq(contents.locale, locale),
-          eq(contents.slug, slug),
+          inArray(contents.slug, [...slugs]),
         ),
-      )
-      .limit(2);
-    return rows.some((r) => r.id !== excludeId);
+      );
+    return new Set(rows.flatMap((r) => (r.id !== excludeId && r.slug ? [r.slug] : [])));
   }
 
-  private deriveSlug(
-    def: ContentTypeDef | undefined,
-    data: Record<string, unknown>,
-  ): string | null {
-    // 明確 slug 欄位優先,其次 slugField 指定的來源欄位。手打的 slug 與標題走同一支
-    // slugify(./slug.ts,client 的 SlugField 也用它),所以存下來的就是表單上預覽的那個;
-    // 明確給了但正規化後是空的(純標點 / 純 emoji)→ "",不退回標題 —— 沿用既有契約。
-    const explicit = data["slug"];
-    if (typeof explicit === "string" && explicit.length > 0)
-      return slugify(explicit);
-    const src = def?.slugField;
-    if (src) {
-      const v = data[src];
-      if (typeof v === "string" && v.length > 0) return slugify(v);
-    }
-    return null;
+  private deriveSlug(def: ContentTypeDef | undefined, data: Record<string, unknown>): string | null {
+    return derivedSlug(def, data);
   }
 
   async create(
@@ -657,7 +688,8 @@ export class CoreContentProvider implements ContentProvider {
       translationGroup,
       slug,
       status,
-      publishAt: publishAtRaw ?? null,
+      // 已發佈就沒有排程可言(同 update)。
+      publishAt: status === "published" ? null : (publishAtRaw ?? null),
       data: JSON.stringify(validated),
       createdAt: now,
       updatedAt: now,
@@ -666,7 +698,7 @@ export class CoreContentProvider implements ContentProvider {
 
     const entry = rowToEntry(row);
     // FTS 全文索引(best-effort,見 index()):draft/published 皆索引。
-    await this.index(entry);
+    await this.index(entry, true);
     // 版本歷史:create 一定留一筆「初始狀態」,而且永不被後續 update 合併覆寫
     // (見 src/lib/revisions.ts 的合併規則),所以「回到最初」永遠做得到。
     // 與 index() 同為 best-effort,內部已吞掉例外,絕不連累這次寫入。
@@ -698,6 +730,23 @@ export class CoreContentProvider implements ContentProvider {
     return rows[0] ? rowToEntry(rows[0]) : null;
   }
 
+  /** 一次拿多筆;順序不保證,查無的 id 不在結果裡。D1 一句最多 100 個綁定值,所以分批。 */
+  async getMany(type: string, ids: readonly string[]): Promise<ContentEntry[]> {
+    const unique = [...new Set(ids)];
+    const chunks: string[][] = [];
+    for (let i = 0; i < unique.length; i += GET_MANY_CHUNK) chunks.push(unique.slice(i, i + GET_MANY_CHUNK));
+    const found = await Promise.all(
+      chunks.map((chunk) =>
+        this.conn()
+          .select()
+          .from(contents)
+          // `+type`:用 id 找,type 只拿來核對。不加的話 SQLite 會挑 type 開頭的索引,把整個類型讀完。
+          .where(and(sql`+${contents.type} = ${type}`, inArray(contents.id, chunk))),
+      ),
+    );
+    return found.flat().map(rowToEntry);
+  }
+
   /**
    * slug 查單筆。`locale` 省略 = 不限語言(維持 migrations/0011 之前的行為,讓既有
    * 兩參數呼叫端不變);帶了就精準限定該語言的那一列。
@@ -726,10 +775,31 @@ export class CoreContentProvider implements ContentProvider {
     type: string,
     id: string,
     data: Record<string, unknown>,
+    options: ContentUpdateOptions = {},
   ): Promise<ContentEntry> {
+    // 沒給版本的寫入(列表的批次發佈、API、插件)是「改這幾個欄位」:讀完到寫入之間別人存了,就用
+    // 新的內容重做一次,兩邊的改動都留著。每一輪至少有一個人寫成功,所以重試有盡頭。
+    for (let tries = 0; tries < UPDATE_TRIES; tries++) {
+      const entry = await this.tryUpdate(type, id, data, options.expectedUpdatedAt);
+      if (entry) return entry;
+      if (options.expectedUpdatedAt !== undefined) break;
+    }
+    throw new ContentConflictError(type, id);
+  }
+
+  /** 一次更新。null = 讀完到寫入之間這一筆變了(或不在了),什麼都沒寫。 */
+  private async tryUpdate(
+    type: string,
+    id: string,
+    data: Record<string, unknown>,
+    expected: number | undefined,
+  ): Promise<ContentEntry | null> {
     const existing = await this.get(type, id);
     if (!existing) {
       throw new ContentValidationError(`entry "${id}" not found in "${type}"`);
+    }
+    if (expected !== undefined && expected !== existing.updatedAt) {
+      throw new ContentConflictError(type, id);
     }
     const def = this.defOf(type);
     // Phase E §11: same fail-loud contract as create() above.
@@ -752,7 +822,8 @@ export class CoreContentProvider implements ContentProvider {
     // merge:保留既有 data,套用送入的欄位(§2.4 unknown key 保留)。
     const merged = withoutRowKeys({ ...existing.data, ...data });
     const validated = validateData(def, merged);
-    const now = Date.now();
+    // updatedAt 同時是版本號(expectedUpdatedAt):同一毫秒的兩次寫入也要不一樣。
+    const now = Math.max(Date.now(), existing.updatedAt + 1);
 
     const locale = existing.locale ?? DEFAULT_CONTENT_LOCALE;
     const rawSlug = this.deriveSlug(def, merged);
@@ -776,6 +847,13 @@ export class CoreContentProvider implements ContentProvider {
           ? "draft"
           : existing.status;
 
+    // 手動發佈就清掉排程,不管 body 有沒有帶(列表的批次列只送 status);下架時沒說新的排程
+    // 也清 —— 以前留在已發佈那一列上的舊排程,會讓剛下架的文章時間一到又自己上線。
+    const publishAtNext =
+      status === "published" || (existing.status === "published" && publishAtRaw === undefined)
+        ? null
+        : publishAtRaw;
+
     const setValues: {
       slug: string | null;
       status: string;
@@ -788,22 +866,31 @@ export class CoreContentProvider implements ContentProvider {
       data: JSON.stringify(validated),
       updatedAt: now,
     };
-    // 未帶 publishAt key → 不動 column(保留既有排程 / NULL)。
-    if (publishAtRaw !== undefined) setValues.publishAt = publishAtRaw;
+    // 未帶 publishAt key 的草稿 → 不動 column(保留既有排程 / NULL)。
+    if (publishAtNext !== undefined) setValues.publishAt = publishAtNext;
 
     // 版本快照要記「這次寫入之後」的完整 row 狀態,但 publishAt 是 row 欄位、不在
     // ContentEntry 上;本次未帶該 key 時得先把既有值讀出來才知道快照該存什麼。
     // 只有在版本歷史啟用時才多這一次讀取(keep=0 → 完全不查)。
     const keep = await revisionKeep();
-    let effectivePublishAt: number | null = publishAtRaw ?? null;
-    if (keep > 0 && publishAtRaw === undefined) {
+    let effectivePublishAt: number | null = publishAtNext ?? null;
+    if (keep > 0 && publishAtNext === undefined) {
       effectivePublishAt = await getContentPublishAt(id);
     }
 
-    await this.conn()
+    // 版本比對也寫進 WHERE:上面讀完到這裡之間別人存了,這一句就一列都不動。
+    const written = await this.conn()
       .update(contents)
       .set(setValues)
-      .where(and(eq(contents.type, type), eq(contents.id, id)));
+      .where(
+        and(
+          eq(contents.type, type),
+          eq(contents.id, id),
+          eq(contents.updatedAt, existing.updatedAt),
+        ),
+      )
+      .returning({ id: contents.id });
+    if (written.length === 0) return null;
 
     const entry: ContentEntry = {
       ...existing,
@@ -824,6 +911,7 @@ export class CoreContentProvider implements ContentProvider {
       publishAt: effectivePublishAt,
       data: entry.data,
       reason: "update",
+      before: existing,
     });
     await this.hooks.doAction("content:updated", {
       type,
@@ -835,18 +923,16 @@ export class CoreContentProvider implements ContentProvider {
     return entry;
   }
 
-  async delete(type: string, id: string): Promise<void> {
-    const existing = await this.get(type, id);
-    await this.conn()
-      .delete(contents)
-      .where(and(eq(contents.type, type), eq(contents.id, id)));
-    // FTS 全文索引移除(best-effort,見 unindex())。
+  /**
+   * 刪除:整列連同版本紀錄搬到垃圾桶(src/lib/content-trash.ts),不留在 contents,所以每一條讀取
+   * 路徑都不必知道有垃圾桶。`permanent` 直接刪。搬不成就丟錯、什麼都不動。
+   */
+  async delete(type: string, id: string, options: ContentDeleteOptions = {}): Promise<void> {
+    // 用「刪掉的那一刻」的樣子,不是先讀的:中間剛好排程發佈了,公開頁一樣要重算。
+    const existing = await (options.permanent ? deleteForGood(type, id) : moveToTrash(type, id));
+    // FTS 全文索引移除(best-effort,見 unindex();搜尋本來就 JOIN contents,漏刪也查不出來)。
     await this.unindex(id);
-    // 版本歷史一併清除。migration 已宣告 ON DELETE CASCADE,但 D1 是否開啟 FK
-    // enforcement 不在本層的掌控內,故明確再刪一次(best-effort,內部吞例外)。
-    // 註:因此「還原已刪除的整筆內容」不在此功能範圍內 —— 那要另外處理 id/slug
-    // 與現存列的衝突,屬於獨立的一件事。
-    await deleteRevisionsFor(id);
+    await totalsChanged(type);
     await this.hooks.doAction("content:deleted", {
       type,
       id,
@@ -854,6 +940,37 @@ export class CoreContentProvider implements ContentProvider {
     });
     // 2.0:刪的是已發佈的內容才讓存起來的公開頁重算(見 contentWritten)。
     contentWritten(type, existing?.status, null);
+  }
+
+  /**
+   * 從垃圾桶還原:內容、版本紀錄、slug 都回來,一律是沒有排程的草稿。刪除之後別人用了同一個
+   * slug → 換一個;同一組翻譯裡這個語言已經有新的一筆 → 自己成為一組。不需要 ensureType:內容在
+   * 寫入時驗過,欄位定義後來變嚴也不該擋住還原(同 revision-restore)。
+   */
+  async restore(type: string, id: string): Promise<ContentRestoreResult | null> {
+    const trashed = await getTrashed(type, id);
+    if (!trashed) return null;
+    const { locale, data } = trashed;
+    const slug = trashed.slug ? await this.uniqueSlug(type, locale, trashed.slug, id) : trashed.slug;
+    const now = Date.now();
+    const place = { slug, translationGroup: await this.freeGroup(trashed.translationGroup, locale, id) };
+    if (!(await moveOutOfTrash(trashed, place, now))) return null;
+
+    const entry = await this.get(type, id);
+    if (!entry) return null;
+    await this.index(entry);
+    await captureRevision({ contentId: id, type, slug, status: "draft", publishAt: null, data, reason: "restore" });
+    await this.hooks.doAction("content:created", { type, id, data });
+    contentWritten(type, null, "draft");
+    return { entry, slugChanged: slug !== trashed.slug };
+  }
+
+  /** 這個翻譯群組的這個語言還空著就用它;不然自己一組(自己的 id 也可能正是那一組)。 */
+  private async freeGroup(group: string, locale: string, id: string): Promise<string> {
+    const taken = async (candidate: string) =>
+      (await this.conn().$count(contents, and(eq(contents.translationGroup, candidate), eq(contents.locale, locale)))) > 0;
+    if (!(await taken(group))) return group;
+    return (await taken(id)) ? nanoid() : id;
   }
 
   async query(
@@ -883,7 +1000,8 @@ export class CoreContentProvider implements ContentProvider {
         continue;
       }
       if (key === "status") {
-        conds.push(eq(contents.status, String(value)));
+        const condition = statusCondition(String(value));
+        if (condition) conds.push(condition);
       } else if (key === "slug") {
         conds.push(eq(contents.slug, String(value)));
       } else if (key === "locale" || key === "translationGroup") {
@@ -921,13 +1039,15 @@ export class CoreContentProvider implements ContentProvider {
     }
 
     // 一頁的列與總數放在同一個 D1 batch:一趟來回(以前是一前一後兩趟),而且兩者讀的是
-    // 同一個時間點,總數不會跟這一頁對不上。
+    // 同一個時間點,總數不會跟這一頁對不上。排序值相同的(整批匯入的 createdAt)再照 id 排,
+    // 翻頁時才不會漏列或重列。總數只在這個類型變過之後才重數(./content-totals.ts)。
     const conn = this.conn();
-    const [rows, countRows] = await conn.batch([
-      conn.select().from(contents).where(where).orderBy(orderExpr).limit(perPage).offset(offset),
-      conn.select({ n: sql<number>`count(*)` }).from(contents).where(where),
-    ]);
-    const total = countRows[0]?.n ?? 0;
+    const pageRows = conn.select().from(contents).where(where).orderBy(orderExpr, asc(contents.id)).limit(perPage).offset(offset);
+    if (q.total === false) {
+      const items = (await pageRows).map(rowToEntry);
+      return { items, total: items.length };
+    }
+    const { rows, total } = await rowsWithTotal(conn, type, where!, pageRows);
 
     return { items: rows.map(rowToEntry), total };
   }

@@ -1,4 +1,5 @@
-import { requireAuth, authErrorResponse } from "@/lib/auth";
+import { guard } from "@/lib/api-guard";
+import { requireAuth } from "@/lib/auth";
 import { fetchRegistryIndex, type RegistryIndexEntry } from "@/lib/registry-client";
 import { pickInstallable } from "@/lib/registry-versions";
 import { CORE_API_VERSION } from "@/ext/version";
@@ -36,14 +37,8 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 // 1.58.0:name / description / highlights / details 可以是多語物件,這裡依後台語系挑成
 // 字串(見 @/lib/registry-localize);category 原樣帶,不認得的值由商店歸在「其他」。
 export async function GET(): Promise<Response> {
-  let user;
-  try {
-    user = await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const user = await guard(() => requireAuth("admin"));
+  if (user instanceof Response) return user;
 
   const [{ entries, errors, notices }, installed, locale] = await Promise.all([
     fetchRegistryIndex(),

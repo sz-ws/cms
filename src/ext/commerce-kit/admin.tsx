@@ -8,11 +8,13 @@ import {
   PILL_NEUTRAL,
   PILL_RED,
 } from "../payment-kit/admin";
-import { countByStatus, listOrders } from "./orders";
+import { countByStatus, countOrders, listOrders, type OrderListOptions } from "./orders";
+import { PaymentIssuePill } from "./payment-issues-admin";
 import type { CommerceOrder, OrderStatus } from "./types";
-import type { RecordSearch } from "../record-search";
 import { OrderActions } from "./OrderActions";
+import { ORDER_STATUS_PILL, paidByTransfer } from "./order-pill";
 import { StartReturnLink } from "./StartReturnLink";
+import { OrderOpenButton, OrderPackAll, OrderPackBox } from "./OrderDesk";
 import { RETURNABLE_ORDER_STATUSES } from "./returns";
 import { createReturnsEngine, isMissingTableError, type ReturnsConfig } from "./returns-engine";
 import { DateTimeText } from "@/components/DateTimeProvider";
@@ -29,12 +31,21 @@ export { CARD, PILL, PILL_AMBER, PILL_GREEN, PILL_NEUTRAL, PILL_RED };
 /** admin 頁的訂單載入(@/lib/db 直取,不經 services)。表未建好 → 空陣列。 */
 export async function loadOrders(
   table: string,
-  opts: { status?: OrderStatus; limit?: number; search?: RecordSearch } = {},
+  opts: OrderListOptions & { limit?: number; offset?: number } = {},
 ): Promise<CommerceOrder[]> {
   try {
     return await listOrders({ db: db() }, table, opts);
   } catch {
     return [];
+  }
+}
+
+/** 符合條件的訂單有幾筆(分頁用)。表未建好 → 0。 */
+export async function loadOrderCount(table: string, opts: OrderListOptions = {}): Promise<number> {
+  try {
+    return await countOrders({ db: db() }, table, opts);
+  } catch {
+    return 0;
   }
 }
 
@@ -76,19 +87,9 @@ export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
   refunded: "已退款",
 };
 
-const ORDER_STATUS_PILL: Record<OrderStatus, string> = {
-  pending_payment: PILL_NEUTRAL,
-  awaiting_verify: PILL_AMBER,
-  paid: PILL_GREEN,
-  shipped: PILL_GREEN,
-  completed: PILL_NEUTRAL,
-  cancelled: PILL_RED,
-  refunded: PILL_RED,
-};
-
 export function OrderStatusPill({ status }: { status: OrderStatus }) {
   return (
-    <span className={`${PILL} ${ORDER_STATUS_PILL[status]}`}>
+    <span className={`${PILL} whitespace-nowrap ${ORDER_STATUS_PILL[status]}`}>
       {ORDER_STATUS_LABEL[status]}
     </span>
   );
@@ -124,12 +125,16 @@ export function CommerceOrdersTable({
   returnsPage,
   returned,
   metaLabels,
+  packing = false,
+  emptyText = "尚無訂單。",
 }: {
   orders: CommerceOrder[];
+  /** 一筆都沒有時說的話(例如有篩選或搜尋時,不說「尚無訂單」)。 */
+  emptyText?: string;
   actionsEndpoint?: string;
   /** 匯款 providerId(ext.<id>.transferProvider)。命中的 pending_payment 列會多
-   *  「標記已收款」—— 台灣無 open banking,admin 直接切換狀態是常態動線。 */
-  transferProvider?: string;
+   *  「標記已收款」—— 台灣無 open banking,admin 直接切換狀態是常態動線。可以是幾個(店家換過匯款方式)。 */
+  transferProvider?: string | readonly string[];
   /**
    * 1.50.0:退貨管理頁。給了,已出貨、已完成的訂單多一個「申請退貨」。只給能在那一頁建立
    * 退貨的人(1.52.0,呼叫端用 adminPageLevels 判斷)。
@@ -139,9 +144,11 @@ export function CommerceOrdersTable({
   returned?: readonly string[];
   /** 1.63.0:結帳欄位的名稱(meta 的 `<providerId>.<key>` → 名稱)。 */
   metaLabels?: Record<string, string>;
+  /** 多一欄勾選已付款的訂單(列印出貨單)。表格要包在 <OrderDesk> 裡;包了之後點一列就打開明細。 */
+  packing?: boolean;
 }) {
   if (orders.length === 0) {
-    return <p className="text-[13px] text-black/45 admin:text-ink/45">尚無訂單。</p>;
+    return <p className="text-[13px] text-black/45 admin:text-ink/45">{emptyText}</p>;
   }
   const actionColumn = actionsEndpoint !== undefined || returnsPage !== undefined;
   return (
@@ -149,6 +156,7 @@ export function CommerceOrdersTable({
       <table className="w-full text-left text-[13px]">
         <thead>
           <tr className="text-[12px] text-black/45 admin:text-ink/45">
+            {packing ? <th className="w-8 pb-2 pr-3"><OrderPackAll /></th> : null}
             <th className="pb-2 pr-4 font-medium">訂單編號</th>
             <th className="pb-2 pr-4 font-medium">金額</th>
             <th className="pb-2 pr-4 font-medium">狀態</th>
@@ -163,16 +171,19 @@ export function CommerceOrdersTable({
           {orders.map((o) => (
             <tr
               key={o.orderNo}
+              data-order-no={o.orderNo}
               className="border-t border-black/[0.05] admin:border-ink/[0.05] text-black/70 admin:text-ink/70"
             >
-              <td className="py-2.5 pr-4 font-mono text-[12px]">{o.orderNo}</td>
-              <td className="py-2.5 pr-4 tabular-nums">
+              {packing ? <td className="py-2.5 pr-3"><OrderPackBox orderNo={o.orderNo} /></td> : null}
+              <td className="py-2.5 pr-4 font-mono text-[12px]"><OrderOpenButton orderNo={o.orderNo} /></td>
+              <td className="whitespace-nowrap py-2.5 pr-4 tabular-nums">
                 <MoneyText amount={o.amounts.total} />
               </td>
               <td className="py-2.5 pr-4">
                 <OrderStatusPill status={o.status} />
+                <PaymentIssuePill issue={o.paymentIssue} />
               </td>
-              <td className="max-w-[14rem] truncate py-2.5 pr-4">
+              <td className={`${packing ? "max-w-[11rem]" : "max-w-[14rem]"} truncate py-2.5 pr-4`}>
                 {linesSummary(o)}
                 <MetaLines meta={o.meta ?? {}} labels={metaLabels} />
               </td>
@@ -182,8 +193,8 @@ export function CommerceOrdersTable({
                   {o.customerEmail}
                 </span>
               </td>
-              <td className="py-2.5 pr-4 font-mono text-[12px] text-black/50 admin:text-ink/50">
-                {o.paymentProvider}
+              <td className="whitespace-nowrap py-2.5 pr-4 text-[12px] text-black/50 admin:text-ink/50">
+                {paidByTransfer(transferProvider, o.paymentProvider) ? "匯款" : <span className="font-mono">{o.paymentProvider}</span>}
               </td>
               <td className="py-2.5 pr-4 tabular-nums text-[12px] text-black/50 admin:text-ink/50">
                 <DateTimeText at={o.createdAt} locale="zh-Hant" />
@@ -196,10 +207,7 @@ export function CommerceOrdersTable({
                         endpoint={actionsEndpoint}
                         orderNo={o.orderNo}
                         status={o.status}
-                        directPaid={
-                          transferProvider !== undefined &&
-                          o.paymentProvider === transferProvider
-                        }
+                        directPaid={paidByTransfer(transferProvider, o.paymentProvider)}
                       />
                     ) : null}
                     {returnsPage && RETURNABLE_ORDER_STATUSES.includes(o.status) ? (

@@ -1,6 +1,7 @@
 import type { ApiRoute } from "../types";
 import type { ContentEntry, ContentProvider } from "../capabilities";
-import { ContentValidationError } from "./content-provider";
+import { ContentConflictError, ContentValidationError } from "./content-provider";
+import { conflictResponse, readExpectedVersion } from "./edit-conflict-server";
 import { toTypeDef } from "./runtime";
 import type { DeclarativeContentType } from "./manifest";
 import { displayValue, pickTitleField } from "./views/field-utils";
@@ -12,8 +13,12 @@ import { restoreRevision, RevisionRestoreError } from "@/lib/revision-restore";
 import { readBoundedJsonObject } from "@/lib/body-limit";
 import { withCoercedExtra } from "@/lib/extra-fields";
 import { getExtraFieldDefs } from "@/lib/extra-fields-server";
+import { getLocale } from "@/lib/i18n/server";
+import { deleteTrashed } from "@/lib/content-trash";
 import { isSubmissionState } from "./submission";
-import { CONTENT_STATUSES } from "./views/collection/params";
+import { duplicateEntry } from "./duplicate";
+import { checkBeforePublish } from "./publish-check";
+import { STATUS_FILTERS } from "./entry-state";
 import { coversAllStatuses, readStatusList } from "@/lib/status-filter";
 import {
   deleteSubmissionRecord,
@@ -52,8 +57,12 @@ async function protectPublicCreate(
 //   POST   /api/ext/<id>/<type>          create
 //   GET    /api/ext/<id>/<type>/options  08 §2:relation picker 用的搜尋端點(?q=&limit=)
 //   GET    /api/ext/<id>/<type>/:id      get one
-//   PUT    /api/ext/<id>/<type>/:id      update
-//   DELETE /api/ext/<id>/<type>/:id      delete
+//   PUT    /api/ext/<id>/<type>/:id      update(帶 x-entry-version 就先比對版本,見 edit-conflict.ts)
+//   DELETE /api/ext/<id>/<type>/:id      移到垃圾桶(30 天內可以還原)
+//   POST   /api/ext/<id>/<type>/check               發佈前的檢查(body 是還沒存的內容,不寫入)
+//   POST   /api/ext/<id>/<type>/:id/duplicate       複製成一筆新的草稿
+//   POST   /api/ext/<id>/<type>/trash/:id/restore  從垃圾桶還原成草稿
+//   DELETE /api/ext/<id>/<type>/trash/:id          從垃圾桶永久刪除
 //   GET    /api/ext/<id>/<type>/:id/revisions              版本列表(不含快照本體)
 //   GET    /api/ext/<id>/<type>/:id/revisions/:revId       單筆版本(含 JSON 快照)
 //   POST   /api/ext/<id>/<type>/:id/revisions/:revId/restore  還原該版本
@@ -76,14 +85,15 @@ const MAX_BODY_BYTES = 1_000_000;
 
 /**
  * 1.56.0:列表 API 的 status 參數。單一值(舊寫法)、逗號分隔、重複參數都收;認不得的值
- * 回 400(以前會原樣丟進查詢,永遠查不到東西)。兩種都勾 = 不篩。
+ * 回 400(以前會原樣丟進查詢,永遠查不到東西)。published 與 draft 都有 = 不篩;draft 含已排程的,
+ * 只要已排程用 scheduled、只要沒排程用 unscheduled。
  */
 function listStatusFilter(params: URLSearchParams): string | undefined | Response {
-  const { statuses, invalid } = readStatusList(params.getAll("status"), CONTENT_STATUSES);
+  const { statuses, invalid } = readStatusList(params.getAll("status"), STATUS_FILTERS);
   if (invalid.length > 0) {
-    return Response.json({ error: "invalid_status", allowed: CONTENT_STATUSES }, { status: 400 });
+    return Response.json({ error: "invalid_status", allowed: STATUS_FILTERS }, { status: 400 });
   }
-  return coversAllStatuses(statuses, CONTENT_STATUSES) ? undefined : statuses[0];
+  return coversAllStatuses(statuses, ["published", "draft"]) ? undefined : statuses.join(",");
 }
 
 /** 08 §2:把 entry 解析成 picker 的 { id, title }。title = 標題欄位值,退回 slug/id。 */
@@ -303,7 +313,7 @@ export function buildCrudRoutes(
           const limitRaw = Number(url.searchParams.get("limit") ?? "20") || 20;
           const limit = Math.min(Math.max(1, limitRaw), OPTIONS_LIMIT_CAP);
 
-          // ids 批次解析模式:顯示層帶已知 id 換 title(N 次 get 併發,上限 cap)。
+          // ids 批次解析模式:顯示層帶已知 id 換 title(上限 cap)。
           const idsParam = url.searchParams.get("ids");
           if (idsParam !== null) {
             const ids = idsParam
@@ -311,12 +321,12 @@ export function buildCrudRoutes(
               .map((s) => s.trim())
               .filter((s) => s.length > 0)
               .slice(0, OPTIONS_LIMIT_CAP);
-            const entries = await Promise.all(
-              ids.map((id) => p.get(def.type, id)),
-            );
-            const options = entries
-              .filter((e): e is ContentEntry => e !== null)
-              .map((e) => toOption(ct, e));
+            const entries = p.getMany
+              ? await p.getMany(def.type, ids)
+              : await Promise.all(ids.map((id) => p.get(def.type, id)));
+            const byId = new Map(entries.flatMap((e) => (e ? [[e.id, e] as const] : [])));
+            // 照要求的順序回(getMany 不保證順序)。
+            const options = ids.flatMap((id) => byId.get(id) ?? []).map((e) => toOption(ct, e));
             return Response.json({ options });
           }
 
@@ -332,6 +342,7 @@ export function buildCrudRoutes(
             sort: { field: "updatedAt", dir: "desc" },
             page: 1,
             perPage: limit,
+            total: false,
           });
           const options = items.map((e) => toOption(ct, e));
           return Response.json({ options });
@@ -360,6 +371,8 @@ export function buildCrudRoutes(
       path: `${typeName}/:id`,
       handler: async (req, params, ctx) => {
         try {
+          const expectedUpdatedAt = readExpectedVersion(req);
+          if (expectedUpdatedAt instanceof Response) return expectedUpdatedAt;
           const body = await readJson(req);
           if (body instanceof Response) return body;
           const p = await provider(ctx, def);
@@ -371,9 +384,13 @@ export function buildCrudRoutes(
             def.type,
             params.id,
             await shapeExtra(def.type, body),
+            { expectedUpdatedAt },
           );
           return Response.json({ entry });
         } catch (e) {
+          if (e instanceof ContentConflictError) {
+            return conflictResponse(ctx.services.providers.get<ContentProvider>("content"), def.type, params.id);
+          }
           return errResponse(e);
         }
       },
@@ -419,23 +436,27 @@ export function buildCrudRoutes(
     {
       // 還原。權限與一般編輯相同(dispatch 的 requireAuth 預設 editor 以上)——
       // 能編輯這筆內容的人本來就能手動改回去,還原只是把它變成一次點擊。
+      // ?onlyIfLatest=<版本 id>:復原某一次寫入(助理的活動紀錄用)。那一版之後有人改過 → 409
+      // changed_since,什麼都不動。
       method: "POST",
       path: `${typeName}/:id/revisions/:revId/restore`,
-      handler: async (_req, params, ctx) => {
+      handler: async (req, params, ctx) => {
         try {
           const p = await provider(ctx, def);
           const existing = await p.get(def.type, params.id);
           if (!existing)
             return Response.json({ error: "not_found" }, { status: 404 });
+          const onlyIfLatest = new URL(req.url).searchParams.get("onlyIfLatest") ?? undefined;
           const result = await restoreRevision(params.id, params.revId, {
             actorId: ctx.user.id,
+            onlyIfLatest,
           });
           return Response.json({ restored: result });
         } catch (e) {
           if (e instanceof RevisionRestoreError) {
             return Response.json(
               { error: e.code },
-              { status: e.code === "not_found" ? 404 : 400 },
+              { status: e.code === "not_found" ? 404 : e.code === "changed_since" ? 409 : 400 },
             );
           }
           return errResponse(e);
@@ -461,6 +482,63 @@ export function buildCrudRoutes(
         }
       },
     },
+    {
+      // 發佈前的檢查:body 是表單上還沒存的內容,什麼都不寫入(views/PublishCheck.tsx)。
+      method: "POST",
+      path: `${typeName}/check`,
+      handler: async (req) => {
+        const body = await readJson(req);
+        if (body instanceof Response) return body;
+        try {
+          return Response.json({ findings: await checkBeforePublish(ct, body) });
+        } catch (e) {
+          return errResponse(e);
+        }
+      },
+    },
+    {
+      method: "POST",
+      path: `${typeName}/:id/duplicate`,
+      handler: async (_req, params, ctx) => {
+        try {
+          const p = await provider(ctx, def);
+          const entry = await duplicateEntry(p, def.type, ct, params.id, await getLocale());
+          if (!entry) return Response.json({ error: "not_found" }, { status: 404 });
+          return Response.json({ entry }, { status: 201 });
+        } catch (e) {
+          return errResponse(e);
+        }
+      },
+    },
+    {
+      // 垃圾桶的兩個動作(列表是後台頁 views/TrashView.tsx,沒有讀取端點)。還原的結果帶著新的
+      // slug:原本的已經被別的項目用了就會換一個,畫面要講出來。
+      method: "POST",
+      path: `${typeName}/trash/:id/restore`,
+      handler: async (_req, params, ctx) => {
+        try {
+          const p = await provider(ctx, def);
+          const restored = await p.restore?.(def.type, params.id);
+          if (!restored) return Response.json({ error: "not_found" }, { status: 404 });
+          const { id, slug } = restored.entry;
+          return Response.json({ ok: true, id, slug, slugChanged: restored.slugChanged });
+        } catch (e) {
+          return errResponse(e);
+        }
+      },
+    },
+    {
+      method: "DELETE",
+      path: `${typeName}/trash/:id`,
+      handler: async (_req, params) => {
+        try {
+          const gone = await deleteTrashed(def.type, params.id);
+          return gone ? Response.json({ ok: true }) : Response.json({ error: "not_found" }, { status: 404 });
+        } catch (e) {
+          return errResponse(e);
+        }
+      },
+    },
   ];
 
   if (!isSubmission) return routes;
@@ -476,6 +554,8 @@ export function buildCrudRoutes(
   // 就是走 provider.delete,側表的 ON DELETE CASCADE 讓收件紀錄跟著一起走。
   const dropped = new Set([
     `PUT ${typeName}/:id`,
+    `POST ${typeName}/check`,
+    `POST ${typeName}/:id/duplicate`,
     `GET ${typeName}/:id/revisions`,
     `GET ${typeName}/:id/revisions/:revId`,
     `POST ${typeName}/:id/revisions/:revId/restore`,

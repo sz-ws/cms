@@ -1,4 +1,4 @@
-import { getSeoSnapshot, resolveSiteOrigin } from "@/ext/dx/seo-cache";
+import { getSitemapSnapshot, resolveSiteOrigin } from "@/ext/dx/seo-cache";
 import { escapeXml } from "@/ext/dx/seo-xml";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export async function GET(
   if (!match) return new Response("Not found", { status: 404 });
 
   const pageId = Number(match[1]);
-  const snap = await getSeoSnapshot();
+  const snap = await getSitemapSnapshot();
   if (!snap.sitemapEnabled) return new Response("Not found", { status: 404 });
   const page = snap.sitemapPages[pageId];
   if (!page) return new Response("Not found", { status: 404 });

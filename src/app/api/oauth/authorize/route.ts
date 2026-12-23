@@ -1,7 +1,7 @@
+import { refuseCrossOrigin } from "@/lib/api-guard";
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { SESSION_COOKIE, getSessionAccess } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { readBoundedJsonObject } from "@/lib/body-limit";
 import { isMcpEnabled, resolveMcpOrigin } from "@/lib/mcp/site";
@@ -42,13 +42,8 @@ function json(body: unknown, status = 200): Response {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const refused = refuseCrossOrigin(req);
+  if (refused) return refused;
   if (!(await isMcpEnabled())) return json({ error: "not_enabled" }, 404);
 
   const session = await getSessionAccess();

@@ -7,13 +7,17 @@ import { richtextExtensions } from "./richtext-extensions";
 import { toDoc } from "./richtext-schema";
 import { RichtextToolbar } from "./RichtextToolbar";
 import { MediaPickerDialog } from "./MediaPickerDialog";
+import { IDLE_STATUS, imagePasteExtension, type ImagePasteStatus } from "./richtext-image-paste";
+import { ImagePasteNotice } from "./ImagePasteNotice";
+import { useExtT } from "../ext-locale";
 
 // C.5b §1: the actual Tiptap editor. Loaded via next/dynamic (ssr:false) from
 // RichtextField so this chunk — Tiptap + ProseMirror — never ships to public
 // pages or non-richtext admin forms. Emits value = Tiptap JSON doc (getJSON()),
 // debounced. Accepts an initial value that may be undefined, a legacy string,
 // or a JSON doc (normalised via toDoc). Image insert opens the shared media
-// picker and inserts <img src="/api/files/<key>">.
+// picker and inserts <img src="/api/files/<key>">. Pasted and dropped images are
+// uploaded first (richtext-image-paste.ts) and end up the same way.
 
 const DEBOUNCE_MS = 300;
 
@@ -33,7 +37,15 @@ export default function RichtextEditor({
   fieldKey,
 }: RichtextEditorProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [images, setImages] = useState<ImagePasteStatus>(IDLE_STATUS);
+  const t = useExtT();
+  const [extensions] = useState(() => [
+    ...richtextExtensions(),
+    imagePasteExtension({ onStatus: setImages, label: () => t("dxField.richtext.imageUploading") }),
+  ]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 還在等 debounce 的那一份。 */
+  const pendingDoc = useRef<JSONContent | null>(null);
   // Keep the latest onChange without re-creating the editor (updated in effect,
   // never during render).
   const onChangeRef = useRef(onChange);
@@ -41,16 +53,29 @@ export default function RichtextEditor({
     onChangeRef.current = onChange;
   }, [onChange]);
 
-  const emit = useCallback((doc: JSONContent) => {
+  /** 等著送出的馬上送。打完字立刻按儲存時,按下去的那一刻編輯器先失焦,最後一句就趕得上。 */
+  const flush = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => onChangeRef.current(doc), DEBOUNCE_MS);
+    timer.current = null;
+    const doc = pendingDoc.current;
+    pendingDoc.current = null;
+    if (doc) onChangeRef.current(doc);
   }, []);
+
+  const emit = useCallback(
+    (doc: JSONContent) => {
+      if (timer.current) clearTimeout(timer.current);
+      pendingDoc.current = doc;
+      timer.current = setTimeout(flush, DEBOUNCE_MS);
+    },
+    [flush],
+  );
 
   const editor = useEditor({
     // Next.js SSR guard (Tiptap requirement): render only on the client.
     immediatelyRender: false,
     editable: !disabled,
-    extensions: richtextExtensions(),
+    extensions,
     content: toDoc(value),
     editorProps: {
       attributes: {
@@ -61,6 +86,7 @@ export default function RichtextEditor({
       },
     },
     onUpdate: ({ editor: ed }) => emit(ed.getJSON()),
+    onBlur: flush,
   });
 
   useEffect(() => {
@@ -71,7 +97,8 @@ export default function RichtextEditor({
 
   // Reflect the disabled prop onto the live editor instance.
   useEffect(() => {
-    editor?.setEditable(!disabled);
+    // false:不要當成內容更新。預設會送一次 update,剛打開、一個字都沒改的文章就被算成有未存的變更。
+    editor?.setEditable(!disabled, false);
   }, [editor, disabled]);
 
   const insertImage = useCallback(
@@ -102,6 +129,7 @@ export default function RichtextEditor({
         disabled={disabled}
         onPickImage={() => setPickerOpen(true)}
       />
+      <ImagePasteNotice status={images} onDismiss={() => setImages(IDLE_STATUS)} />
       <EditorContent editor={editor} />
       <MediaPickerDialog
         open={pickerOpen}

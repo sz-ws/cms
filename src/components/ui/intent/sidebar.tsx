@@ -18,6 +18,7 @@ import { Text } from 'react-aria-components/Text'
 import type { TreeItemContentProps, TreeItemProps, TreeProps } from 'react-aria-components/Tree'
 import { Tree, TreeItem, TreeItemContent } from 'react-aria-components/Tree'
 import { twJoin, twMerge } from 'tailwind-merge'
+import { useOptionalT } from '@/lib/i18n/I18nProvider'
 import { SheetContent } from '@/components/ui/intent/sheet'
 import { TreeIndicator } from '@/components/ui/intent/tree'
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -669,9 +670,10 @@ const SidebarTrigger = ({
   ...props
 }: React.ComponentProps<typeof Button>) => {
   const { toggleSidebar } = useSidebar()
+  const toggleLabel = useOptionalT()?.('ui.toggleSidebar') ?? 'Toggle Sidebar'
   return (
     <Button
-      aria-label={props['aria-label'] || 'Toggle Sidebar'}
+      aria-label={props['aria-label'] || toggleLabel}
       data-slot="sidebar-trigger"
       intent={props.intent || 'plain'}
       size={props.size || 'sq-sm'}
@@ -694,7 +696,7 @@ const SidebarTrigger = ({
           >
             <path d="M13.25 2.5c.69 0 1.25.56 1.25 1.25v8.5c0 .69-.56 1.25-1.25 1.25H7.5V15h5.75A2.75 2.75 0 0 0 16 12.25v-8.5A2.75 2.75 0 0 0 13.25 1H7.5v1.5zM5.75 1a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-3A2.75 2.75 0 0 1 0 12.25v-8.5A2.75 2.75 0 0 1 2.75 1z" />
           </svg>
-          <span className="sr-only">Toggle Sidebar</span>
+          <span className="sr-only">{toggleLabel}</span>
         </>
       )}
     </Button>
@@ -703,13 +705,14 @@ const SidebarTrigger = ({
 
 const SidebarRail = ({ className, ref, ...props }: React.ComponentProps<'button'>) => {
   const { toggleSidebar } = useSidebar()
+  const toggleLabel = useOptionalT()?.('ui.toggleSidebar') ?? 'Toggle Sidebar'
 
   return !props.children ? (
     <button
       ref={ref}
       data-slot="sidebar-rail"
-      aria-label="Toggle Sidebar"
-      title="Toggle Sidebar"
+      aria-label={toggleLabel}
+      title={toggleLabel}
       tabIndex={-1}
       onClick={toggleSidebar}
       className={twMerge(

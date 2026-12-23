@@ -17,6 +17,10 @@ import { useT, useLocale } from "@/lib/i18n/I18nProvider";
 import { relativeTimeWords } from "@/lib/relative-time";
 import { useTimeZone } from "@/components/DateTimeProvider";
 import { StatusBadge } from "./StatusBadge";
+import { fieldLabel } from "./field-utils";
+import { snapshotEntries, snapshotImages, snapshotText } from "./revision-snapshot";
+import { MediaImage } from "@/components/ui/media-image";
+import type { DeclarativeField } from "../manifest";
 
 // 內容版本紀錄面板(admin 編輯頁下半部)。CoreTable 列表 + 右側 detail sheet 的既有
 // 體例(照 /admin/users 的 UsersTable + UserSheet),不另發明視覺語言。
@@ -31,9 +35,6 @@ import { StatusBadge } from "./StatusBadge";
 //
 // 只在編輯既有 entry 時掛載(新建頁沒有 id,自然沒有歷史)。
 
-/** 值預覽的長度上限:面板是「看一眼確認是不是這版」,不是完整的內容檢視器。 */
-const PREVIEW_MAX = 240;
-
 export interface RevisionRowDTO {
   id: string;
   slug: string | null;
@@ -41,6 +42,9 @@ export interface RevisionRowDTO {
   reason: "create" | "update" | "restore";
   createdAt: number;
   actorName: string | null;
+  /** 誰寫的(migrations/0028)。人與不知道(舊版本)不標;助理與 AI 連線標出來。 */
+  origin: "person" | "assistant" | "mcp" | null;
+  originApp: string | null;
 }
 
 interface RevisionDetailDTO extends RevisionRowDTO {
@@ -51,6 +55,8 @@ export interface RevisionHistoryProps {
   extId: string;
   typeName: string;
   entryId: string;
+  /** 這個型別的欄位(額外欄位的 key 是 `extra.<key>`):預覽用欄位的名稱與型別顯示,不是資料裡的 key 與 JSON。 */
+  fields?: readonly DeclarativeField[];
   /** server 查好的版本列表(新→舊)。 */
   revisions: RevisionRowDTO[];
   /** server 端的「現在」,供相對時間顯示;SSR/CSR 一致的前提。 */
@@ -59,30 +65,20 @@ export interface RevisionHistoryProps {
   readOnly?: boolean;
 }
 
-/** 任意快照值 → 一行可讀預覽(物件/陣列走 JSON,過長截斷)。 */
-function preview(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  let text: string;
-  if (typeof value === "string") text = value;
-  else if (typeof value === "number" || typeof value === "boolean")
-    text = String(value);
-  else {
-    try {
-      text = JSON.stringify(value);
-    } catch {
-      return "";
-    }
+/** AI 寫的版本標出是哪一個;人寫的不標(預設就是人)。 */
+function originLabel(row: RevisionRowDTO, t: ReturnType<typeof useT>): string | null {
+  if (row.origin === "assistant") return t("revisions.origin.assistant");
+  if (row.origin === "mcp") {
+    return t("revisions.origin.mcp", { app: row.originApp || t("aiConnect.unnamed") });
   }
-  const collapsed = text.replace(/\s+/g, " ").trim();
-  return collapsed.length > PREVIEW_MAX
-    ? `${collapsed.slice(0, PREVIEW_MAX)}…`
-    : collapsed;
+  return null;
 }
 
 export function RevisionHistory({
   extId,
   typeName,
   entryId,
+  fields = [],
   revisions,
   now,
   readOnly = false,
@@ -127,7 +123,14 @@ export function RevisionHistory({
       label: t("revisions.colWho"),
       // 查無使用者(帳號已刪 / 匿名公開建立)→ 整格留白,絕不落地內部 user id。
       render: (r) => (
-        <span className="text-[13px] text-black/55 admin:text-ink/55">{r.actorName ?? ""}</span>
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-black/55 admin:text-ink/55">
+          {r.actorName ?? ""}
+          {originLabel(r, t) && (
+            <span className="rounded-full bg-black/[0.045] px-2 py-0.5 text-[11px] font-medium text-black/55 admin:bg-ink/[0.045] admin:text-ink/55">
+              {originLabel(r, t)}
+            </span>
+          )}
+        </span>
       ),
     },
     {
@@ -170,6 +173,7 @@ export function RevisionHistory({
 
       <RevisionSheet
         base={base}
+        fields={fields}
         summary={open}
         now={now}
         isCurrent={open !== null && open.id === currentId}
@@ -189,6 +193,7 @@ export function RevisionHistory({
 // null summary,讓退場動畫期間內容不消失;session key 讓每次重開都是全新狀態。
 function RevisionSheet({
   base,
+  fields,
   summary,
   now,
   isCurrent,
@@ -197,6 +202,7 @@ function RevisionSheet({
   onRestored,
 }: {
   base: string;
+  fields: readonly DeclarativeField[];
   summary: RevisionRowDTO | null;
   now: number;
   isCurrent: boolean;
@@ -223,6 +229,7 @@ function RevisionSheet({
           <RevisionSheetBody
             key={session}
             base={base}
+            fields={fields}
             summary={held}
             now={now}
             isCurrent={isCurrent}
@@ -237,6 +244,7 @@ function RevisionSheet({
 
 function RevisionSheetBody({
   base,
+  fields,
   summary,
   now,
   isCurrent,
@@ -244,6 +252,7 @@ function RevisionSheetBody({
   onRestored,
 }: {
   base: string;
+  fields: readonly DeclarativeField[];
   summary: RevisionRowDTO;
   now: number;
   isCurrent: boolean;
@@ -254,6 +263,7 @@ function RevisionSheetBody({
   const locale = useLocale();
   const timeZone = useTimeZone();
   const [detail, setDetail] = useState<RevisionDetailDTO | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [state, setState] = useState<"idle" | "confirm" | "busy" | "error">(
     "idle",
   );
@@ -264,11 +274,13 @@ function RevisionSheetBody({
     void (async () => {
       try {
         const res = await fetch(`${base}/${encodeURIComponent(summary.id)}`);
-        if (!res.ok) return;
-        const body = (await res.json()) as { revision?: RevisionDetailDTO };
-        if (alive && body.revision) setDetail(body.revision);
+        const body = res.ok ? ((await res.json()) as { revision?: RevisionDetailDTO }) : {};
+        if (!alive) return;
+        if (body.revision) setDetail(body.revision);
+        else setLoadFailed(true);
       } catch {
         // 預覽取不到不影響還原本身;下方仍可按還原鈕。
+        if (alive) setLoadFailed(true);
       }
     })();
     return () => {
@@ -308,7 +320,7 @@ function RevisionSheetBody({
     }
   }
 
-  const entries = detail ? Object.entries(detail.data) : [];
+  const entries = detail ? snapshotEntries(detail.data, fields) : [];
   const when = relativeTimeWords(summary.createdAt, now, locale, timeZone);
 
   return (
@@ -319,6 +331,7 @@ function RevisionSheetBody({
           {summary.actorName
             ? t("revisions.sheetBy", { name: summary.actorName })
             : t("revisions.subtitle")}
+          {originLabel(summary, t) && ` · ${originLabel(summary, t)}`}
         </SheetDescription>
       </SheetHeader>
 
@@ -335,20 +348,30 @@ function RevisionSheetBody({
           </span>
           {entries.length === 0 ? (
             <p className="text-[13px] text-black/35 admin:text-ink/35">
-              {t("revisions.emptySnapshot")}
+              {t(detail ? "revisions.emptySnapshot" : loadFailed ? "revisions.loadFailed" : "revisions.loading")}
             </p>
           ) : (
             <dl className="flex flex-col gap-2.5 rounded-[10px] admin:rounded-[calc(10px*var(--admin-radius-scale,1))] bg-white admin:bg-surface p-3 shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_1px_2px_-1px_rgba(0,0,0,0.06)] admin:shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(0,0,0,0.06),0_1px_2px_-1px_rgba(0,0,0,0.06))]">
-              {entries.map(([key, value]) => (
-                <div key={key} className="flex flex-col gap-0.5">
-                  <dt className="font-mono text-[11px] lowercase text-black/35 admin:text-ink/35">
-                    {key}
-                  </dt>
-                  <dd className="text-[13px] break-words text-black/85 admin:text-ink/85">
-                    {preview(value)}
-                  </dd>
-                </div>
-              ))}
+              {entries.map(([key, value]) => {
+                const field = fields.find((f) => f.key === key);
+                const images = field ? snapshotImages(field, value) : [];
+                return (
+                  <div key={key} className="flex flex-col gap-0.5">
+                    <dt className="text-[11.5px] text-black/45 admin:text-ink/45">{field ? fieldLabel(field, locale) : key}</dt>
+                    <dd className="text-[13px] break-words text-black/85 admin:text-ink/85">
+                      {images.length > 0 ? (
+                        <span className="flex flex-wrap gap-1.5 pt-0.5">
+                          {images.map((image, index) => (
+                            <MediaImage key={`${image}-${index}`} mediaKey={image} alt="" maxWidth={320} sizes="56px" className="size-14 rounded-[6px] object-cover" />
+                          ))}
+                        </span>
+                      ) : (
+                        snapshotText(field, value, timeZone, locale)
+                      )}
+                    </dd>
+                  </div>
+                );
+              })}
             </dl>
           )}
         </div>
@@ -362,6 +385,10 @@ function RevisionSheetBody({
               {summary.slug}
             </span>
           </div>
+        )}
+
+        {!readOnly && !isCurrent && (
+          <p className="text-[12px] text-black/45 admin:text-ink/45">{t("revisions.restoreScope")}</p>
         )}
 
         {notice && (

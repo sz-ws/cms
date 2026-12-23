@@ -1,4 +1,4 @@
-import { requireAuth } from "@/lib/auth";
+import { guardAdminPage } from "@/lib/access-guards";
 import { db } from "@/lib/db";
 import { getLocale, getMessages } from "@/lib/i18n/server";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
@@ -27,6 +27,8 @@ import { listApiTokens } from "@/lib/api-token";
 import { EXTRA_FIELDS_SETTING, parseExtraFieldsSetting } from "@/lib/extra-fields";
 import { ExtraFieldsManager } from "@/components/admin/ExtraFieldsManager";
 import { AiConnectCard } from "@/components/admin/AiConnectCard";
+import { AI_SKILLS_SETTING, parseOwnerSkills } from "@/lib/ai-skills";
+import { AiSkillsManager } from "@/components/admin/AiSkillsManager";
 import { MCP_ENABLED_SETTING, mcpResourceUrl } from "@/lib/mcp/site";
 import { pageMcpOrigin } from "@/lib/mcp/page-origin";
 import { listConnections } from "@/lib/mcp/grants";
@@ -49,7 +51,7 @@ export default async function SettingsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireAuth("admin");
+  await guardAdminPage();
   const { tab, section } = await searchParams;
 
   const locale = await getLocale();
@@ -76,6 +78,7 @@ export default async function SettingsPage({
       field.key !== "core.adminAccent" &&
       field.key !== "core.dashboard.insights" &&
       field.key !== EXTRA_FIELDS_SETTING &&
+      field.key !== AI_SKILLS_SETTING &&
       // 1.59.0:AI 連線的開關畫在自己的卡上(即時生效,不進整頁的儲存)。
       field.key !== MCP_ENABLED_SETTING,
   );
@@ -209,6 +212,7 @@ export default async function SettingsPage({
         extraFieldsSection={
           <ExtraFieldsManager types={exportTypes} initialSetting={extraFields} />
         }
+        aiSkillsSection={<AiSkillsManager initialSkills={parseOwnerSkills(raw[AI_SKILLS_SETTING])} />}
         aiConnectSection={
           <AiConnectCard
             enabled={raw[MCP_ENABLED_SETTING] === true}

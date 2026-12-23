@@ -1,5 +1,6 @@
+import { guard } from "@/lib/api-guard";
 import { draftMode } from "next/headers";
-import { authErrorResponse, requireAuth } from "@/lib/auth";
+import { requireAuth } from "@/lib/auth";
 import { previewPath } from "@/lib/preview";
 
 // [core] 2.0 草稿預覽。公開頁整頁存起來給每個訪客(見 (public)/[[...slug]]/page.tsx),只有已發佈的
@@ -21,13 +22,8 @@ export async function GET(req: Request): Promise<Response> {
   if (!exit && path === null) return Response.json({ error: "invalid_path" }, { status: 400 });
 
   if (!exit) {
-    try {
-      await requireAuth("editor");
-    } catch (e) {
-      const res = authErrorResponse(e);
-      if (res) return res;
-      throw e;
-    }
+    const admitted = await guard(() => requireAuth("editor"));
+    if (admitted instanceof Response) return admitted;
   }
 
   const draft = await draftMode();

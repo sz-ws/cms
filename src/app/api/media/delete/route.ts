@@ -1,6 +1,5 @@
-import { authErrorResponse } from "@/lib/auth";
+import { guardMutation } from "@/lib/api-guard";
 import { requireMediaAccess } from "@/lib/access-api";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { deleteFile } from "@/lib/storage";
 
@@ -23,22 +22,8 @@ function isManagedKey(key: string): boolean {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  let user;
-  try {
-    user = await requireMediaAccess("manage");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const user = await guardMutation(req, () => requireMediaAccess("manage"));
+  if (user instanceof Response) return user;
 
   // Phase E §4: rate limit by user.id, 30/min.
   if (
@@ -78,22 +63,8 @@ export async function POST(req: Request): Promise<Response> {
 // DELETE is accepted as an alias so callers that prefer the verb over a body-only
 // POST (e.g. a future fetch(url, { method: "DELETE" }) with ?key=) still work.
 export async function DELETE(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  let user;
-  try {
-    user = await requireMediaAccess("manage");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const user = await guardMutation(req, () => requireMediaAccess("manage"));
+  if (user instanceof Response) return user;
 
   // Phase E §4: rate limit by user.id, 30/min.
   if (

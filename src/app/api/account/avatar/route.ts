@@ -1,6 +1,6 @@
+import { guardMutation } from "@/lib/api-guard";
 import { eq } from "drizzle-orm";
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { requireAuth } from "@/lib/auth";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { db } from "@/lib/db";
 import { users } from "@/lib/schema";
@@ -51,22 +51,9 @@ async function bestEffortDeleteAvatar(key: string): Promise<void> {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  let user;
-  try {
-    user = await requireAuth("guest"); // 帳號自身端點:guest 也能管理自己的頭像。
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  // 帳號自身端點:guest 也能管理自己的頭像。
+  const user = await guardMutation(req, () => requireAuth("guest"));
+  if (user instanceof Response) return user;
 
   if (
     await hitRateLimit(user.id, {
@@ -132,22 +119,9 @@ export async function POST(req: Request): Promise<Response> {
 }
 
 export async function DELETE(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  let user;
-  try {
-    user = await requireAuth("guest"); // 帳號自身端點:guest 也能移除自己的頭像。
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  // 帳號自身端點:guest 也能移除自己的頭像。
+  const user = await guardMutation(req, () => requireAuth("guest"));
+  if (user instanceof Response) return user;
 
   if (
     await hitRateLimit(user.id, {

@@ -1,5 +1,5 @@
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { guardMutation } from "@/lib/api-guard";
+import { requireAuth } from "@/lib/auth";
 import { readBoundedJsonObject } from "@/lib/body-limit";
 import {
   StaffRoleError,
@@ -13,24 +13,6 @@ import {
 // D1 讀角色,沒有快取要清。
 
 const MAX_BODY_BYTES = 64_000;
-
-async function guard(req: Request): Promise<Response | null> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-  try {
-    await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-  return null;
-}
 
 function roleError(e: unknown): Response {
   if (e instanceof StaffRoleError) {
@@ -46,8 +28,8 @@ export async function PATCH(
   req: Request,
   ctx: { params: Promise<{ id: string }> },
 ): Promise<Response> {
-  const denied = await guard(req);
-  if (denied) return denied;
+  const admitted = await guardMutation(req, () => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
 
   const body = await readBoundedJsonObject(req, MAX_BODY_BYTES, "roles");
   if (!body.ok) {
@@ -72,8 +54,8 @@ export async function DELETE(
   req: Request,
   ctx: { params: Promise<{ id: string }> },
 ): Promise<Response> {
-  const denied = await guard(req);
-  if (denied) return denied;
+  const admitted = await guardMutation(req, () => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
 
   const { id } = await ctx.params;
   try {

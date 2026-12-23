@@ -61,6 +61,7 @@ rebuild + deploy 後在 `/admin/extensions` 啟用,到設定頁填銀行帳戶�
   匯款:出示帳號(kind:"manual")→ 客人回報匯款 → 訂單 awaiting_verify
 店家:/admin/ext/shop(訂單)· /admin/ext/shop/verify(對帳佇列)
   核可 → settleManual → payment:succeeded → 訂單 paid → 出貨 → 完成
+  訂單頁:點一列看明細;勾選已付款的訂單 → 出貨單 + 揀貨清單(?pack=)
 訂單管理插件接手時:同一個結帳頁,結帳與訂單狀態由它處理(見下節)
 ```
 
@@ -122,7 +123,20 @@ core 看這一欄決定一筆訂單歸誰:
 
 結帳 body 只有一種(`checkout-request.ts`):`requestId`(同一份表單重送用同一個 id,
 換內容才換)、`items`、聯絡資料、`region`、`shippingMethodId`(沒有選項時送空字串)、
-`promoCode`、`method`、`fields`(結帳欄位)。商店自己的結帳收下 `requestId` 但不用它。
+`promoCode`、`method`、`fields`(結帳欄位)。商店自己的結帳(0.15.0)同一個 `requestId` 只成立一筆訂單(訂單列的 `request_id` 是唯一索引,migration `0008_order_integrity`):
+
+| 重送時那筆訂單 | 回覆 |
+|---|---|
+| 還在等付款 | 200,同一筆訂單、當時的金額,一份新的付款 session |
+| 已經付過(含取消後才付) | 409 `order_already_paid`,帶 `orderNo` |
+| 取消了、退款了 | 409 `order_closed`;結帳頁換一個編號再送一次 |
+| 內容和當時不同 | 409 `request_used`,不帶那筆訂單的任何資料;結帳頁換一個編號再送一次 |
+
+商店自己的結帳還收選填的 `expectedTotal`(結帳頁上寫的合計):和伺服器算的不一樣就回 409 `total_changed`,帶新的
+`lines` 與 `amounts`,不成立訂單;結帳頁換上新的價格、請客人再按一次。沒帶就不比。接手的插件收不到這個欄位。
+
+匯款訂單成立之後,付款指示記在這個分頁(sessionStorage `shop.checkout.placed`):重新載入結帳頁還看得到帳號與回報表單。
+
 接手的插件可以有更嚴的限制(例如必填電話),它回的中文句子接在「結帳失敗：」後面顯示。
 
 ## 結帳欄位(`commerce:checkout-fields`,core 1.63.0)
@@ -171,9 +185,12 @@ core 看這一欄決定一筆訂單歸誰:
 | `invalid_input` | 400 | 欄位缺漏或格式不對 |
 | `unknown_product` / `unpriced_product` | 422 | 商品下架或沒有價格(帶 `productId`) |
 | `invalid_shipping` / `promo_invalid` / `method_not_enabled` / `invalid_total` | 422 | 配送、優惠碼(帶 `reason`)、付款方式、金額不成立 |
+| `invalid_region` | 422 | 選的配送方式有看地區的運費規則,地區沒帶、或不在運費設定的地區裡 |
+| `total_changed` | 409 | 帶來的 `expectedTotal` 和現在算的合計不同(帶 `lines`、`amounts`),沒有成立訂單 |
 | `field_invalid` | 422 | 結帳欄位不過(帶 `field`、`code`、`message`) |
 | `not_configured` 等 session 錯誤 | 422 | 付款 provider 建立 session 失敗,body 即 session(`ok:false`) |
 | `not_available` | 503 | 付款 provider 不在 registry |
+| `order_already_paid` / `order_closed` / `request_used` | 409 | 重送同一個 `requestId`,見「結帳頁的差異」 |
 | `checkout_paused` | 503 | 有訂單管理插件管過的訂單,但它現在沒啟用 |
 | `rate_limited` | 429 | 每 IP 15 分鐘 20 次 |
 
@@ -186,7 +203,34 @@ core 看這一欄決定一筆訂單歸誰:
 | 客人回報匯款 | `POST /api/ext/shop/transfer-report` | 同一個端點,core 轉給 `reportTransfer()`;插件沒有它時回 409 `order_managed` |
 | 客人申請退貨 | `POST /api/ext/shop/returns/customer`,用下單的 Email 認人 | 同一個端點,core 先問 `customerOrder()` 這個人是不是訂單的客人;插件沒有它時回 404 `not_found` |
 | 標記已收款(paid) | 對帳佇列核可 → `settleManual` | 由插件處理;對帳佇列回 409 `order_managed` |
-| 出貨、完成、取消、退款 | 訂單頁 | 訂單頁與 agent tool 轉交 `transition()`,插件自己決定收不收 |
+| 出貨、完成、取消、退款 | 訂單頁(取消會還回優惠碼的用量) | 訂單頁與 agent tool 轉交 `transition()`,插件自己決定收不收 |
+| 處理對不上的付款 | 訂單頁最上面的「付款需要處理」 | 只列出來、可以標記已處理,訂單不動 |
+
+### 付款和訂單對不上(0.15.0)
+
+有這種訂單時,訂單頁最上面列出「付款需要處理」,側欄的「訂單」有點。商店不會自己呼叫金流退款。
+
+| 情況 | 訂單 | 店家能做的 |
+|---|---|---|
+| 訂單取消之後才收到付款 | 維持已取消 | 「重新成立訂單」(改成已付款,再佔一次優惠碼用量),或自己退款後「標記已退款」 |
+| 已付款的訂單又收到另一筆付款(交易序號不同) | 不變 | 自己退還多收的,再「標記已處理」 |
+| 訂單管理插件停用時,它的訂單收到付款 | 不變 | 啟用那個插件、到它的頁面處理,或「標記已處理」 |
+
+付款成立、訂單卻沒跟著改成已付款(處理通知的那一次失敗)會自己補上:金流再通知一次時,或每半小時對一次的 job
+(`payment-sweep`,看最近 7 天內成立、還沒付款或已取消的最新 50 筆)。
+
+對帳頁(`/admin/ext/shop/verify`)的「等待匯款」只列匯款方式的訂單(現在設定的
+`transferProvider`,加上每一個啟用中的人工收款方式:換過匯款方式,之前的訂單照樣在這裡、也核得了帳;
+設定清空時還列著,但要先選好匯款方式才能核可);兩區各自
+50 筆一頁。訂單頁 100 筆一頁(`?page=`)。
+
+### 訂單明細與出貨單(0.15.0)
+
+- 點訂單頁的一列打開明細:收件人、電話、地區與地址、配送方式、Email、每一項商品與金額、優惠碼、付款與匯款回報、
+  結帳欄位、附註(一行一筆)。電話與地址旁邊有「複製」。打開的那一張寫在網址(`?open=<訂單編號>`,⌘K 的結果也是)。
+- 勾選已付款的訂單(一次最多 50 張)按「出貨單」:第一頁是合併的揀貨清單,接著每張訂單一頁。出貨單上不印金額與
+  附註;不是已付款的、找不到的、沒填地址的列在頁面上方,不會悄悄少印。印完不會改訂單狀態,出貨照舊在列表上標記。
+- 兩個都在訂單頁上(`?pack=` 也是同一頁),沒有另外的 API:看得到訂單頁的角色才看得到,只能檢視的也能印。
 
 ### 停用與卸載
 
@@ -216,6 +260,12 @@ core 看這一欄決定一筆訂單歸誰:
   這個碼已經不能用(不存在、停用、過期、用完)就忘掉,客人按「移除」也忘掉。能不能用,送單時伺服器照樣檢查。
   試算回來之前客人已經自己用過優惠碼那一欄(打字、套用、移除)就不改他的;試算沒做成(太頻繁、連不上)時
   欄位空著、不顯示錯誤(`checkout-request.ts` 的 `linkedPromoDisplay`)。
+- **購物車連結**(0.15.0):`/shop/cart?add=<商品 id>:2,<商品 id>:1&promo=代碼` 打開就是裝好的購物車;後台
+  「購物車連結」(/admin/ext/shop/cart-links)挑商品與數量、複製連結。一個連結最多 20 項,一項最多 99 件
+  (commerce-kit `cart-link.ts`)。連結上沒有價格,名稱與價格由 `GET /api/ext/shop/cart-items` 回;沒發布、沒價格、
+  找不到的跳過並說有幾項。購物車已經有別的東西就先問要不要換;處理完把 `add`、`promo` 從網址拿掉,重新整理不會
+  再放一次。購物車頁是存起來的公開頁:網址在瀏覽器裡讀(`CartLinkIntake.tsx`),Worker 交給 Next 之前先拿掉
+  存起來的頁面的查詢字串(`worker/stored-page-request.ts`),別人的連結與優惠碼不會留在存起來的頁面裡。
 - **優惠碼目錄**:商店以 `commerce:promos`(id `shop`)提供 commerce-kit 的 `PromoCatalog`,別的插件問一個代碼
   現在的折扣、用量、開關與期限,不必讀 `ext_shop_promos`。優惠碼表單裡有一個插槽
   (`core-slots.ts` 的 `AdminPromoFormFields`),別的插件可以在表單上多放一格(用 `usePromoForm()`)。
@@ -317,7 +367,7 @@ core 看這一欄決定一筆訂單歸誰:
 - `CartView.tsx` / `CheckoutView.tsx`(與 `CheckoutParts.tsx`、`CheckoutResult.tsx`)/
   `AddToCartButton.tsx`:逐站直接改(extensions/ 本來就是 per-site 版控的檔案,同
   registry.ts 的定位)。
-- `cart-store.ts` 是資料層(subscribe/snapshot/addToCart/setQty/clearCart),
+- `cart-store.ts` 是資料層(subscribe/snapshot/addToCart/setQty/replaceCart/clearCart),
   自訂 UI 只管消費它,不必自己碰 localStorage。
 - `checkout-options.ts` 是開關層:設定定義 + `resolveCheckoutOptions()`,沒有 React,
   自訂殼層直接沿用即可拿到相同的預設與優先序。`checkout-request.ts` 是送出的 body 與錯誤說法。
@@ -364,6 +414,17 @@ core 看這一欄決定一筆訂單歸誰:
 
 ## 版本
 
+- **0.15.0**:
+  - 訂單頁點一列看明細(收件地址、電話、地區、配送方式…),勾選已付款的訂單印出貨單與揀貨清單
+    (見上面「訂單明細與出貨單」)。
+  - 購物車連結與後台的「購物車連結」頁(見上面「運費與優惠碼」)。自訂角色要另外給這一頁。
+  - 同一次送出只成立一筆訂單(見上面「結帳頁的差異」)。訂單在開付款之前寫下;付款開不了就把它刪掉。
+  - 取消還沒付款的訂單會還回優惠碼的用量,剛好一次。升級以前取消的不補。
+  - 付款和訂單對不上時看得到、處理得了(見上面「付款和訂單對不上」)。新的端點
+    `POST orders/:orderNo/payment-issue`(`{ action: "reopen" | "refunded" | "handled" }`)。
+  - 對帳頁分頁,等待匯款不再被沒付完的刷卡訂單擠掉。
+  - 要按「套用更新」(`0008_order_integrity`)。在那之前照舊:重送會是新的一筆;取消後才收到的付款寫在訂單附註;
+    取消照樣還回優惠碼用量。
 - **0.13.0**(core 1.76.0):
   - 優惠碼的「開始」「結束」各是日期與時間兩格,照站台時區;只選日期時開始是當天 00:00、結束是當天最後一刻。
     列表多一欄「期間」,狀態分得出尚未開始、已過期、已用完(見上面「運費與優惠碼」)。

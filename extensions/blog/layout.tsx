@@ -4,19 +4,24 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useTimeZone } from "@/components/DateTimeProvider";
-import { fmtDate } from "@/ext/dx/views/field-utils";
+import { fieldLabel, fmtDate } from "@/ext/dx/views/field-utils";
 import type { JSONContent } from "@tiptap/core";
 import {
   registerExtensionLayout,
   type LayoutComponentProps,
 } from "@/ext/dx/extension-layouts";
-import { getMessages } from "@/lib/i18n/index";
+import { format, getMessages } from "@/lib/i18n/index";
 import { readExtraValues } from "@/lib/extra-fields";
 import { ExtraFieldsPanel } from "@/ext/dx/fields/ExtraFieldsPanel";
 import { useExtT } from "@/ext/dx/ext-locale";
 import { StatusToggle, type EntryStatus } from "@/ext/dx/views/StatusToggle";
+import { PublishCheck } from "@/ext/dx/views/PublishCheck";
 import { PublishScheduleControl } from "@/ext/dx/views/PublishScheduleControl";
-import { sameFieldValues } from "@/ext/dx/views/form-dirty";
+import { stopEnterSubmit } from "@/ext/dx/views/enter-submit";
+import { SignInAgain } from "@/ext/dx/views/SignInAgain";
+import { fieldErrorText } from "@/ext/dx/views/field-errors";
+import { useEntryEditing, type SaveFailure } from "@/ext/dx/views/use-entry-editing";
+import { sameSnapshot, type FormSnapshot } from "@/ext/dx/edit-conflict";
 import { buildBlogPayload } from "./payload";
 
 // `extensions/blog/layout.tsx` — Notion-style editor, Paper & Ink visual
@@ -63,11 +68,23 @@ type Strings = Record<string, string>;
 
 const STRING_FIELDS = ["title", "slug", "excerpt", "cover", "author", "publishedAt"] as const;
 
-function seedStrings(props: LayoutComponentProps, timeZone: string): Strings {
-  const initial = (props.initialData ?? {}) as Record<string, unknown>;
+function seedStrings(data: Record<string, unknown>, timeZone: string): Strings {
   const out: Strings = {};
-  for (const key of STRING_FIELDS) out[key] = readStr(initial, key, timeZone);
+  for (const key of STRING_FIELDS) out[key] = readStr(data, key, timeZone);
   return out;
+}
+
+/** 存著的一筆 → 這個版面的內容(字串欄位、內文、狀態、排程、額外欄位)。 */
+function toSnapshot(
+  entry: { data: Record<string, unknown>; status: EntryStatus; publishAt: number | null },
+  timeZone: string,
+): FormSnapshot {
+  return {
+    values: { ...seedStrings(entry.data, timeZone), body: entry.data.body ?? "" },
+    status: entry.status,
+    publishAt: entry.publishAt,
+    extra: readExtraValues(entry.data.extra),
+  };
 }
 
 function readStr(data: Record<string, unknown>, key: string, timeZone: string): string {
@@ -89,11 +106,13 @@ function autoGrow(el: HTMLTextAreaElement | null) {
 export function BlogLayout(props: LayoutComponentProps) {
   const router = useRouter();
   const timeZone = useTimeZone();
-  const [str, setStr] = useState<Strings>(() => seedStrings(props, timeZone));
+  const [str, setStr] = useState<Strings>(() => seedStrings(props.initialData ?? {}, timeZone));
   const [body, setBody] = useState<unknown>(props.initialData?.body ?? "");
-  const [initialBody] = useState(() => props.initialData?.body ?? "");
+  /** 內文編輯器只在掛載時讀一次值;換掉整份內文(復原)要重新掛載。 */
+  const [bodyKey, setBodyKey] = useState(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [expired, setExpired] = useState(false);
   const [saved, setSaved] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [ogPreviewOpen, setOgPreviewOpen] = useState(false);
@@ -101,96 +120,140 @@ export function BlogLayout(props: LayoutComponentProps) {
   const [coverPreset] = useState(0);
   const titleRef = useRef<HTMLTextAreaElement | null>(null);
   // 狀態與排程照 FormView 的做法:存檔帶著目前的狀態,發佈/取消發佈在版面裡切。
-  const [initialStatus] = useState<EntryStatus>(() => props.initialStatus ?? "draft");
-  const [initialPublishAt] = useState(() => props.initialPublishAt ?? null);
-  const [status, setStatus] = useState<EntryStatus>(initialStatus);
-  const [publishAt, setPublishAt] = useState<number | null>(initialPublishAt);
-  const [initialExtra] = useState(() => readExtraValues(props.initialData?.extra));
-  const [extra, setExtra] = useState<Record<string, unknown>>(initialExtra);
+  const [baseline, setBaseline] = useState<FormSnapshot>(() =>
+    toSnapshot(
+      {
+        data: props.initialData ?? {},
+        status: props.initialStatus ?? "draft",
+        publishAt: props.initialPublishAt ?? null,
+      },
+      timeZone,
+    ),
+  );
+  const [status, setStatus] = useState<EntryStatus>(baseline.status);
+  const [publishAt, setPublishAt] = useState<number | null>(baseline.publishAt);
+  const [extra, setExtra] = useState<Record<string, unknown>>(baseline.extra);
   const extraFields = props.extraFields ?? [];
   const m = useMemo(() => getMessages(props.locale), [props.locale]);
 
-  const baseline = useMemo(() => seedStrings(props, timeZone), [props, timeZone]);
-  const dirty = useMemo(() => {
-    if (STRING_FIELDS.some((k) => str[k] !== baseline[k])) return true;
-    if (status !== initialStatus || publishAt !== initialPublishAt) return true;
-    if (!sameFieldValues(extra, initialExtra)) return true;
-    return JSON.stringify(body) !== JSON.stringify(initialBody);
-  }, [str, baseline, body, initialBody, status, initialStatus, publishAt, initialPublishAt, extra, initialExtra]);
+  const snapshot = useMemo<FormSnapshot>(
+    () => ({ values: { ...str, body }, status, publishAt, extra }),
+    [str, body, status, publishAt, extra],
+  );
+  const dirty = useMemo(
+    () => props.readOnly !== true && !sameSnapshot(snapshot, baseline),
+    [props.readOnly, snapshot, baseline],
+  );
   const isEdit = Boolean(props.initialId);
+  const labelOf = (key: string) => {
+    const field = props.fields.find((f) => f.key === key);
+    return field ? fieldLabel(field, props.locale) : key;
+  };
+  // 空的欄位這個版面本來就送(空字串),不必對照被蓋掉的那一份。
+  const build = () => buildBlogPayload({ strings: str, body, status, publishAt, extraFields, extra });
+  const editing = useEntryEditing({
+    props,
+    m,
+    snapshot,
+    dirty,
+    baseline: () => baseline,
+    fields: [...STRING_FIELDS, "body"].map((key) => ({
+      key,
+      label: labelOf(key),
+      type: props.fields.find((f) => f.key === key)?.type ?? "text",
+    })),
+    toSnapshot: (entry) => toSnapshot(entry, timeZone),
+    build,
+    onRestore: (copy) => {
+      applySnapshot(copy);
+    },
+    onPending: setPending,
+    onSaved: () => {
+      setBaseline(snapshot);
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 1200);
+      router.push(props.backHref);
+      router.refresh();
+    },
+    onFailed: (kind: SaveFailure, response) => {
+      if (kind === "expired") return setExpired(true);
+      if (kind === "validation" && response?.fields) {
+        if (response.fields.title) titleRef.current?.focus();
+        return setError(
+          Object.entries(response.fields)
+            .map(([key, code]) => format(m["blogEditor.fieldError"], { field: labelOf(key), message: fieldErrorText(code, m) }))
+            .join(" "),
+        );
+      }
+      setError(
+        m[
+          kind === "conflict"
+            ? "editConflict.notSaved"
+            : kind === "network"
+              ? "extForm.error.network"
+              : "extForm.error.saveFailed"
+        ],
+      );
+    },
+  });
+
+  function applySnapshot(next: FormSnapshot) {
+    const { body: nextBody, ...strings } = next.values;
+    setStr(strings as Strings);
+    setBody(nextBody);
+    setBodyKey((k) => k + 1);
+    setStatus(next.status);
+    setPublishAt(next.publishAt);
+    setExtra(next.extra);
+  }
 
   useEffect(() => autoGrow(titleRef.current), [titleRef]);
 
+  // 有沒存的才浮上來(同 FormView):編輯器剛掛上時會送一次沒有改變的內文,不能算數。
+  const barActive = dirty || pending || saved;
+  if (barActive && !showBar) setShowBar(true);
   useEffect(() => {
-    if (dirty || pending || saved) return;
+    if (barActive) return;
     const t = window.setTimeout(() => setShowBar(false), 220);
     return () => window.clearTimeout(t);
-  }, [dirty, pending, saved]);
+  }, [barActive]);
 
   function update(key: (typeof STRING_FIELDS)[number], value: string) {
-    setShowBar(true);
     setStr((p) => ({ ...p, [key]: value }));
     if (error) setError(null);
+    if (expired) setExpired(false);
   }
 
   function updateStatus(next: EntryStatus) {
-    setShowBar(true);
     setStatus(next);
   }
 
   function updatePublishAt(next: number | null) {
-    setShowBar(true);
     setPublishAt(next);
   }
 
   function updateExtra(key: string, value: unknown) {
-    setShowBar(true);
     setExtra((p) => ({ ...p, [key]: value }));
   }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setShowBar(true);
     setError(null);
+    setExpired(false);
     setSaved(false);
-    setPending(true);
-    const url = isEdit
-      ? `/api/ext/${props.extId}/${props.typeName}/${encodeURIComponent(props.initialId!)}`
-      : `/api/ext/${props.extId}/${props.typeName}`;
-    const payload = buildBlogPayload({
-      strings: str,
-      body,
-      status,
-      publishAt,
-      extraFields,
-      extra,
-    });
-    try {
-      const res = await fetch(url, {
-        method: isEdit ? "PUT" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) {
-        setError(m["extForm.error.saveFailed"]);
-        return;
-      }
-      setSaved(true);
-      window.setTimeout(() => setSaved(false), 1200);
-      router.push(props.backHref);
-      router.refresh();
-    } catch {
-      setError(m["extForm.error.network"]);
-    } finally {
-      setPending(false);
-    }
+    await editing.submit();
   }
 
   const coverKey = str.cover.trim();
   const hasCover = coverKey.length > 0;
 
   return (
-    <form onSubmit={onSubmit} className={`relative flex flex-col gap-5 ${showBar ? "pb-28" : "pb-6"}`}>
+    <form
+      onSubmit={onSubmit}
+      onKeyDown={stopEnterSubmit}
+      className={`relative flex flex-col gap-5 ${showBar ? "pb-28" : "pb-6"}`}
+    >
+      {editing.notice}
       {/* ── Cover hero (padded, not full-bleed) ── */}
       <div className="relative -mx-4 -mt-4 lg:-mx-6 lg:-mt-6">
         <div className="relative h-[240px] w-full px-4 pt-4 pb-12 sm:h-[320px] lg:px-6 lg:pt-6">
@@ -294,9 +357,9 @@ export function BlogLayout(props: LayoutComponentProps) {
             <Label>{m["blogEditor.body"]}</Label>
             <div className="mt-1.5">
               <RichtextEditor
+                key={bodyKey}
                 value={body}
                 onChange={(doc: JSONContent) => {
-                  setShowBar(true);
                   setBody(doc);
                 }}
                 disabled={false}
@@ -326,6 +389,7 @@ export function BlogLayout(props: LayoutComponentProps) {
                 onChange={updateStatus}
                 m={m}
                 disabled={props.readOnly}
+                scheduled={publishAt !== null}
               />
               {status === "draft" && (
                 <PublishScheduleControl
@@ -335,12 +399,24 @@ export function BlogLayout(props: LayoutComponentProps) {
                 />
               )}
             </div>
+            <PublishCheck
+              extId={props.extId}
+              typeName={props.typeName}
+              fields={props.fields}
+              locale={props.locale}
+              m={m}
+              active={dirty && (status === "published" || publishAt !== null)}
+              snapshot={snapshot}
+              build={build}
+            />
           </div>
         </div>
       </div>
 
       {/* ── Save bar ── */}
+      {/* 收起時 inert:只是透明的話還是會吃掉畫面底部的點擊(同 SaveBar)。 */}
       <div
+        inert={!showBar}
         className={[
           "pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-4 transition-[opacity,transform] duration-220 ease-out",
           showBar ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0",
@@ -354,12 +430,17 @@ export function BlogLayout(props: LayoutComponentProps) {
                   ? m["extForm.admin.saving"]
                   : saved
                     ? m["extForm.admin.saved"]
+                    : error || expired
+                      ? m["extForm.admin.notSaved"]
                     : dirty
                       ? m["extForm.admin.readyToSave"]
                       : m["extForm.admin.upToDate"]}
               </span>
-              <span className="text-[11px] text-black/35">
-                {error ??
+              <span
+                role={error || expired ? "alert" : undefined}
+                className={`text-[11px] ${error || expired ? "text-red-700" : "text-black/35"}`}
+              >
+                {(expired ? <SignInAgain m={m} /> : error) ??
                   (saved
                     ? m["extForm.admin.changesApplied"]
                     : dirty
@@ -371,11 +452,9 @@ export function BlogLayout(props: LayoutComponentProps) {
               <button
                 type="button"
                 onClick={() => {
-                  setStr(baseline);
-                  setBody(initialBody);
-                  setStatus(initialStatus);
-                  setPublishAt(initialPublishAt);
-                  setExtra(initialExtra);
+                  if (!window.confirm(m["extForm.admin.discardConfirm"])) return;
+                  applySnapshot(baseline);
+                  editing.discardDraft();
                   router.push(props.backHref);
                 }}
                 disabled={!dirty}

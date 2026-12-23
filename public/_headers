@@ -1,2 +1,6 @@
 /_next/static/*
   Cache-Control: public,max-age=31536000,immutable
+
+# 網址帶版本(?v=),換字型檔時版本跟著換:src/app/layout.tsx 的 CHIRON_CSS。
+/fonts/chiron-hei-hk/*
+  Cache-Control: public,max-age=31536000,immutable

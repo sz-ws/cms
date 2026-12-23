@@ -1,5 +1,5 @@
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { guardMutation } from "@/lib/api-guard";
+import { requireAuth } from "@/lib/auth";
 import { revokeGrant } from "@/lib/mcp/grants";
 
 // DELETE /api/ai-connections/[id]:設定頁「AI 連線」上的中斷連線。admin + same-origin
@@ -12,21 +12,8 @@ export async function DELETE(
   req: Request,
   ctx: { params: Promise<{ id: string }> },
 ): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  try {
-    await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const admitted = await guardMutation(req, () => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
 
   const { id } = await ctx.params;
   if (!id || id.length > 100) return Response.json({ error: "invalid_input" }, { status: 400 });

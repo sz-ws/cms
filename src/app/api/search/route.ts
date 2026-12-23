@@ -1,4 +1,5 @@
-import { requireAuth, authErrorResponse, getSessionAccess } from "@/lib/auth";
+import { guard } from "@/lib/api-guard";
+import { requireAuth, getSessionAccess } from "@/lib/auth";
 import { atLeast, levelOf, type AccessMap } from "@/ext/admin-access";
 import { hitRateLimit } from "@/lib/rate-limit";
 import {
@@ -8,6 +9,7 @@ import {
   MIN_QUERY_LENGTH,
 } from "@/lib/search";
 import { listDeclarativeTypes } from "@/ext/dx/type-directory";
+import { entryHref } from "@/ext/dx/submission";
 import { getLocale } from "@/lib/i18n/server";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
 import { getDB } from "@/lib/cf";
@@ -26,14 +28,9 @@ const RATE_LIMIT = 60; // 每窗口最多次數
 const RATE_WINDOW_MS = 60_000; // 1 分鐘
 
 export async function GET(req: Request): Promise<Response> {
-  let user;
-  try {
-    user = await requireAuth(); // 任何已登入角色
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  // 任何已登入角色
+  const user = await guard(() => requireAuth());
+  if (user instanceof Response) return user;
 
   const limited = await hitRateLimit(user.id, {
     namespace: "search",
@@ -80,7 +77,7 @@ export async function GET(req: Request): Promise<Response> {
       ...r,
       typeLabel: t?.typeLabel ?? r.typeKey,
       editHref: t
-        ? `${t.collectionHref}/edit?id=${encodeURIComponent(r.id)}`
+        ? entryHref(t.collectionHref, r.id, t.submission === true)
         : null,
     };
   });

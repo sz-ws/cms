@@ -1,6 +1,6 @@
 import { getSetting } from "@/lib/settings";
 import type { ProviderRegistry } from "@/ext/providers";
-import { transferReportSpec } from "@/ext/payment-kit/manual";
+import { isManualPaymentProvider, transferReportSpec } from "@/ext/payment-kit/manual";
 import type { TransferReportSpec } from "@/ext/payment-kit/report-spec";
 import {
   listCheckoutFields,
@@ -34,6 +34,17 @@ export async function loadTransferReportSpec(providers?: Registry): Promise<Tran
   if (!providerId) return transferReportSpec(null);
   const registry = providers ?? (await shopProviders());
   return transferReportSpec(registry.getById<unknown>("payment", providerId));
+}
+
+/**
+ * 用匯款付的訂單,付款方式會是哪幾個:現在設定的那一個,加上每一個啟用中的人工收款方式。店家換了或關掉匯款之後,
+ * 之前的訂單還在等錢,照樣要列在對帳佇列、標記得了已收款。
+ */
+export async function loadTransferProviders(providers?: Registry): Promise<string[]> {
+  const current = (await getSetting<string>(TRANSFER_PROVIDER_KEY, "")).trim();
+  const registry = providers ?? (await shopProviders());
+  const manual = registry.list("payment").map(({ id }) => id).filter((id) => isManualPaymentProvider(registry.getById<unknown>("payment", id)));
+  return [...new Set([...(current ? [current] : []), ...manual])];
 }
 
 /** 插件宣告的結帳欄位(給結帳頁畫;label 是繁中)。 */

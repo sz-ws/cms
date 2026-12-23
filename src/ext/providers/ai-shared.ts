@@ -37,6 +37,14 @@ export function truncate(s: string): string {
   return s.length > ERROR_DETAIL_MAX ? `${s.slice(0, ERROR_DETAIL_MAX)}…` : s;
 }
 
+/** 上游回錯誤時的一句話:「<provider> <狀態碼>: <它說的>」。兩家的錯誤體都是 { error: { message } }。
+ *  只讀回應,不經手 apiKey。 */
+export async function upstreamError(provider: "openai" | "anthropic", res: Response): Promise<string> {
+  const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+  const message = body?.error?.message;
+  return truncate(`${provider} ${res.status}${message ? `: ${message}` : ""}`);
+}
+
 /** env.AI.run() 無法傳 AbortSignal(binding 型別由呼叫端自訂,見 cf.ts),用通用
  * race 做逾時,語意與 fetch 版 AbortController 一致:逾時 reject Error("timeout")。 */
 export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {

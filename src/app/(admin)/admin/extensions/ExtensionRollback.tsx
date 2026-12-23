@@ -6,9 +6,12 @@ import { Undo2 } from "lucide-react";
 import { useT } from "@/lib/i18n/I18nProvider";
 import type { MessageKey } from "@/lib/i18n";
 import type { ExtensionRow } from "./ExtensionsManager";
+import { WebhookReviewDialog, webhookReviewOf, type WebhookReview } from "./WebhookReviewDialog";
+import { ContentChangesDialog, contentReviewOf, type ContentReview } from "./ContentChangesDialog";
 
 // 宣告式插件的「回到上一版」:安裝路由用存下來的那一份走同一條安裝流程(rollback: true,
 // migrations/0027)。擋下來的原因照錯誤碼講白話,沒列到的才露出代碼。
+// 換回去會影響既有內容、或會多送資料到別的伺服器時,同一般更新:先列出來,確認了才換。
 
 const ERROR_KEYS: Partial<Record<string, MessageKey>> = {
   migration_history_changed: "extensions.rollback.error.migrations",
@@ -18,30 +21,49 @@ const ERROR_KEYS: Partial<Record<string, MessageKey>> = {
   no_previous_version: "extensions.rollback.error.gone",
 };
 
+interface Approvals {
+  approveWebhooks?: string;
+  approveContentChanges?: string;
+}
+
 export function ExtensionRollback({ ext }: { ext: ExtensionRow }) {
   const t = useT();
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [review, setReview] = useState<ContentReview | null>(null);
+  const [webhookReview, setWebhookReview] = useState<WebhookReview | null>(null);
+  // 前面同意過的,後面再問別的事時一起帶著。
+  const [approved, setApproved] = useState<Approvals>({});
   const version = ext.previousVersion;
   if (!version) return null;
 
-  async function rollback() {
+  async function rollback(approvals: Approvals = {}) {
+    setApproved(approvals);
     setWorking(true);
     setError(null);
     try {
       const res = await fetch("/api/registry/install", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: ext.id, rollback: true }),
+        body: JSON.stringify({ id: ext.id, rollback: true, ...approvals }),
       });
       if (res.ok) {
+        setReview(null);
+        setWebhookReview(null);
         setConfirming(false);
         router.refresh();
         return;
       }
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      const body = (await res.json().catch(() => ({}))) as Record<string, unknown> & { error?: string };
+      const affected = contentReviewOf(body);
+      const webhooks = webhookReviewOf(body);
+      if (affected || webhooks) {
+        setReview(affected);
+        setWebhookReview(webhooks);
+        return;
+      }
       const key = body.error ? ERROR_KEYS[body.error] : undefined;
       setError(key ? t(key) : t("extensions.rollback.error.other", { code: body.error ?? String(res.status) }));
     } catch {
@@ -69,7 +91,7 @@ export function ExtensionRollback({ ext }: { ext: ExtensionRow }) {
             <button
               type="button"
               disabled={working}
-              onClick={rollback}
+              onClick={() => void rollback()}
               className="rounded-[calc(6px*var(--admin-radius-scale,1))] bg-ink px-2.5 py-1 text-[12px] font-medium text-white transition-[background-color,transform] active:scale-[0.96] disabled:cursor-wait disabled:opacity-60"
             >
               {working ? "…" : t("extensions.rollback.action", { version })}
@@ -86,7 +108,34 @@ export function ExtensionRollback({ ext }: { ext: ExtensionRow }) {
           {t("extensions.rollback.action", { version })}
         </button>
       )}
-      {error && <span className="text-[12px] text-red-600/80">{error}</span>}
+      {error && !review && !webhookReview && <span className="text-[12px] text-red-600/80">{error}</span>}
+      {webhookReview && (
+        <WebhookReviewDialog
+          extensionName={ext.name}
+          review={webhookReview}
+          submitting={working}
+          error={error}
+          onCancel={() => {
+            setWebhookReview(null);
+            setError(null);
+          }}
+          onConfirm={() => void rollback({ ...approved, approveWebhooks: webhookReview.hash })}
+        />
+      )}
+      {review && (
+        <ContentChangesDialog
+          extensionName={ext.name}
+          review={review}
+          confirmLabel={t("contentChanges.confirmRollback")}
+          submitting={working}
+          error={error}
+          onCancel={() => {
+            setReview(null);
+            setError(null);
+          }}
+          onConfirm={() => void rollback({ ...approved, approveContentChanges: review.hash })}
+        />
+      )}
     </div>
   );
 }

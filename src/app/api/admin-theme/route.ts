@@ -1,30 +1,21 @@
+import { guard, guardMutation } from "@/lib/api-guard";
 import { z } from "zod";
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { requireAuth } from "@/lib/auth";
 import { getSetting, setSettings } from "@/lib/settings";
 import { adminThemeSchema, resolveAdminAppearance } from "@/lib/admin-theme";
 
 const appearanceSchema = z.strictObject({ theme: adminThemeSchema, accent: z.string().regex(/^#[0-9a-f]{6}$/) });
 
 export async function GET(): Promise<Response> {
-  try { await requireAuth("guest"); } catch (e) {
-    const response = authErrorResponse(e);
-    if (response) return response;
-    throw e;
-  }
+  const admitted = await guard(() => requireAuth("guest"));
+  if (admitted instanceof Response) return admitted;
   const appearance = resolveAdminAppearance(await getSetting("core.adminTheme", null), await getSetting("core.adminAccent", null));
   return Response.json(appearance, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function PUT(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-    await requireAuth("admin");
-  } catch (e) {
-    const response = originErrorResponse(e) ?? authErrorResponse(e);
-    if (response) return response;
-    throw e;
-  }
+  const admitted = await guardMutation(req, () => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
   let body: unknown;
   try { body = await req.json(); } catch { return Response.json({ error: "invalid_input" }, { status: 400 }); }
   const parsed = appearanceSchema.safeParse(body);

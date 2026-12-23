@@ -1,11 +1,11 @@
+import { guardMutation } from "@/lib/api-guard";
 import { ExtensionLifecycleConflict } from "@/ext/code-lifecycle";
 import { eq } from "drizzle-orm";
 import { isBaseManaged, isBuiltinDeclarative } from "@/ext/builtin-declaratives";
 import { db } from "@/lib/db";
 import { declarativeExtensions as dxTable } from "@/lib/schema";
 import { z } from "zod";
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { requireAuth } from "@/lib/auth";
 import {
   enableExtension,
   disableExtension,
@@ -39,21 +39,8 @@ export async function PATCH(
   req: Request,
   ctx: { params: Promise<{ extId: string }> },
 ): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  try {
-    await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const admitted = await guardMutation(req, () => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
 
   let parsed: z.infer<typeof bodySchema>;
   try {

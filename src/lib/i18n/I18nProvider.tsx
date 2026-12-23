@@ -2,7 +2,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 import type { MessageKey, Locale } from "./index";
-import { format } from "./index";
+import { format } from "./format";
 
 interface I18nContextValue {
   locale: Locale;

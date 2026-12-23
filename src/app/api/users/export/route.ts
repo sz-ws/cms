@@ -1,4 +1,5 @@
-import { requireAuth, authErrorResponse } from "@/lib/auth";
+import { guard } from "@/lib/api-guard";
+import { requireAuth } from "@/lib/auth";
 import { csvResponse } from "@/lib/csv";
 import { getDateFormatter } from "@/lib/datetime-server";
 import { getLocale, getMessages } from "@/lib/i18n/server";
@@ -20,13 +21,8 @@ import { usersCsvFilename, usersCsvRows } from "./users-csv";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<Response> {
-  try {
-    await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const admitted = await guard(() => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
 
   const locale = await getLocale();
   const dates = await getDateFormatter(locale);

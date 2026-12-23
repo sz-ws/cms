@@ -1,3 +1,4 @@
+import { refuseCrossOrigin } from "@/lib/api-guard";
 import { cookies } from "next/headers";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -10,12 +11,7 @@ import {
   verifyPassword,
   setSessionCookies,
 } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
-import {
-  clearLoginFailures,
-  isRateLimited,
-  recordLoginFailure,
-} from "@/lib/rate-limit";
+import { settleLoginSuccess, takeLoginAttempt } from "@/lib/rate-limit";
 import { readBoundedJsonObject } from "@/lib/body-limit";
 import { fireSignedIn } from "@/lib/signed-in";
 
@@ -34,13 +30,8 @@ function clientIp(req: Request): string {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const refused = refuseCrossOrigin(req);
+  if (refused) return refused;
 
   let parsed: z.infer<typeof bodySchema>;
   try {
@@ -58,8 +49,8 @@ export async function POST(req: Request): Promise<Response> {
   const email = parsed.email.toLowerCase();
   const ip = clientIp(req);
 
-  // rate limit 檢查(先於任何昂貴運算)
-  if (await isRateLimited(ip, email)) {
+  // 先佔一次額度再驗密碼(先於任何昂貴運算);登入成功才還回去。
+  if (await takeLoginAttempt(ip, email)) {
     return Response.json({ error: "rate_limited" }, { status: 429 });
   }
 
@@ -78,12 +69,11 @@ export async function POST(req: Request): Promise<Response> {
   );
 
   if (!user || !ok) {
-    await recordLoginFailure(ip, email);
     return Response.json({ error: "invalid_credentials" }, { status: 401 });
   }
 
   // 成功:清失敗計數、清過期 session、建 session、設 cookie
-  await clearLoginFailures(email);
+  await settleLoginSuccess(ip, email);
   await purgeExpiredSessions(user.id);
   const token = await createSession(user.id);
   const store = await cookies();

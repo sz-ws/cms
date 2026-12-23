@@ -1,7 +1,7 @@
+import { guard, guardMutation } from "@/lib/api-guard";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
-import { requireAuth, authErrorResponse } from "@/lib/auth";
-import { assertSameOrigin, originErrorResponse } from "@/lib/security";
+import { requireAuth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { declarativeExtensions as dxTable } from "@/lib/schema";
 import { sourceAllowsScripts } from "@/lib/registry-client";
@@ -63,13 +63,8 @@ export async function GET(
   _req: Request,
   ctx: { params: Promise<{ extId: string }> },
 ): Promise<Response> {
-  try {
-    await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const admitted = await guard(() => requireAuth("admin"));
+  if (admitted instanceof Response) return admitted;
 
   const { extId } = await ctx.params;
   const loaded = await loadWithScripts(extId);
@@ -97,22 +92,8 @@ export async function POST(
   req: Request,
   ctx: { params: Promise<{ extId: string }> },
 ): Promise<Response> {
-  try {
-    assertSameOrigin(req);
-  } catch (e) {
-    const r = originErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
-
-  let user;
-  try {
-    user = await requireAuth("admin");
-  } catch (e) {
-    const r = authErrorResponse(e);
-    if (r) return r;
-    throw e;
-  }
+  const user = await guardMutation(req, () => requireAuth("admin"));
+  if (user instanceof Response) return user;
 
   let body: z.infer<typeof bodySchema>;
   try {
