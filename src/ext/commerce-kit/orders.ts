@@ -238,14 +238,21 @@ function bindPlaceholders(fragment: string, args: readonly (string | number)[]):
 export async function listOrders(
   deps: CommerceDb,
   table: string,
-  opts: { status?: OrderStatus; limit?: number; search?: RecordSearch } = {},
+  opts: { status?: OrderStatus; limit?: number; search?: RecordSearch; orderNos?: readonly string[] } = {},
 ): Promise<CommerceOrder[]> {
   assertTable(table);
+  // orderNos:只要這幾張(出貨單)。空的 = 一張都不要,不是全部。一次最多 90 張(D1 一句最多 100 個參數)。
+  if (opts.orderNos && opts.orderNos.length === 0) return [];
+  const orderNos = opts.orderNos?.slice(0, 90) ?? [];
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   // 1.40.0:加上搜尋(名字/電話/Email/訂單編號 + 期間,規則在 ext/record-search.ts)。
   const search = recordSearchClauses(ORDER_SEARCH_FIELDS, opts.search ?? {});
-  const clauses = [...(opts.status ? ["status = ?"] : []), ...search.clauses];
-  const args = [...(opts.status ? [opts.status] : []), ...search.args];
+  const clauses = [
+    ...(opts.status ? ["status = ?"] : []),
+    ...(orderNos.length ? [`order_no IN (${orderNos.map(() => "?").join(", ")})`] : []),
+    ...search.clauses,
+  ];
+  const args = [...(opts.status ? [opts.status] : []), ...orderNos, ...search.args];
   const where = clauses.length
     ? sql`WHERE ${bindPlaceholders(clauses.join(" AND "), args)}`
     : sql.raw("");

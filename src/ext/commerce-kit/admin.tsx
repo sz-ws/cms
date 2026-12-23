@@ -12,7 +12,9 @@ import { countByStatus, listOrders } from "./orders";
 import type { CommerceOrder, OrderStatus } from "./types";
 import type { RecordSearch } from "../record-search";
 import { OrderActions } from "./OrderActions";
+import { ORDER_STATUS_PILL } from "./order-pill";
 import { StartReturnLink } from "./StartReturnLink";
+import { OrderOpenButton, OrderPackAll, OrderPackBox } from "./OrderDesk";
 import { RETURNABLE_ORDER_STATUSES } from "./returns";
 import { createReturnsEngine, isMissingTableError, type ReturnsConfig } from "./returns-engine";
 import { DateTimeText } from "@/components/DateTimeProvider";
@@ -29,7 +31,7 @@ export { CARD, PILL, PILL_AMBER, PILL_GREEN, PILL_NEUTRAL, PILL_RED };
 /** admin 頁的訂單載入(@/lib/db 直取,不經 services)。表未建好 → 空陣列。 */
 export async function loadOrders(
   table: string,
-  opts: { status?: OrderStatus; limit?: number; search?: RecordSearch } = {},
+  opts: { status?: OrderStatus; limit?: number; search?: RecordSearch; orderNos?: readonly string[] } = {},
 ): Promise<CommerceOrder[]> {
   try {
     return await listOrders({ db: db() }, table, opts);
@@ -76,19 +78,9 @@ export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
   refunded: "已退款",
 };
 
-const ORDER_STATUS_PILL: Record<OrderStatus, string> = {
-  pending_payment: PILL_NEUTRAL,
-  awaiting_verify: PILL_AMBER,
-  paid: PILL_GREEN,
-  shipped: PILL_GREEN,
-  completed: PILL_NEUTRAL,
-  cancelled: PILL_RED,
-  refunded: PILL_RED,
-};
-
 export function OrderStatusPill({ status }: { status: OrderStatus }) {
   return (
-    <span className={`${PILL} ${ORDER_STATUS_PILL[status]}`}>
+    <span className={`${PILL} whitespace-nowrap ${ORDER_STATUS_PILL[status]}`}>
       {ORDER_STATUS_LABEL[status]}
     </span>
   );
@@ -124,6 +116,7 @@ export function CommerceOrdersTable({
   returnsPage,
   returned,
   metaLabels,
+  packing = false,
 }: {
   orders: CommerceOrder[];
   actionsEndpoint?: string;
@@ -139,6 +132,8 @@ export function CommerceOrdersTable({
   returned?: readonly string[];
   /** 1.63.0:結帳欄位的名稱(meta 的 `<providerId>.<key>` → 名稱)。 */
   metaLabels?: Record<string, string>;
+  /** 多一欄勾選已付款的訂單(列印出貨單)。表格要包在 <OrderDesk> 裡;包了之後點一列就打開明細。 */
+  packing?: boolean;
 }) {
   if (orders.length === 0) {
     return <p className="text-[13px] text-black/45 admin:text-ink/45">尚無訂單。</p>;
@@ -149,6 +144,7 @@ export function CommerceOrdersTable({
       <table className="w-full text-left text-[13px]">
         <thead>
           <tr className="text-[12px] text-black/45 admin:text-ink/45">
+            {packing ? <th className="w-8 pb-2 pr-3"><OrderPackAll /></th> : null}
             <th className="pb-2 pr-4 font-medium">訂單編號</th>
             <th className="pb-2 pr-4 font-medium">金額</th>
             <th className="pb-2 pr-4 font-medium">狀態</th>
@@ -163,16 +159,18 @@ export function CommerceOrdersTable({
           {orders.map((o) => (
             <tr
               key={o.orderNo}
+              data-order-no={o.orderNo}
               className="border-t border-black/[0.05] admin:border-ink/[0.05] text-black/70 admin:text-ink/70"
             >
-              <td className="py-2.5 pr-4 font-mono text-[12px]">{o.orderNo}</td>
+              {packing ? <td className="py-2.5 pr-3"><OrderPackBox orderNo={o.orderNo} /></td> : null}
+              <td className="py-2.5 pr-4 font-mono text-[12px]"><OrderOpenButton orderNo={o.orderNo} /></td>
               <td className="py-2.5 pr-4 tabular-nums">
                 <MoneyText amount={o.amounts.total} />
               </td>
               <td className="py-2.5 pr-4">
                 <OrderStatusPill status={o.status} />
               </td>
-              <td className="max-w-[14rem] truncate py-2.5 pr-4">
+              <td className={`${packing ? "max-w-[11rem]" : "max-w-[14rem]"} truncate py-2.5 pr-4`}>
                 {linesSummary(o)}
                 <MetaLines meta={o.meta ?? {}} labels={metaLabels} />
               </td>
