@@ -38,7 +38,8 @@ grep -rn "\[site\]\|\[site-seam\]\|\[core\] 不要" src/ extensions/ wrangler.js
 | `src/app/site.css` | 品牌色、字體、樣式覆寫。在 `globals.css` 之後載入,所以蓋得掉 token 預設值 |
 | `src/app/site-error.tsx` | 整個網站壞掉時的畫面(logo、品牌色、文字)。`global-error.tsx` 是 core 的:它決定要不要先自動重新整理一次,畫面交給這個檔 |
 | `extensions/<你的站>/` | 這個站專屬的 extension。多數客製都該落在這裡 |
-| `extensions/registry.ts` | 加一行 import + 陣列項。⚠️ `export const registry` 那行的排版是 CLI 的契約,不要換行 |
+| `extensions/registry.ts` | 加一行 import + 陣列項。⚠️ `export const registry` 那行的排版是 CLI 的契約,不要換行。這個檔兩邊都會改:升級時衝突,就把兩邊的 import 與陣列項都留下,只有 `import "./blog/layout"` 不要留(原因寫在檔案裡) |
+| `src/ext/dx/extension-layouts.ts` 的 import 清單 | 自訂後台表單版面(`extensions/<你的站>/layout.tsx`)在這裡加一行 import;只加這一行,其餘是 core 的 |
 | `wrangler.jsonc` | worker 名稱、D1/R2 的 id(`sz-ws-cms setup` 會自動填)。但 `main` 與 `triggers` 是 core 的(`main` 只在 `custom-worker.ts` 與選用的 `worker/split-entry.ts` 之間選,見 `worker/README.md`) |
 | `public/brand/` | logo、favicon 等品牌資產 |
 | `src/app/(public)/icon.svg` | 公開站的 favicon。`(admin)/` 底下那份是後台用的產品 icon,別動 |
