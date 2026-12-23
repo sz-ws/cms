@@ -249,6 +249,8 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "userSheet.nameLabel": "姓名",
   "userSheet.copyEmail": "複製電子郵件",
   "userSheet.newPasswordLabel": "新密碼",
+  "userSheet.resetSignsOut": "儲存新密碼後，這個人在所有裝置上都會被登出。",
+  "userSheet.resetSignsOutSelf": "儲存新密碼後，你在其他裝置上會被登出。",
   "userSheet.passwordLabel": "密碼",
   "userSheet.removeMemberLabel": "移除成員",
   "userSheet.customRoles": "自訂角色",

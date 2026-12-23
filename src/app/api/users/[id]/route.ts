@@ -1,10 +1,11 @@
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { users } from "@/lib/schema";
+import { sessions, users } from "@/lib/schema";
 import {
   requireAuth,
   authErrorResponse,
+  currentSessionId,
   hashPassword,
   type SessionUser,
 } from "@/lib/auth";
@@ -29,7 +30,8 @@ const patchSchema = z
 
 // PATCH /api/users/[id]:更新 name / role / password(email 是身分,不可改)。
 // 自己的 role 不可改(cannot_change_own_role)—— 防止把自己降權後鎖死管理面;
-// name/password 改自己是合法的。密碼走同一條 hashPassword 管線。
+// name/password 改自己是合法的。密碼走同一條 hashPassword 管線;換密碼會登出這個人所有的
+// session(同忘記密碼,見 lib/password-reset.ts),改自己的密碼時手上這個留著。
 // 不發 hook:HookName 是封閉聯集,新增 "user:updated" 屬 CORE_API minor bump,另案。
 export async function PATCH(
   req: Request,
@@ -97,7 +99,19 @@ export async function PATCH(
   if (parsed.password !== undefined)
     patch.passwordHash = await hashPassword(parsed.password);
 
-  await db().update(users).set(patch).where(eq(users.id, id));
+  const update = db().update(users).set(patch).where(eq(users.id, id));
+  if (parsed.password === undefined) {
+    await update;
+  } else {
+    // 同一個 batch:不會密碼換了、舊的 session 還能用。
+    const keep = id === self.id ? await currentSessionId() : null;
+    await db().batch([
+      update,
+      db()
+        .delete(sessions)
+        .where(keep ? and(eq(sessions.userId, id), ne(sessions.id, keep)) : eq(sessions.userId, id)),
+    ]);
+  }
   // 2.0:公開的內容頁會顯示作者名字(dx/views/DetailView.tsx),改名要讓存起來的公開頁重算。
   if (patch.name !== undefined) publicContentChanged("user:name");
 

@@ -255,6 +255,8 @@ export const en = {
   "userSheet.nameLabel": "Name",
   "userSheet.copyEmail": "Copy email",
   "userSheet.newPasswordLabel": "New password",
+  "userSheet.resetSignsOut": "Saving a new password signs them out on every device.",
+  "userSheet.resetSignsOutSelf": "Saving a new password signs you out on your other devices.",
   "userSheet.passwordLabel": "Password",
   "userSheet.removeMemberLabel": "Remove member",
   // 1.50.0:自訂角色在成員頁
