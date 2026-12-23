@@ -7,13 +7,17 @@ import { richtextExtensions } from "./richtext-extensions";
 import { toDoc } from "./richtext-schema";
 import { RichtextToolbar } from "./RichtextToolbar";
 import { MediaPickerDialog } from "./MediaPickerDialog";
+import { IDLE_STATUS, imagePasteExtension, type ImagePasteStatus } from "./richtext-image-paste";
+import { ImagePasteNotice } from "./ImagePasteNotice";
+import { useExtT } from "../ext-locale";
 
 // C.5b §1: the actual Tiptap editor. Loaded via next/dynamic (ssr:false) from
 // RichtextField so this chunk — Tiptap + ProseMirror — never ships to public
 // pages or non-richtext admin forms. Emits value = Tiptap JSON doc (getJSON()),
 // debounced. Accepts an initial value that may be undefined, a legacy string,
 // or a JSON doc (normalised via toDoc). Image insert opens the shared media
-// picker and inserts <img src="/api/files/<key>">.
+// picker and inserts <img src="/api/files/<key>">. Pasted and dropped images are
+// uploaded first (richtext-image-paste.ts) and end up the same way.
 
 const DEBOUNCE_MS = 300;
 
@@ -33,6 +37,12 @@ export default function RichtextEditor({
   fieldKey,
 }: RichtextEditorProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [images, setImages] = useState<ImagePasteStatus>(IDLE_STATUS);
+  const t = useExtT();
+  const [extensions] = useState(() => [
+    ...richtextExtensions(),
+    imagePasteExtension({ onStatus: setImages, label: () => t("dxField.richtext.imageUploading") }),
+  ]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 還在等 debounce 的那一份。 */
   const pendingDoc = useRef<JSONContent | null>(null);
@@ -65,7 +75,7 @@ export default function RichtextEditor({
     // Next.js SSR guard (Tiptap requirement): render only on the client.
     immediatelyRender: false,
     editable: !disabled,
-    extensions: richtextExtensions(),
+    extensions,
     content: toDoc(value),
     editorProps: {
       attributes: {
@@ -118,6 +128,7 @@ export default function RichtextEditor({
         disabled={disabled}
         onPickImage={() => setPickerOpen(true)}
       />
+      <ImagePasteNotice status={images} onDismiss={() => setImages(IDLE_STATUS)} />
       <EditorContent editor={editor} />
       <MediaPickerDialog
         open={pickerOpen}

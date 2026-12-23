@@ -216,14 +216,24 @@ export function hasUnplaceableImage(node: JSONContent): boolean {
   return (node.content ?? []).some(hasUnplaceableImage);
 }
 
+/** 只在原本那台裝置或那個分頁裡看得到的圖片(整張塞在網址裡的、暫時的位址)。 */
+const DEVICE_ONLY_SRC = /^\s*(data|blob|file):/i;
+
+function isDeviceOnlyImage(node: JSONContent): boolean {
+  return node.type === "image" && typeof node.attrs?.src === "string" && DEVICE_ONLY_SRC.test(node.attrs.src);
+}
+
 /**
- * 回傳一份新文件,裡面每張認得出來的圖片都改成 `/api/files/<key>`。認不出來的圖片與其餘
+ * 回傳一份新文件,裡面每張認得出來的圖片都改成 `/api/files/<key>`。data:、blob:、file: 的圖片
+ * 拿掉:前台從來不畫,留著只會把整張圖塞進內容(編輯器在那之前就換成上傳了,這裡是最後一道)。認不出來的圖片與其餘
  * 節點原樣保留:這裡只收斂寫法。人在編輯器裡貼進來的外站圖片照舊存得進去;助理那條路
  * 在工具的 schema 就退回(agent-field-schema.ts)。
  */
 export function normalizeRichtextImages(doc: JSONContent): JSONContent {
   const walk = (node: JSONContent): JSONContent => {
-    const content = node.content ? { content: node.content.map(walk) } : {};
+    const content = node.content
+      ? { content: node.content.filter((child) => !isDeviceOnlyImage(child)).map(walk) }
+      : {};
     if (node.type !== "image") return { ...node, ...content };
     const src = richtextImageSrc(node.attrs?.src);
     return src === null ? { ...node, ...content } : { ...node, ...content, attrs: { ...node.attrs, src } };
