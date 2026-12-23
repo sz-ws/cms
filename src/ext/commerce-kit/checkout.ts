@@ -18,7 +18,7 @@ import {
 } from "./order-request";
 import { reconcilePayment } from "./payment-issues";
 import { normalizePromoCode, quotePromo, type PromoQuote } from "./promo";
-import { computeShippingOptions, type ShippingConfig } from "./shipping";
+import { computeShippingOptions, regionNeeded, shippingRegions, type ShippingConfig } from "./shipping";
 import type { OrderAmounts, OrderLine } from "./types";
 import {
   checkoutFieldsBodySchema,
@@ -50,6 +50,8 @@ import {
 //   取消了、退款了        → 409 order_closed(結帳頁換一個編號再送一次,就是新的訂單)
 
 const MAX_ITEMS = 50;
+/** 一項商品一次最多幾件(同一項分成幾列時,是加起來的)。 */
+const MAX_QTY = 99;
 
 // 第一次收到結帳請求才建(lazySchema,前台頁面載入時用不到)。
 const bodySchema = lazySchema(() => z
@@ -59,7 +61,7 @@ const bodySchema = lazySchema(() => z
         z
           .object({
             productId: z.string().min(1).max(64),
-            qty: z.number().int().min(1).max(99),
+            qty: z.number().int().min(1).max(MAX_QTY),
           })
           .strict(),
       )
@@ -84,6 +86,11 @@ const bodySchema = lazySchema(() => z
      * 訂單(檔頭)。沒帶、或訂單表還沒有 request_id 欄:每次送出都是新的一筆。
      */
     requestId: z.string().uuid().optional(),
+    /**
+     * 結帳頁上寫的合計。帶了、而且和這裡算出來的不一樣(商品改了價、運費或折扣改了)→ 409 total_changed,帶新的
+     * 單價與金額,不成立訂單:客人沒看過的金額不收。只拿來比對,訂單的金額永遠是這裡算的。沒帶 = 不比。
+     */
+    expectedTotal: z.number().int().min(0).optional(),
   })
   .strict());
 
@@ -127,7 +134,9 @@ function orderDescription(lines: OrderLine[]): string {
   const count = lines.reduce((n, l) => n + l.qty, 0);
   const first = lines[0].name;
   const label = lines.length === 1 && count === 1 ? first : `${first} 等 ${count} 件`;
-  return label.length > 50 ? `${label.slice(0, 47)}…` : label;
+  if (label.length <= 50) return label;
+  // 不切在一個字(例如 emoji)的兩半中間:半個字存進資料庫會變成別的字,付款那邊比對描述就對不上,結不了帳。
+  return `${label.slice(0, 47).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
 
 /** 結帳欄位:有插件宣告欄位時才問登入的是誰、逐一檢查,得出要存進訂單的 meta。 */
@@ -266,6 +275,10 @@ export function createCommerceCheckoutHandler(opts: CommerceCheckoutOptions) {
     for (const item of body.items) {
       qtyById.set(item.productId, (qtyById.get(item.productId) ?? 0) + item.qty);
     }
+    // 加起來超過上限就不收;悄悄改成 99 件的話,客人付了錢才發現少寄。
+    if ([...qtyById.values()].some((qty) => qty > MAX_QTY)) {
+      return Response.json({ ok: false, error: "invalid_input" }, { status: 400 });
+    }
 
     // 同一次送出的重送:回到那筆訂單。放在計價之前 —— 商品之後改價、下架都不影響已成立的訂單。
     const claim: CheckoutRequestClaim | null =
@@ -301,7 +314,7 @@ export function createCommerceCheckoutHandler(opts: CommerceCheckoutOptions) {
           { status: 422 },
         );
       }
-      lines.push({ productId, name, unitPrice: price, qty: Math.min(qty, 99) });
+      lines.push({ productId, name, unitPrice: price, qty });
     }
 
     const subtotal = lines.reduce((sum, l) => sum + l.unitPrice * l.qty, 0);
@@ -323,6 +336,10 @@ export function createCommerceCheckoutHandler(opts: CommerceCheckoutOptions) {
           { ok: false, error: "invalid_shipping" },
           { status: 422 },
         );
+      }
+      // 運費看地區時,地區要選、而且是店家列出來的:沒帶(或亂寫)的話,離島加收這類規則就不會算進去。
+      if (regionNeeded(shippingConfig, chosen.id) && !shippingRegions(shippingConfig).includes(body.region ?? "")) {
+        return Response.json({ ok: false, error: "invalid_region" }, { status: 422 });
       }
       shipping = chosen.fee;
       shippingMethodName = chosen.name;
@@ -355,7 +372,11 @@ export function createCommerceCheckoutHandler(opts: CommerceCheckoutOptions) {
       if (total < 1 || total > 99_999_999) {
         return { ok: false, res: Response.json({ ok: false, error: "invalid_total" }, { status: 422 }) };
       }
-      return { ok: true, promo, amounts: { subtotal, discount, shipping: fee, total } };
+      const amounts: OrderAmounts = { subtotal, discount, shipping: fee, total };
+      if (body.expectedTotal !== undefined && body.expectedTotal !== total) {
+        return { ok: false, res: Response.json({ ok: false, error: "total_changed", lines, amounts }, { status: 409 }) };
+      }
+      return { ok: true, promo, amounts };
     };
     let priced = await price();
     if (!priced.ok) return priced.res;

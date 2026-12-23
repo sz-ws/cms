@@ -130,6 +130,12 @@ export function createTransferReportHandler(opts: {
       return Response.json({ ok: false, error: "not_found" }, { status: 404 });
     }
 
+    // 刷卡的訂單沒有匯款可以對:收下回報只會讓它卡在對帳佇列,怎麼核可都不會成功。
+    const chosen = _ctx.services.providers.getById<unknown>("payment", order.paymentProvider);
+    if (chosen && !isManualPaymentProvider(chosen)) {
+      return Response.json({ ok: false, error: "not_transfer", message: "這筆訂單不是用匯款付款，不用回報匯款。" }, { status: 409 });
+    }
+
     // 一次回報取代上一次;這個付款方式不問匯款人姓名時,不碰那一欄。表還沒有 transfer_payer 欄(還沒套用
     // 更新)時也不寫,記一行 —— 回報照樣成立。
     const payerColumn = spec.ask !== "reference" && (await orderColumns(_ctx.services, opts.table)).has("transfer_payer");
@@ -213,9 +219,13 @@ export function createTransferVerifyHandler(opts: {
       );
     }
 
-    const providerId = await opts.resolveTransferProvider(ctx);
-    const provider = ctx.services.providers.getById<unknown>("payment", providerId);
-    if (!provider || !isManualPaymentProvider(provider)) {
+    // 用這筆訂單成立時的匯款方式:店家之後換了、或關掉匯款,之前的訂單照樣核得了帳。
+    const manual = (id: string) => {
+      const found = id ? ctx.services.providers.getById<unknown>("payment", id) : null;
+      return isManualPaymentProvider(found) ? found : null;
+    };
+    const provider = manual(order.paymentProvider) ?? manual(await opts.resolveTransferProvider(ctx));
+    if (!provider) {
       return Response.json({ ok: false, error: "not_available" }, { status: 503 });
     }
 
@@ -238,7 +248,7 @@ export function createTransferVerifyHandler(opts: {
       }
       // 防線:hook 失敗會被 HookBus 吃掉(catch-and-continue),不能讓「錢已
       // 結算、單卡在待對帳」發生 —— 直接補一次轉移,hook 已翻過則為冪等 no-op。
-      await transitionOrder(ctx.services, opts.table, orderNo, "paid");
+      const moved = await transitionOrder(ctx.services, opts.table, orderNo, "paid");
       const after = await getOrder(ctx.services, opts.table, orderNo);
       if (after?.status !== "paid") {
         // 仍不是 paid:付款列缺失(手改 DB / 表被清)之類。fail-loud。
@@ -247,7 +257,8 @@ export function createTransferVerifyHandler(opts: {
           { status: 500 },
         );
       }
-      await setOrderNote(ctx.services, opts.table, orderNo, stamp);
+      // 兩個人同時按:紀錄只寫真的入帳的那一個。
+      if (outcome.settled || moved) await setOrderNote(ctx.services, opts.table, orderNo, stamp);
       return Response.json({ ok: true, status: "paid" });
     }
 
@@ -259,7 +270,12 @@ export function createTransferVerifyHandler(opts: {
       "pending_payment",
       { note: stamp },
     );
-    return Response.json({ ok: moved, status: "pending_payment" });
+    if (!moved) {
+      // 剛好被別人核可(或取消)了:沒有退回,照實說。
+      const now = await getOrder(ctx.services, opts.table, orderNo);
+      return Response.json({ ok: false, error: "illegal_state", status: now?.status }, { status: 409 });
+    }
+    return Response.json({ ok: true, status: "pending_payment" });
   };
 }
 
