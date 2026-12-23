@@ -24,6 +24,7 @@ import {
   canSend,
   emptyTranscript,
   findDanglingToolUseIds,
+  joinToolCalls,
 } from "../src/components/admin/agent/transcript";
 import type { TranscriptState } from "../src/components/admin/agent/transcript";
 import type {
@@ -841,5 +842,23 @@ describe("1.71.0:伺服器整理過的 transcript", () => {
     expect(after.messages).toEqual([...compacted, reply]);
     expect(after.entries.length).toBeGreaterThan(asked.entries.length);
     expect(after.entries.slice(0, asked.entries.length)).toEqual(asked.entries);
+  });
+});
+
+describe("joinToolCalls", () => {
+  it("相連的工具列併成一列,中間有話就分開;原本的資料不動", () => {
+    const call = (toolName: string) => ({ toolName, ok: true, truncated: false });
+    const entries: TranscriptState["entries"] = [
+      { kind: "toolCalls", id: "e1", calls: [call("a")] },
+      { kind: "toolCalls", id: "e2", calls: [call("b")] },
+      { kind: "assistant", id: "e3", text: "找到了" },
+      { kind: "toolCalls", id: "e4", calls: [call("c")] },
+    ];
+    expect(joinToolCalls(entries)).toEqual([
+      { kind: "toolCalls", id: "e1", calls: [call("a"), call("b")] },
+      entries[2],
+      entries[3],
+    ]);
+    expect(entries).toHaveLength(4);
   });
 });

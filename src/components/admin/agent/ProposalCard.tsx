@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { ArrowUpRight, Check, Minus, Plus, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronRight, Minus, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useImeGuard } from "@/lib/ime";
 import { useT } from "@/lib/i18n/I18nProvider";
@@ -109,9 +109,9 @@ export function OpenLink({ href }: { href: string }) {
   return <NewTabLink href={href} label="agent.changes.open" />;
 }
 
-/** 復原在執行紀錄那一頁,逐筆進行(那裡會先看內容後來有沒有人再改過)。 */
+/** 復原在執行紀錄那一頁(只列變更),逐筆進行(那裡會先看內容後來有沒有人再改過)。 */
 export function UndoLink() {
-  return <NewTabLink href="/admin/agent/audit" label="agent.changes.undo" />;
+  return <NewTabLink href="/admin/agent/audit?view=write" label="agent.changes.undo" />;
 }
 
 function NewTabLink({ href, label }: { href: string; label: "agent.changes.open" | "agent.changes.undo" }) {
@@ -331,7 +331,7 @@ function headingKey(
   const done = results.filter((result) => result.state === "done").length;
   if (done === results.length && done > 0) return "agent.proposal.done";
   if (done > 0) return "agent.changes.partly";
-  return results.some((result) => result.state !== "rejected") ? "agent.proposal.failed" : "agent.proposal.cancelled";
+  return results.some((result) => result.state === "failed") ? "agent.proposal.failed" : "agent.proposal.cancelled";
 }
 
 export function ProposalCard({ set, resolution, results = [], running, onDecide }: ProposalCardProps) {
@@ -427,8 +427,11 @@ export function ProposalCard({ set, resolution, results = [], running, onDecide 
                   {single ? (
                     <ItemContent item={item} />
                   ) : (
-                    <details open={pending && set.items.length <= OPEN_ITEMS_MAX}>
-                      <summary className={TOGGLE_CLASSES}>{t("agent.changes.details")}</summary>
+                    <details className="group" open={pending && set.items.length <= OPEN_ITEMS_MAX}>
+                      <summary className={cn(TOGGLE_CLASSES, "flex items-center gap-1")}>
+                        <ChevronRight className="size-3 transition-transform duration-150 group-open:rotate-90" />
+                        {t("agent.changes.details")}
+                      </summary>
                       <div className="mt-1.5">
                         <ItemContent item={item} />
                       </div>

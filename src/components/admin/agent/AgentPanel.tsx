@@ -30,6 +30,7 @@ import {
   canContinue,
   canSend,
   emptyTranscript,
+  joinToolCalls,
 } from "./transcript";
 import type {
   AskAnswer,
@@ -460,7 +461,7 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
         <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-5 pb-4">
           {!hasContent && <EmptyState />}
 
-          {state.entries.map((entry) => {
+          {joinToolCalls(state.entries).map((entry) => {
             switch (entry.kind) {
               case "user":
                 return (

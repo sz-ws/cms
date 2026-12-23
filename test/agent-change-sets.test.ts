@@ -173,6 +173,25 @@ describe("核可之前那一筆變了", () => {
   });
 });
 
+describe("復原", () => {
+  it("新增的沒有上一版可以回去,就不說可以復原", async () => {
+    const set = await staged(["content.blog_post.create", { data: { title: "新的" } }]);
+    const [item] = (await approve(set)).items;
+    expect(item).toMatchObject({ state: "done", adminUrl: expect.stringContaining("/admin/ext/blog/edit") });
+    expect(item!.undo).toBeUndefined();
+  });
+});
+
+describe("草稿都存好了還是叫了核可", () => {
+  it("不是失敗,也不會出一張空的卡", async () => {
+    await seed("a");
+    const outcome = await run([calls(update("a", { summary: "A" })), calls(["core.changes.review", {}]), says("好")], { mode: "draft" });
+    expect(outcome.status).toBe("text");
+    expect(outcome.toolCalls.every((log) => log.ok)).toBe(true);
+    expect(JSON.stringify(outcome.appended)).toContain("nothing_to_review");
+  });
+});
+
 describe("一定要有人看過的工具", () => {
   it("panelOnly 的寫入在草稿模式也不會自己執行,風險寫成 draft 也一樣", async () => {
     const ran = vi.fn();

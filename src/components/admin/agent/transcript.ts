@@ -670,3 +670,20 @@ export function applyCodeResolution(
     pendingCode: null,
   };
 }
+
+/**
+ * 畫面用:相連的工具列併成一列。模型一步叫一個工具時,四十步就是四十行「用了 1 個工具」。
+ * 只影響怎麼畫,存的仍是一步一筆。
+ */
+export function joinToolCalls(entries: readonly TranscriptEntry[]): TranscriptEntry[] {
+  const joined: TranscriptEntry[] = [];
+  for (const entry of entries) {
+    const last = joined.at(-1);
+    if (entry.kind === "toolCalls" && last?.kind === "toolCalls") {
+      joined[joined.length - 1] = { ...last, calls: [...last.calls, ...entry.calls] };
+    } else {
+      joined.push(entry);
+    }
+  }
+  return joined;
+}

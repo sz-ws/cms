@@ -21,7 +21,7 @@ import type { AgentChatOutcome, AgentChatParams, AgentLoopEvent } from "../src/e
 import { requestStop } from "../src/ext/agent-runs";
 import { AgentToolRegistryImpl, defineAgentTool } from "../src/ext/agent-tools";
 import { TOOL_RESULT_MAX_CHARS } from "../src/ext/agent-tool-results";
-import type { AiChatMessage, AiChatOptions } from "../src/ext/providers/ai";
+import type { AiChatMessage, AiChatOptions, AiChatResult } from "../src/ext/providers/ai";
 import { z } from "zod";
 import { toolSearchTool } from "../src/ext/agent-tool-search";
 import { ADMIN, calls, ctxOf, fakeSite, says, scripted } from "./fixtures/agent-chat-kit";
@@ -146,8 +146,8 @@ describe("一件工作分好幾個請求", () => {
     expect(heavy.seen).toHaveLength(2);
 
     const silent = scripted((_opts, turn) => {
-      const { usage: _usage, ...rest } = calls(["site.entry.list", { q: `${turn}` }]);
-      return rest;
+      const reply = calls(["site.entry.list", { q: `${turn}` }]);
+      return { ...reply, usage: undefined } as AiChatResult;
     });
     const { last } = await runToEnd({ registry, chat: silent.chat });
     const row = await d1().prepare("SELECT tokens FROM agent_runs WHERE id = ?1").bind(last.runId).first<{ tokens: number }>();

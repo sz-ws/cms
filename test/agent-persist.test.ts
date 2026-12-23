@@ -587,7 +587,7 @@ describe("舊版的對話打得開", () => {
     args: { id: "abc" },
     summary: "更新一筆",
   };
-  const use = (id: string) => ({
+  const toolUse = (id: string) => ({
     role: "assistant",
     content: [{ type: "tool_use", id, name: PROPOSAL.toolName, input: PROPOSAL.args }],
   });
@@ -598,9 +598,9 @@ describe("舊版的對話打得開", () => {
     state: {
       messages: [
         user,
-        use("toolu_write_1"),
+        toolUse("toolu_write_1"),
         { role: "user", content: [{ type: "tool_result", toolUseId: "toolu_write_1", content: "{}" }] },
-        use("toolu_write_2"),
+        toolUse("toolu_write_2"),
       ],
       entries: [
         { kind: "user", id: "e0", text: "改標題" },

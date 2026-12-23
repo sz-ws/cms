@@ -179,7 +179,7 @@ export interface AgentChangeLog {
   /** 動的是哪一筆。 */
   title?: string;
   adminUrl?: string;
-  /** 留下了版本,可以在執行紀錄復原。 */
+  /** 改之前的版本還在,可以在執行紀錄復原。新增的沒有上一版,不算。 */
   undo?: boolean;
 }
 
@@ -733,6 +733,12 @@ class AgentLoop {
 
     for (const use of uses) {
       if (HALTING_TOOLS.has(use.name) && this.toolbox.isSynthetic(use.name)) {
+        // 草稿都已經存好、沒有東西要核可:這不是失敗,說一聲就好。
+        if (use.name === CORE_CHANGES_REVIEW && this.staged === 0 && Object.keys(this.agentRun.writes).length > 0) {
+          const nothing = { status: "nothing_to_review", detail: "Every change so far was a draft and is already made. Nothing waits for approval." };
+          handled.push({ use, result: this.answer(use, jsonText(nothing)) });
+          continue;
+        }
         const problem = this.haltingProblem(use);
         if (problem === null) {
           halting = use;
@@ -917,7 +923,7 @@ class AgentLoop {
         summary: changeSummary(tool, part.args, this.locale),
         ...(title ? { title } : {}),
         ...(adminUrl ? { adminUrl } : {}),
-        ...(outcome.revision ? { undo: true } : {}),
+        ...(outcome.revision?.previousId ? { undo: true } : {}),
       });
     }
     if (done.length > 0) {

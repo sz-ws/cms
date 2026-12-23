@@ -98,7 +98,7 @@ describe("ProposalCard", () => {
     expect(html).toContain('href="/admin/content/post/abc"');
     expect(html).toContain("disk full");
     // 復原的入口整張卡一個就好。
-    expect(html.match(/href="\/admin\/agent\/audit"/g)).toHaveLength(1);
+    expect(html.match(/href="\/admin\/agent\/audit\?view=write"/g)).toHaveLength(1);
     expect(html).toContain("沒有執行：卡片出現之後，這筆資料變了");
     expect(html).not.toContain("確認執行");
     expect(html).not.toContain('role="checkbox"');

@@ -88,7 +88,7 @@ export interface AgentChangeResult {
   error?: string;
   /** 結果帶著後台網址時(只收站內的 /admin/…)。 */
   adminUrl?: string;
-  /** 這一項留下了版本,可以在執行紀錄復原。 */
+  /** 改之前的版本還在,可以在執行紀錄復原。新增的沒有上一版,不算。 */
   undo?: boolean;
 }
 
@@ -486,7 +486,7 @@ async function runChange(row: AgentChangeRow, tool: AgentTool | null, ctx: Agent
     const stored: StoredOutcome = {
       result: text.length > CHANGE_RESULT_MAX_CHARS ? clip(text, CHANGE_RESULT_MAX_CHARS) : (outcome.result ?? null),
       ...(adminUrl ? { adminUrl } : {}),
-      ...(outcome.revision ? { undo: true as const } : {}),
+      ...(outcome.revision?.previousId ? { undo: true as const } : {}),
       ...(after ? { after } : {}),
     };
     return settle(row, { state: "done", result: JSON.stringify(stored) });
