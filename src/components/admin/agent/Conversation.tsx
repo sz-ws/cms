@@ -85,7 +85,7 @@ export function Conversation({ chat, userId, suggestions }: ConversationProps) {
                   userId={userId}
                   labelled={startsTurn(entries, index)}
                   streaming={streaming?.status === null && index === entries.length - 1}
-                  copyable={!working && endsTurn(entries, index)}
+                  copyable={endsTurn(entries, index, working)}
                 />
               </Item>
             ))}
@@ -160,10 +160,10 @@ function startsTurn(entries: readonly TranscriptEntry[], index: number): boolean
   return before?.kind !== "assistant";
 }
 
-/** 這一輪的最後一段話(後面是人的下一句,或沒有了)。 */
-function endsTurn(entries: readonly TranscriptEntry[], index: number): boolean {
+/** 一輪的最後一段話。還在做的那一輪不算;前面幾輪的不受影響,不然按鈕一起消失又出現,內容會跳。 */
+function endsTurn(entries: readonly TranscriptEntry[], index: number, working: boolean): boolean {
   const next = entries[index + 1];
-  return next === undefined || next.kind === "user";
+  return next ? next.kind === "user" : !working;
 }
 
 function Entry({
