@@ -214,7 +214,8 @@ describe("a granted page's child components (one RSC request)", () => {
     expect(seen.renders).toEqual(["admin:edit"]);
     cookieState.token = null;
     await login("editor");
-    expect(await status(() => renderPage("orders"))).toBe(403);
+    // 只有管理者能開的頁面,對其他人是 404(guardAdminPage),不是錯誤畫面。
+    expect(await status(() => renderPage("orders"))).toBe("NEXT_NOT_FOUND");
   });
 });
 
