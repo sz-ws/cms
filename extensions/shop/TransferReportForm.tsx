@@ -26,6 +26,9 @@ export interface TransferReportFormProps {
   guest?: boolean;
   /** 客人看自己訂單的頁面(訂單管理插件給的);null = 沒有這一頁。 */
   ordersHref: string | null;
+  /** 這筆已經回報過了:直接說「已回報」,不畫表單。 */
+  reported?: boolean;
+  onReported?: () => void;
 }
 
 // 0.10.1:不用 pattern。瀏覽器的提示只說「格式不符」,送出時 checkTransferReport 會說要填幾位數字。
@@ -95,7 +98,7 @@ function Reported({ orderNo, guest, ordersHref }: { orderNo: string; guest: bool
   );
 }
 
-export function TransferReportForm({ spec, orderNo, email, guest = false, ordersHref }: TransferReportFormProps) {
+export function TransferReportForm({ spec, orderNo, email, guest = false, ordersHref, reported = false, onReported }: TransferReportFormProps) {
   const fields = reportFields(spec);
   // 送出中再按、送成功之後再按都不會再送(reportOnce)。訂單在這個元件的一生裡不會換。
   const [submit] = useState(() =>
@@ -103,7 +106,7 @@ export function TransferReportForm({ spec, orderNo, email, guest = false, orders
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState(reported);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -121,7 +124,10 @@ export function TransferReportForm({ spec, orderNo, email, guest = false, orders
     setError(null);
     try {
       const result = await submit(read.value);
-      if (result.ok) setDone(true);
+      if (result.ok) {
+        setDone(true);
+        onReported?.();
+      }
       else setError(result.error);
     } finally {
       setBusy(false);
