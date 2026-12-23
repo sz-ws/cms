@@ -1,6 +1,6 @@
 import { and, desc, eq, lt, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { agentAudit, contentRevisions } from "@/lib/schema";
+import { agentAudit, agentChanges, agentRuns, contentRevisions } from "@/lib/schema";
 import type { SessionUser } from "@/lib/auth";
 import type { AgentToolKind, AgentToolResult } from "./agent-tools";
 
@@ -19,11 +19,14 @@ import type { AgentToolKind, AgentToolResult } from "./agent-tools";
 // 「草稿自己動手」,而那一次的風險是 draft(agent-loop.ts 的 runWrite)。agent_audit 回答的是「站上實際發生了什麼」,
 // 把提案混進去會讓這張表變成「AI 想做什麼」的紀錄,兩件事的稽核價值完全不同。
 //
-// ── secret ──────────────────────────────────────────────────────────────────
-// secret 類 setting 的值結構上進不來:core.settings.get 從不讀 secret 欄位
-// (agent-tools-core.ts 的 readSettingsSafely,「從未取得明文」而非「事後遮罩」)。
-// 因此本檔不做遮罩 —— 遮罩要成立得倚賴每一處都不出錯,而這裡沒有東西需要遮。
-// 截斷仍照做,但那是為了控制表的大小,不是為了保密。
+// ── 記「讀了哪一筆」,不記「裡面寫了什麼」──────────────────────────────────────
+// 結果裡有訪客寫給站方的話(表單訊息)、會員與訂單的資料。原樣記下來,刪掉那則訊息之後它還在
+// 這裡,任何看得到這一頁的人也都讀得到。所以 result 只留 resultTrace 挑得出來的東西:id、
+// 筆數、數字與後台網址。這是列舉法:認不得的一律不留,插件的 tool 回什麼形狀都一樣。
+// 表單型別的 tool(AgentTool.privateText)連參數裡的字也不留:那是人拿來找訊息的字。
+//
+// ── 留多久 ──────────────────────────────────────────────────────────────────
+// AGENT_AUDIT_KEEP_DAYS 天,之後由 purgeAgentLogs 刪掉(src/lib/jobs.ts,一天一次)。
 
 /**
  * 這一列是哪條路徑產生的。spec §4 的兩個端點各對應一個值;"mcp" 是外部 AI App 經
@@ -34,8 +37,12 @@ export type AgentAuditSource = "chat" | "execute" | "mcp";
 
 /** args 摘要上限。夠看清「動的是哪一筆」,又不會讓一次大 payload 撐大整張表。 */
 export const AGENT_AUDIT_ARGS_MAX = 2_000;
-/** result 摘要上限。這一欄是「摘要」不是「結果」—— 完整結果不該住稽核表。 */
-export const AGENT_AUDIT_RESULT_MAX = 1_000;
+/** 執行紀錄留幾天。 */
+export const AGENT_AUDIT_KEEP_DAYS = 90;
+/** 助理的一次執行與它準備的變更(agent-runs.ts)留多久。 */
+export const AGENT_RUN_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+/** 清單的結果最多記幾個 id。 */
+const TRACE_IDS_MAX = 20;
 /** 錯誤摘要上限。同 ai:generate 的 200 字慣例。 */
 export const AGENT_AUDIT_ERROR_MAX = 200;
 /** App 名稱上限。名字是 App 登記時自己報的(公開登記),截斷只是為了控制表的大小。 */
@@ -57,6 +64,8 @@ export interface AgentAuditEntry {
   app?: string;
   /** 這次做的是什麼,給人看的一句(agent-tool-results.ts 的 plainCall)。 */
   summary?: string;
+  /** tool 的 privateText:參數裡的字也不記。 */
+  privateText?: boolean;
 }
 
 function truncate(raw: string, max: number): string {
@@ -79,6 +88,48 @@ function jsonSummary(value: unknown, max: number): string {
   return truncate(raw, max);
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** 像 id、代號或站內網址的字串才留:沒有空白、只有網址用得到的英數符號、不長,也不帶查詢字串。 */
+const REFERENCE_RE = /^[A-Za-z0-9_./:-]{1,120}$/;
+const REFERENCE_KEYS = ["id", "status", "adminUrl"];
+
+function reference(value: unknown): string | undefined {
+  return typeof value === "string" && REFERENCE_RE.test(value) ? value : undefined;
+}
+
+/**
+ * 結果 → 稽核列記的那一點點:頂層的 id 類欄位、數字與真假值;清單記筆數與每一筆的 id。
+ * 其餘(標題、內文、欄位的值、巢狀的物件)都不留。什麼都挑不出來就是 null。
+ */
+function resultTrace(result: unknown): Record<string, unknown> | null {
+  const list = (items: readonly unknown[]) => {
+    const ids = items.slice(0, TRACE_IDS_MAX).flatMap((item) => (isRecord(item) ? (reference(item.id) ?? []) : []));
+    return { count: items.length, ...(ids.length > 0 ? { ids } : {}) };
+  };
+  if (Array.isArray(result)) return list(result);
+  if (!isRecord(result)) return null;
+  const trace: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(result)) {
+    if (typeof value === "number" || typeof value === "boolean") trace[key] = value;
+    else if (Array.isArray(value)) trace[key] = list(value);
+    else if (REFERENCE_KEYS.includes(key) && reference(value)) trace[key] = value;
+  }
+  return Object.keys(trace).length > 0 ? trace : null;
+}
+
+/** 說「看哪一筆、怎麼排」的參數;其餘的字都可能是訊息裡的話。 */
+const STRUCTURAL_ARGS = ["id", "field", "fields", "is", "sort", "dir", "status", "locale"];
+
+function withoutText(value: unknown, key = ""): unknown {
+  if (key === "value") return "…";
+  if (typeof value === "string") return STRUCTURAL_ARGS.includes(key) && reference(value) ? value : "…";
+  if (Array.isArray(value)) return value.map((item) => withoutText(item, key));
+  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutText(v, k)]));
+  return value;
+}
+
 /** 失敗原因摘要。invalid_args 一定要帶上 issues,否則「invalid_args」這五個字
  *  在事後查不出任何東西。 */
 function errorSummary(outcome: Extract<AgentToolResult, { ok: false }>): string {
@@ -89,7 +140,7 @@ function errorSummary(outcome: Extract<AgentToolResult, { ok: false }>): string 
 }
 
 /**
- * 寫一列稽核紀錄。**append-only**:本檔不提供任何 update/delete。
+ * 寫一列稽核紀錄。寫下之後不再改;只有 purgeAgentLogs 會刪,而且只刪過了期限的。
  *
  * best-effort(失敗只 console.error,不 throw):呼叫端已經執行完了 —— 對一個
  * 已經寫進 DB 的 write 而言,這裡再 throw 只會讓 admin 看到一個錯誤訊息,而動作
@@ -99,6 +150,7 @@ function errorSummary(outcome: Extract<AgentToolResult, { ok: false }>): string 
 export async function recordAgentToolRun(entry: AgentAuditEntry): Promise<void> {
   const { outcome } = entry;
   try {
+    const trace = outcome.ok ? resultTrace(outcome.result) : null;
     await db()
       .insert(agentAudit)
       .values({
@@ -109,11 +161,9 @@ export async function recordAgentToolRun(entry: AgentAuditEntry): Promise<void> 
         tool: entry.toolName,
         kind: entry.kind,
         source: entry.source,
-        args: jsonSummary(entry.args, AGENT_AUDIT_ARGS_MAX),
+        args: jsonSummary(entry.privateText ? withoutText(entry.args) : entry.args, AGENT_AUDIT_ARGS_MAX),
         ok: outcome.ok ? 1 : 0,
-        result: outcome.ok
-          ? jsonSummary(outcome.result, AGENT_AUDIT_RESULT_MAX)
-          : null,
+        result: trace ? JSON.stringify(trace) : null,
         error: outcome.ok ? null : errorSummary(outcome),
         app: entry.app ? truncate(entry.app, AGENT_AUDIT_APP_MAX) : null,
         summary: entry.summary ? truncate(entry.summary, AGENT_AUDIT_SUMMARY_MAX) : null,
@@ -125,11 +175,25 @@ export async function recordAgentToolRun(entry: AgentAuditEntry): Promise<void> 
   }
 }
 
+/**
+ * 刪掉過了期限的:執行紀錄 AGENT_AUDIT_KEEP_DAYS 天,助理的執行與變更 AGENT_RUN_KEEP_MS(平常開新的
+ * 執行時就清,這裡管的是後來沒有人再用助理的站)。三句都走時間索引,只讀到要刪的那幾列。回傳刪了幾列。
+ */
+export async function purgeAgentLogs(now: number): Promise<number> {
+  const conn = db();
+  const results = await conn.batch([
+    conn.delete(agentAudit).where(lt(agentAudit.at, now - AGENT_AUDIT_KEEP_DAYS * 24 * 60 * 60 * 1000)),
+    conn.delete(agentRuns).where(lt(agentRuns.createdAt, now - AGENT_RUN_KEEP_MS)),
+    conn.delete(agentChanges).where(lt(agentChanges.createdAt, now - AGENT_RUN_KEEP_MS)),
+  ]);
+  return results.reduce((sum, result) => sum + result.meta.changes, 0);
+}
+
 // ── 讀取 ────────────────────────────────────────────────────────────────────
 // spec §1.3 的最後一句:「admin 可在面板查看」。這裡是那句話的資料層;頁面在
 // src/app/(admin)/admin/agent/audit/。讀取只有這一種形狀 —— **最近 N 列 + 篩選**,
 // 走 agent_audit_at_desc 索引。沒有「依 id 取單列」:稽核是拿來翻的,不是拿來
-// 連結的;沒有 COUNT:一張只會長不會縮的表,總數這個數字每看一次都要掃全表,
+// 連結的;沒有 COUNT:總數這個數字每看一次都要掃全表,
 // 而它回答不了任何「發生了什麼」的問題。
 
 /** 篩選條件。全部可省略 = 最近 N 列。 */

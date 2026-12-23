@@ -1475,7 +1475,7 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "agent.audit.link": "執行紀錄",
   "agent.audit.title": "AI 小幫手執行紀錄",
   "agent.audit.subtitle":
-    "AI 小幫手在這個站上執行過的每一個工具 —— 它自己做的查詢與草稿，以及你核可過的變更。",
+    "AI 小幫手在這個站上執行過的每一個工具 —— 它自己做的查詢與草稿，以及你核可過的變更。只記讀了哪一筆，不記內容；保留 {days} 天。",
   "agent.audit.back": "回到 AI 小幫手",
   "agent.audit.filter.all": "全部",
   "agent.audit.filter.read": "查詢",

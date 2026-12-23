@@ -12,7 +12,7 @@
 - `admin-nav.ts`: the admin sidebar menu and sections (layout + roles matrix share it).
 - `staff-roles.ts`: custom roles in D1 (`staff_roles`, `users.staff_role_id`).
 - `cf.ts`: Cloudflare env accessors (`getEnv`, `getDB`, `getStorage`).
-- `db.ts`: drizzle wrapper (uses `getDB()`).
+- `db.ts`: drizzle wrapper (uses `getDB()`). A failed query's error says which query, never the values in it.
 - `security.ts`: origin check + timing-safe compare.
 - `csp.ts`: every Content-Security-Policy string (zero deps: `next.config.ts` loads it
   and sends them all as fixed headers). Public pages enforce a static script policy

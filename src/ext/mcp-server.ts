@@ -214,6 +214,7 @@ async function callTool(params: Record<string, unknown>, session: McpSession): P
     args,
     outcome,
     summary,
+    privateText: tool.privateText,
   });
   return toolResult(tool, outcome, summary, registry);
 }

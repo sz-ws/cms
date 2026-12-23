@@ -167,7 +167,7 @@ export function plainCall(tool: AgentTool, input: unknown, locale: Locale, subje
   if (tool.kind === "read") return resolveLocalizedString(tool.label, locale);
   if (!tool.summarize && !subject?.summary) return undefined;
   const summary = changeSummary(tool, input, locale, subject);
-  return subject?.title ? `${summary} · ${truncate(subject.title, 200)}` : summary;
+  return subject?.title && !tool.privateText ? `${summary} · ${truncate(subject.title, 200)}` : summary;
 }
 
 /**

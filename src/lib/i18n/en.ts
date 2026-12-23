@@ -1514,7 +1514,7 @@ export const en = {
   "agent.audit.link": "Activity log",
   "agent.audit.title": "Assistant activity",
   "agent.audit.subtitle":
-    "Every tool the assistant has run on this site — the lookups and drafts it did on its own, and the changes you approved.",
+    "Every tool the assistant has run on this site — the lookups and drafts it did on its own, and the changes you approved. It records which entries were read, not what they say, and keeps {days} days.",
   "agent.audit.back": "Back to the assistant",
   "agent.audit.filter.all": "All",
   "agent.audit.filter.read": "Lookups",

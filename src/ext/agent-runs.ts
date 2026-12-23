@@ -2,7 +2,7 @@ import { and, asc, eq, gt, lt, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { agentChanges, agentRuns } from "@/lib/schema";
 import { adminUrlOf } from "./agent-admin-url";
-import { recordAgentToolRun } from "./agent-audit";
+import { AGENT_RUN_KEEP_MS, recordAgentToolRun } from "./agent-audit";
 import type { AgentPreview } from "./agent-preview";
 import { changePreview, plainCall } from "./agent-tool-results";
 import type { Locale } from "@/lib/i18n/index";
@@ -131,7 +131,7 @@ const EXECUTE_MAX_MS = 20_000;
 /** 領走之後這麼久還沒有結果,就當作中斷了。 */
 const RUNNING_STALE_MS = 120_000;
 /** 暫存資料留多久。 */
-const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+const KEEP_MS = AGENT_RUN_KEEP_MS;
 
 function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
@@ -237,7 +237,7 @@ export async function openRun(userId: string, runId: string | undefined, byPerso
       return fresh;
     }
   }
-  // 順手清掉過期的。沒有排程:沒有人用助理的站,這兩張表也不會長。
+  // 順手清掉過期的。後來沒有人再用助理的站,由一天一次的 purgeAgentLogs 清。
   await db().delete(agentRuns).where(lt(agentRuns.createdAt, now - KEEP_MS));
   await db().delete(agentChanges).where(lt(agentChanges.createdAt, now - KEEP_MS));
   const run: AgentRun = {
@@ -484,6 +484,7 @@ async function runChange(row: AgentChangeRow, tool: AgentTool | null, ctx: Agent
     args,
     outcome,
     summary,
+    privateText: tool.privateText,
   });
   if (outcome.ok) {
     const text = JSON.stringify(outcome.result ?? null) ?? "null";
