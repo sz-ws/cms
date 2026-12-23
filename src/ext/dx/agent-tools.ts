@@ -20,6 +20,7 @@ import {
   entriesRisk,
   entrySubject,
   entryTitle,
+  publishes,
   readEntry,
   removedLinkWarnings,
   richtextLines,
@@ -461,7 +462,7 @@ export function contentTypeAgentTools(
               `If a block can't be found, the error lists the blocks. Returns the new list of blocks ` +
               `(index, type, first words). Rich text fields: ${richtextKeys.join(", ")}.`,
             kind: "write",
-            risk: async (ctx, args) => entriesRisk([await (await providerFor(ctx)).get(def.type, args.id)], false),
+            risk: (_ctx, args) => entriesRisk(def.type, [args.id], false),
             subject: async (ctx, args) => entrySubject(ct, await (await providerFor(ctx)).get(def.type, args.id)),
             schema: editTextSchema,
             summarize: (_args, locale) => {
@@ -506,7 +507,7 @@ export function contentTypeAgentTools(
       kind: "write",
       // 只新增一筆,不動任何既有資料(外部 AI App 據此少一次警告,見 AgentTool.destructive)。
       destructive: false,
-      risk: async (_ctx, args) => (args.status === "published" ? "live" : "draft"),
+      risk: async (_ctx, args) => (publishes(args) ? "live" : "draft"),
       subject: async (_ctx, args) => {
         const title = entryTitle(ct, { id: "", slug: args.slug ?? null, data: args.data });
         return title ? { title } : {};
@@ -542,8 +543,7 @@ export function contentTypeAgentTools(
           : "") +
         `${mediaNote}Fields: ${fieldsDoc}`,
       kind: "write",
-      risk: async (ctx, args) =>
-        entriesRisk([await (await providerFor(ctx)).get(def.type, args.id)], args.status === "published"),
+      risk: (_ctx, args) => entriesRisk(def.type, [args.id], publishes(args)),
       subject: async (ctx, args) => entrySubject(ct, await (await providerFor(ctx)).get(def.type, args.id)),
       schema: z
         .object({

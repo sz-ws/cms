@@ -77,7 +77,9 @@
     never trusted for any of these. `agent-toolbox.ts`: which tools are sent to the model, and which wait for
     `core.tools.find`. `agent-run-tools.ts`: the tools the loop answers itself (plan, review, read more).
     `agent-tool-results.ts`: result limits, notices, card text, and `plainCall` (what a call did, in words; also
-    stored in `agent_audit.summary`). `agent-prompt.ts`: the system prompt.
+    stored in `agent_audit.summary`). `agent-prompt.ts`: the system prompt. Anything that changes between steps
+    (the date, the page, the task list) goes in the notes `withNotes` adds to one request, never in the system
+    prompt or the tools: a changed word there loses the provider's cache of everything after it.
     `agent-page-request.ts`: what the browser may say about the page the assistant was opened from (no imports;
     every admin page loads it).
   - `agent-tools-media.ts` (1.60.0): `core.media.list` (read), `core.media.upload` (write,
@@ -85,7 +87,8 @@
     and `core.media.set_alt` (write, up to 20 pictures).
   - `agent-guide.ts` (1.60.0): the guide for AI — orientation plus recipes built from what is
     enabled, each extension's `agentGuide`, then the owner's `core.ai.notes`. Appended to the
-    assistant's system prompt and sent as MCP `initialize` instructions.
+    assistant's system prompt and sent as MCP `initialize` instructions. The assistant's changes wait on a review
+    card and a connection's run at once, so the recipes differ (`reviewCard`).
   - `agent-skills.ts`: skills — a job written down for the assistant (`{ id, title, when, instructions }`).
     Sources: `Extension.agentSkills`, the same field in a declarative manifest (coreApi `^2.3.0`),
     `registerAgentSkills(extId, …)` for a code layer on a declarative plugin (the built-in blog's), and the
@@ -100,7 +103,8 @@
     `dx/install-commit.ts` as a registry install, with source `site`: `installVerdict` asks before a registry
     install replaces one, and the builder refuses any row whose source is not `site`.
   - `agent-tools-settings.ts`: `core.settings.update` (`panelOnly`). It only accepts settings whose definition
-    says `agentEditable: true` (core's in `src/lib/settings.ts`, an extension's in `settings[]`). Never mark
+    says `agentEditable: true` (core's in `src/lib/settings.ts`, a compiled extension's in `settings[]`; a declarative
+    manifest that carries the key is refused, so a plugin from a store cannot open its settings to the assistant). Never mark
     a secret, or anything about payment, sign-in, access, plugin sources, the assistant or custom code.
   - `AgentTool.panelOnly`: not listed to AI connections (MCP) and refused when called there. For writes a
     person must see a preview of first; a write-scope connection runs a write as soon as it is called.

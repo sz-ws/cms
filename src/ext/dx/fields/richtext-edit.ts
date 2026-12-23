@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { richtextImageSrc, stringToDoc } from "./richtext-schema";
-import { AGENT_PREVIEW_MAX_TEXT, type AgentPreviewLine } from "../../agent-preview";
+import { richtextBlocksToMarkdown } from "./richtext-markdown";
+import { previewPair, previewText, type AgentPreviewLine } from "../../agent-preview";
 
 // 1.70.0:改 richtext 的一部分,不必整份重寫。
 //
@@ -164,29 +165,55 @@ export function applyRichtextEdits(
   return { ok: true, doc: { ...doc, content }, steps };
 }
 
+/** 同 blockText,連結後面寫出它的網址:換掉的可能只有網址。 */
+function shownText(node: JSONContent): string {
+  if (node.type !== "text") return node.type === "image" ? blockText(node) : (node.content ?? []).map(shownText).join("");
+  const href: unknown = node.marks?.find((mark) => mark.type === "link")?.attrs?.href;
+  return typeof href === "string" && href !== node.text ? `${blockText(node)} (${href})` : blockText(node);
+}
+
 /** 一塊 → 預覽的一行。圖片帶路徑(認不出來的當成一般文字行),標題標出來。 */
-function previewLine(step: RichtextStep): AgentPreviewLine {
+function previewLine({ change, node }: RichtextStep, text: string): AgentPreviewLine {
+  const image = node.type === "image" ? richtextImageSrc(node.attrs?.src) : null;
+  return { change, text, ...(image ? { image } : {}), ...(node.type === "heading" ? { heading: true } : {}) };
+}
+
+function lineText(step: RichtextStep): string {
   const { node } = step;
-  const clip = (text: string) => {
-    const flat = text.replace(/\s+/g, " ").trim();
-    return flat.length > AGENT_PREVIEW_MAX_TEXT ? `${flat.slice(0, AGENT_PREVIEW_MAX_TEXT - 1)}…` : flat;
-  };
-  if (node.type === "image") {
-    const image = richtextImageSrc(node.attrs?.src);
-    const alt = typeof node.attrs?.alt === "string" ? node.attrs.alt : "";
-    return image ? { change: step.change, text: clip(alt), image } : { change: step.change, text: clip(blockText(node)) };
+  if (node.type === "image" && richtextImageSrc(node.attrs?.src)) return typeof node.attrs?.alt === "string" ? node.attrs.alt : "";
+  return step.change === "kept" ? blockText(node) : shownText(node);
+}
+
+/** 每一塊顯示的字。連著的「拿掉幾塊、放上幾塊」照順序配成前後兩段,看得出差在哪裡。 */
+function stepTexts(steps: readonly RichtextStep[]): string[] {
+  const texts = steps.map((step) => previewText(lineText(step)));
+  for (let i = 0; i < steps.length; ) {
+    let added = i;
+    while (steps[added]?.change === "removed") added++;
+    for (let k = 0; i + k < added && steps[added + k]?.change === "added"; k++) {
+      const [before, after] = [steps[i + k]!, steps[added + k]!];
+      let pair: [string, string] = [lineText(before), lineText(after)];
+      const image = (node: JSONContent) => (node.type === "image" ? node.attrs?.src : undefined);
+      // 字一樣、變的是格式:寫出 Markdown;Markdown 也寫不出來的(對齊方式…)寫出設定本身。
+      if (pair[0] === pair[1] && before.node.type === after.node.type && image(before.node) === image(after.node)) {
+        const markdown = richtextBlocksToMarkdown({ type: "doc", content: [before.node, after.node] });
+        pair =
+          markdown.length === 2 && markdown[0] !== markdown[1]
+            ? [markdown[0]!, markdown[1]!]
+            : [`${pair[0]} ${JSON.stringify(before.node.attrs ?? {})}`, `${pair[1]} ${JSON.stringify(after.node.attrs ?? {})}`];
+      }
+      [texts[i + k], texts[added + k]] = previewPair(...pair);
+    }
+    i = Math.max(added, i + 1);
   }
-  return {
-    change: step.change,
-    text: clip(blockText(node)),
-    ...(node.type === "heading" ? { heading: true } : {}),
-  };
+  return texts;
 }
 
 /** 改動的每一塊,加上緊鄰的前後各一塊沒變的內容當位置,其餘沒變的收成「中間 N 段」。 */
 export function richtextChangeLines(steps: readonly RichtextStep[]): AgentPreviewLine[] {
   const changedAt = (i: number) => i >= 0 && i < steps.length && steps[i]!.change !== "kept";
   const near = (i: number) => changedAt(i - 1) || changedAt(i + 1);
+  const texts = stepTexts(steps);
   const lines: AgentPreviewLine[] = [];
   let skipped = 0;
   for (const [i, step] of steps.entries()) {
@@ -196,7 +223,7 @@ export function richtextChangeLines(steps: readonly RichtextStep[]): AgentPrevie
     }
     if (skipped > 0) lines.push({ change: "gap", count: skipped });
     skipped = 0;
-    lines.push(previewLine(step));
+    lines.push(previewLine(step, texts[i]!));
   }
   if (skipped > 0) lines.push({ change: "gap", count: skipped });
   return lines;

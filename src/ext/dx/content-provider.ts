@@ -528,6 +528,22 @@ function rowToEntry(row: ContentRow): ContentEntry {
 
 // ---- provider 實作 ----
 
+/** 這份 data 的網址代稱(還沒看有沒有撞名);沒有來源是 null。 */
+export function derivedSlug(def: ContentTypeDef | undefined, data: Record<string, unknown>): string | null {
+  // 明確 slug 欄位優先,其次 slugField 指定的來源欄位。手打的 slug 與標題走同一支
+  // slugify(./slug.ts,client 的 SlugField 也用它),所以存下來的就是表單上預覽的那個;
+  // 明確給了但正規化後是空的(純標點 / 純 emoji)→ "",不退回標題 —— 沿用既有契約。
+  const explicit = data["slug"];
+  if (typeof explicit === "string" && explicit.length > 0)
+    return slugify(explicit);
+  const src = def?.slugField;
+  if (src) {
+    const v = data[src];
+    if (typeof v === "string" && v.length > 0) return slugify(v);
+  }
+  return null;
+}
+
 export class CoreContentProvider implements ContentProvider {
   // type def 快取:僅供 validation 用(ensureType 無 DDL 副作用)。
   private readonly typeDefs = new Map<string, ContentTypeDef>();
@@ -621,22 +637,8 @@ export class CoreContentProvider implements ContentProvider {
     return new Set(rows.flatMap((r) => (r.id !== excludeId && r.slug ? [r.slug] : [])));
   }
 
-  private deriveSlug(
-    def: ContentTypeDef | undefined,
-    data: Record<string, unknown>,
-  ): string | null {
-    // 明確 slug 欄位優先,其次 slugField 指定的來源欄位。手打的 slug 與標題走同一支
-    // slugify(./slug.ts,client 的 SlugField 也用它),所以存下來的就是表單上預覽的那個;
-    // 明確給了但正規化後是空的(純標點 / 純 emoji)→ "",不退回標題 —— 沿用既有契約。
-    const explicit = data["slug"];
-    if (typeof explicit === "string" && explicit.length > 0)
-      return slugify(explicit);
-    const src = def?.slugField;
-    if (src) {
-      const v = data[src];
-      if (typeof v === "string" && v.length > 0) return slugify(v);
-    }
-    return null;
+  private deriveSlug(def: ContentTypeDef | undefined, data: Record<string, unknown>): string | null {
+    return derivedSlug(def, data);
   }
 
   async create(

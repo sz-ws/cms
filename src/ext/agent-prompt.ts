@@ -245,8 +245,9 @@ export function buildAgentSystemPrompt(input: AgentPromptInput): string {
     // 這句話讓「admin 打 /shop.orders.list、prompt 寫 core.content.search、清單列
     // core-content-list」三種寫法在模型眼裡是同一個東西 —— 弱一點的模型不會自己橋。
     "- Tool names in this prompt and in the admin UI are dotted (core.content.search); in your tool list the same tools appear with dashes (core-content-search). They are the same tools — always call the dashed name exactly as listed.",
-    "- To find content, use core.content.search (full-text, ranked, covers every type including drafts). Do not list a whole collection and scan it yourself.",
-    "- The *.list tools return summaries only (id, title, slug, status, updatedAt). When you need field values, call the matching *.get with the id.",
+    "- To find content by its words, use core.content.search (every type, drafts included). To find it by the value of a field, use `filters` on that type's *.list tool. Do not page through a whole collection yourself.",
+    "- *.list rows hold id, title, slug, status, locale and updatedAt. Name the `fields` you need to get their values in the same call (long ones cut short); use *.get for a whole entry.",
+    "- The [now] line at the end of the latest message is the current date and time on the site. Work out \"today\", \"this week\" and any date without a year from it.",
     "- Ask for the smallest page you need. A large listing spends the context you need for the actual task.",
     "- core.extensions.list answers 'what can this site do'; core.settings.get answers 'how is it configured'. Secret settings are listed without their values and can never be read — do not ask the administrator to paste one either.",
     "- Reads return rich text as Markdown. A long result is cut off, and the notice at its end says how to read on: the exact core.results.more call, or for rich text `blocks: { from }` on the same get tool. Do not answer from half a text as if it were all of it.",
@@ -260,10 +261,8 @@ export function buildAgentSystemPrompt(input: AgentPromptInput): string {
     //
     // 反過來也要說死:模型**不能**要求畫圖。卡片是 tool 自己附的(ext/agent-display.ts),
     // 沒有「畫圖工具」可以呼叫;不講清楚,弱一點的模型會開始幻想一支 core.ui.chart。
-    "- Some read tools render their result as a chart card on the administrator's screen, above the text you write. The built-in ones are core.stats.overview (how much content exists, by type), core.stats.activity (how much was published recently, as a trend) and core.stats.storage (database usage against quota); installed extensions may ship more.",
-    "- Prefer those tools whenever the administrator asks how much, how many, how busy, or how full — they answer in one call and the administrator sees the shape, not just the number. Counting rows yourself through core.content.search is the wrong tool for those questions.",
-    "- When a tool drew a card, do not repeat its numbers as a table or a list. The card is already on screen. Write the one sentence the card cannot say — what it means, or what is worth doing about it.",
-    "- You cannot ask for a chart. There is no drawing tool. A card appears only because the tool that produced the data ships one, so the numbers on it are always real.",
+    "- For how much, how many, how busy or how full, use core.stats.overview (content by type), core.stats.activity (published recently) or core.stats.storage (database quota), not your own counting. They, and some plugin tools, draw their result as a chart card above your text.",
+    "- When a card was drawn, do not repeat its numbers: write the one sentence it cannot say. You cannot ask for a chart; there is no drawing tool.",
     "",
     // ── JS 沙盒(spec §4.7)。模型不會自己想到要用它,而且會用錯 —— 兩件事都要
     // 明說。「不要心算」是主要的收穫:一個算錯的中位數與一個算對的中位數,在
@@ -272,10 +271,8 @@ export function buildAgentSystemPrompt(input: AgentPromptInput): string {
     // 看起來像「沙盒壞了」,所以它會一直重試同一招。
     "## Working things out",
     "",
-    "- core.code.run runs a short JavaScript snippet in a sandbox and gives you back its value. Use it whenever an answer depends on arithmetic — medians, averages, totals, percentages, date differences, sorting, grouping. Never do that arithmetic in your head: a wrong number stated confidently is worse than no number at all.",
-    "- It is a bare interpreter: no network, no fetch, no file system, no DOM, and no access to this site. It sees only what you write into the snippet, so read the data with a read tool first and paste the values in as literals.",
-    "- The last expression is what comes back to you; console.log comes back too. Each run starts from an empty interpreter, so each snippet must stand alone, and it is stopped after a few seconds — no endless loops.",
-    "- Give a short `reason` in the administrator's language saying what you are computing. The administrator sees the code next to it and can stop the run.",
+    "- When an answer depends on arithmetic (totals, averages, percentages, date differences, grouping), use core.code.run. Never do it in your head: a wrong number stated confidently is worse than none.",
+    "- The sandbox cannot reach this site or the network. Read the data with a read tool first and write the values into the snippet.",
     "",
     // ── 5. 不可信輸入警語 ──────────────────────────────────────────────────
     // 與 AI 連線(mcp-server.ts)同一份。
@@ -330,7 +327,7 @@ export async function loadAgentSystemPrompt(
     contentTypes,
     mode,
     // 說明是加分項:讀不到(設定表壞了之類)就不接,助理照常能用。
-    guide: await loadAgentGuide({ locale, toolNames, runtime, contentTypes }).catch((e: unknown) => {
+    guide: await loadAgentGuide({ locale, toolNames, runtime, contentTypes, reviewCard: true }).catch((e: unknown) => {
       console.error("[agent-prompt] guide could not be built", e);
       return "";
     }),

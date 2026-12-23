@@ -210,11 +210,15 @@ export async function POST(req: Request): Promise<Response> {
     { createServices },
     { loadAgentSystemPrompt, resolveLocale },
     { runAgentChat },
+    { getSiteTimeZone },
+    { summarizeError },
   ] = await Promise.all([
     import("@/ext/agent-tools-runtime"),
     import("@/ext/services"),
     import("@/ext/agent-prompt"),
     import("@/ext/agent-loop"),
+    import("@/lib/datetime-server"),
+    import("@/ext/agent-tools"),
   ]);
 
   // 解析一次,兩個消費者共用:system prompt 的「Reply in …」與確認卡摘要的語言
@@ -224,10 +228,11 @@ export async function POST(req: Request): Promise<Response> {
   // 因此不可能分叉(agent-tools-runtime.ts 檔頭)。system prompt 裡的說明(1.60.0)
   // 也讀同一份,只寫得出這次真的交給模型的 tool。
   const registryPromise = buildAgentToolRegistry();
-  const [registry, services, system, page] = await Promise.all([
+  const [registry, services, system, timeZone, page] = await Promise.all([
     registryPromise,
     createServices("core"),
     registryPromise.then((built) => loadAgentSystemPrompt(locale, built, parsed.mode)),
+    getSiteTimeZone(),
     parsed.page ? pageNote(parsed.page, locale) : undefined,
   ]);
 
@@ -237,6 +242,7 @@ export async function POST(req: Request): Promise<Response> {
     registry,
     ctx: { user, services },
     locale,
+    timeZone,
     mode: parsed.mode,
     ...(page ? { page } : {}),
     ...(parsed.runId ? { runId: parsed.runId } : {}),
@@ -244,9 +250,10 @@ export async function POST(req: Request): Promise<Response> {
   };
 
   if (wantsEventStream(req)) {
-    return sseResponse((onEvent) =>
+    return sseResponse(
       // signal:client 關掉分頁/按下開新對話時,正在等的上游呼叫一起中斷,不再往下跑。
-      runAgentChat({ ...params, onEvent, signal: req.signal }),
+      (onEvent) => runAgentChat({ ...params, onEvent, signal: req.signal }),
+      summarizeError,
     );
   }
 
@@ -293,6 +300,7 @@ function wantsEventStream(req: Request): boolean {
  */
 function sseResponse(
   run: (onEvent: (event: AgentLoopEvent) => void) => Promise<AgentChatOutcome>,
+  describeError: (e: unknown) => string,
 ): Response {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
@@ -321,9 +329,10 @@ function sseResponse(
       } catch (e) {
         // runAgentChat 永不 throw(該函式的註解),這是保底:少了它,一個意外的
         // 例外會變成「串流開著、永遠不送 outcome」,前端就一直轉。
+        console.error("[agent chat] run failed", e);
         send("outcome", {
           status: "error",
-          error: e instanceof Error ? e.message : "stream_error",
+          error: describeError(e),
           appended: [],
           steps: 0,
           toolCalls: [],

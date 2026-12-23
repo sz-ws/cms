@@ -117,6 +117,17 @@ describe("buildAgentGuide", () => {
     expect(guide).not.toContain("moreImages");
   });
 
+  it("後台助理的修改要等核可卡:說明不叫它先看結果、也不叫它先問要不要上架", () => {
+    const card = buildAgentGuide(input({ reviewCard: true }));
+    expect(card).toContain("call core.changes.review before a step that needs its id or key");
+    expect(card).toContain('pass status: "published" when you create it');
+    expect(card).not.toContain("once the user agrees");
+    // AI 連線的修改叫了就做,沒有卡片,也沒有那個工具。
+    const direct = buildAgentGuide(input());
+    expect(direct).toContain("once the user agrees");
+    expect(direct).not.toContain("core.changes.review");
+  });
+
   it("follows the admin language", () => {
     const guide = buildAgentGuide(input({ locale: "zh-Hant" }));
     expect(guide).toContain("### 從零建立一個完整的商品(catalog.product)");

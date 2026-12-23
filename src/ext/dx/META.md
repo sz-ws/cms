@@ -39,7 +39,7 @@
   - `agent-tools-site.ts`: `core.site.worklist` and `core.translation.*`.
   - `agent-page.ts`: a path (admin or public) to the entry or list it shows, and the note about it for the model.
     The title is always read here; titles and selected text go in as quoted data.
-  - `agent-suggestions.ts`: what an empty assistant panel offers, counted from the site's content without the model.
+  - `agent-suggestions.ts`: what an empty assistant panel offers, counted from the site's content without the model. Only offer what the tools can finish; the assistant cannot see pictures.
   - `translation.ts`: which text of an entry's other-language version is missing or outdated
     (`content_translations`, migration 0030). Writes drafts only.
   - `views/`: generic declarative UI surfaces (platform-level — see its own META).

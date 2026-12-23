@@ -1920,7 +1920,7 @@
 // `{ id, title, when, instructions }`, loaded with `core.skills.load`. `registerAgentSkills` is for code that accompanies
 // a declarative plugin. `AgentTool.risk` ("draft" | "live" | "sensitive", unset = sensitive) and `AgentTool.panelOnly`
 // (never offered to an outside AI connection). `settings[].agentEditable` lets the assistant propose a change to a
-// setting that is not secret. New tools: `core.tools.find`, `core.section.get/draft/install/update`,
+// setting that is not secret (compiled plugins only; declarative manifests refuse it). New tools: `core.tools.find`, `core.section.get/draft/install/update`,
 // `core.settings.update`. Sections made on the site are stored with source `site`; replacing one from a registry needs
 // `confirmSource`. `ContentProvider.update` takes optional `{ expectedUpdatedAt }` and throws `ContentConflictError` when the
 // entry changed since. Content PUT accepts `x-entry-version`: 409 `edit_conflict` with the current entry, 400
@@ -1931,7 +1931,7 @@
 // result's `adminUrl` becomes a link on the card. `/api/admin/agent/execute` takes `{ changeSetId, approve, reject }`,
 // never a tool name or arguments (migration 0029).
 // `AgentTool.label` (a read tool's name for people); `subject` may return `summary` and `entry`; preview lines accept
-// `label` and `{ change: "more", count }` (migration 0033).
+// `label` and `{ change: "more", count }`, and hold up to 2,000 characters (migration 0033).
 // `ContentProvider.getMany?(type, ids)` (optional) reads many entries in one call; providers without it are read one by
 // one, as before.
 // `ContentProvider.delete` moves an entry to the trash, restorable for 30 days; pass `{ permanent: true }` to delete for

@@ -11,7 +11,7 @@ import { getPlainSetting } from "@/lib/settings";
 import type { Locale } from "@/lib/i18n/index";
 import { defineAgentTool, readStringArg } from "./agent-tools";
 import type { AgentTool, AgentToolCtx } from "./agent-tools";
-import { AGENT_PREVIEW_MAX_TEXT, type AgentPreviewLine } from "./agent-preview";
+import { previewText, type AgentPreviewLine } from "./agent-preview";
 import type { UploadProvider } from "./capabilities";
 import { isMediaKey } from "./dx/media-key";
 
@@ -161,12 +161,6 @@ async function listMedia(ctx: AgentToolCtx, args: ListArgs) {
   return { items, cursor: next ? formatListCursor(next) : null };
 }
 
-/** 媒體庫第一頁(100 個檔案)裡,沒有替代文字的圖片有幾張。 */
-export async function countImagesWithoutAlt(): Promise<number> {
-  const { files } = await listFiles("");
-  return files.filter((file) => isImage(file) && !file.alt && isAltTarget(file.key)).length;
-}
-
 // ---- set_alt ----
 
 const SET_ALT_MAX = 20;
@@ -217,8 +211,8 @@ async function altPreview(args: SetAltArgs) {
       const before = (await headFile(key))?.alt;
       const next = normalizeAlt(alt);
       return [
-        ...(before && before !== next ? [{ change: "removed" as const, text: before.slice(0, AGENT_PREVIEW_MAX_TEXT) }] : []),
-        { change: "added" as const, text: next.slice(0, AGENT_PREVIEW_MAX_TEXT), image: `/api/files/${key}` },
+        ...(before && before !== next ? [{ change: "removed" as const, text: previewText(before) }] : []),
+        { change: "added" as const, text: previewText(next), image: `/api/files/${key}` },
       ];
     }),
   );

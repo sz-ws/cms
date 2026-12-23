@@ -394,8 +394,14 @@ export type AgentToolResult =
   | { ok: true; result: unknown; revision?: CapturedRevision }
   | { ok: false; error: string; issues?: string[] };
 
-function summarizeError(e: unknown): string {
+/** 資料庫自己的錯誤(drizzle 會把整句 SQL 與裡面的值放進 message)。那不是寫給模型或站外的人看的。 */
+const DATABASE_ERROR_RE = /^Failed query:|\bD1_[A-Z_]*ERROR\b|\bSQLITE_[A-Z]+\b/;
+export const DATABASE_ERROR_SUMMARY =
+  "The site's database could not do this. If it was a change, read the current state before trying again.";
+
+export function summarizeError(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e);
+  if (DATABASE_ERROR_RE.test(raw)) return DATABASE_ERROR_SUMMARY;
   return raw.length > ERROR_SUMMARY_MAX
     ? `${raw.slice(0, ERROR_SUMMARY_MAX)}…`
     : raw;

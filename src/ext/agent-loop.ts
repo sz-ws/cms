@@ -52,6 +52,7 @@ import {
 } from "./agent-tool-results";
 import { AI_USAGE_FEATURE_AGENT_CHAT, recordAiUsage } from "./ai-usage";
 import type { Locale } from "@/lib/i18n/index";
+import { normalizeTimeZone, wallClock } from "@/lib/datetime";
 import { toAssistantMessage } from "./providers/ai";
 import type {
   AiChatContentBlock,
@@ -139,6 +140,10 @@ export const AGENT_RUN_TOKEN_BUDGET = 1_000_000;
 /** 同一個工具配同一組參數:第幾次開始不做、第幾次整個停下來。 */
 export const REPEAT_REFUSE_AT = 3;
 export const REPEAT_STOP_AT = 5;
+/** 一步最多收幾個工具呼叫。/chat 一則訊息最多 100 個區塊,超過的話這段對話就再也送不出去。 */
+export const AGENT_STEP_MAX_CALLS = 50;
+/** 工具呼叫的 id 與名字最長多少(/chat 收到 200)。 */
+const MAX_WIRE_ID_CHARS = 150;
 /** 模型在寫字時,多久看一次管理員有沒有按停止。 */
 const STOP_POLL_MS = 3_000;
 /**
@@ -347,6 +352,10 @@ export interface AgentChatParams {
    */
   page?: string;
   /**
+   * 站台時區(core.timeZone):跟模型說今天是哪一天。省略 = 預設時區。
+   */
+  timeZone?: string;
+  /**
    * admin 介面語言,只用來挑確認卡摘要的語言(AgentTool.summarize)。省略 → "en",
    * 與 getLocale() 未設定時的回答一致 —— route 一律傳,預設值是給直接呼叫 loop 的
    * 測試與工具用的。
@@ -497,15 +506,16 @@ async function runStreamStep(
  *
  * **③ 不能讓模型自己加額度。** 附註只說現況與「收口」,不提供任何「請求更多」的協定。
  */
-function withNotes(messages: readonly AiChatMessage[], notes: readonly string[], page?: string): AiChatMessage[] {
+function withNotes(messages: readonly AiChatMessage[], now: string, notes: readonly string[], page?: string): AiChatMessage[] {
   const last = messages.at(-1);
-  if ((notes.length === 0 && !page) || !last || last.role !== "user") return [...messages];
+  if (!last || last.role !== "user") return [...messages];
   return [
     ...messages.slice(0, -1),
     {
       ...last,
       content: [
         ...last.content,
+        { type: "text" as const, text: now, transient: true },
         ...(page ? [{ type: "text" as const, text: `[page] ${page}`, transient: true }] : []),
         ...(notes.length > 0 ? [{ type: "text" as const, text: `[system] ${notes.join("\n")}`, transient: true }] : []),
       ],
@@ -517,6 +527,14 @@ const FINAL_STEP_NOTE =
   "This is your final step in this run — no further tool calls will run. Answer now with what you already have: what is done, what is only staged, and what is left. Do not present unfinished work as finished.";
 const LAST_CALL_NOTE =
   "You have one tool-calling step left in this run. Prefer to stop calling tools and answer now: what is done, what is only staged, and what you would do next. The administrator can let you continue with everything above still in context. Do not ask for a larger budget; there is no way to grant one.";
+
+/** 今天是哪一天。放在附註而不是 system prompt:每分鐘都不同的字放在前面,整份前文的快取就沒了。 */
+function dateNote(timeZone: string): string {
+  const { year, month, day, hour, minute } = wallClock(Date.now(), timeZone);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const weekday = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(Date.UTC(year, month - 1, day));
+  return `[now] ${weekday}, ${year}-${pad(month)}-${pad(day)} ${pad(hour)}:${pad(minute)} in the site's time zone (${timeZone}).`;
+}
 
 function runNotes(run: AgentRun, staged: number): string[] {
   const left = AGENT_RUN_MAX_STEPS - run.steps;
@@ -614,6 +632,8 @@ class AgentLoop {
   private lastText = "";
   /** 已經準備好、還沒給人看的變更數。 */
   private staged = 0;
+  /** 上一步有幾個工具呼叫因為太多沒有收。 */
+  private cut = 0;
   private repeating = false;
 
   constructor(
@@ -691,7 +711,9 @@ class AgentLoop {
     if (this.params.signal?.aborted) return this.failed("aborted");
     if (!res.ok) return this.halt({ kind: "error", error: res.error ?? "unknown_error" });
 
-    const uses = this.ownIds(res.toolUses ?? []);
+    const asked = res.toolUses ?? [];
+    this.cut = Math.max(0, asked.length - AGENT_STEP_MAX_CALLS);
+    const uses = this.ownIds(asked.slice(0, AGENT_STEP_MAX_CALLS));
     this.lastText = res.text ?? "";
     this.model = res.model ?? this.model;
 
@@ -913,6 +935,14 @@ class AgentLoop {
       if (await isStopRequested(run.id)) {
         failed.push({ error: "stopped", detail: "The administrator pressed stop. Nothing was executed." });
         break;
+      }
+      // 前面幾筆在做的時候,這一筆可能被人發布或排了時間:那就跟其他上線中的一樣,等人核可。
+      if (now.length > 1) {
+        part.risk = await resolveToolRisk(tool, ctx, part.args);
+        if (part.risk !== "draft") {
+          fresh.push(part);
+          continue;
+        }
       }
       const subject = await toolSubject(tool, ctx, part.args);
       const summary = changeSummary(tool, part.args, this.locale, subject);
@@ -1167,7 +1197,14 @@ class AgentLoop {
     this.transcript = [...this.transcript, ...messages];
   }
 
-  /** 名字還原成正名;id 與對話裡既有的撞號就換一個(workers-ai 的 id 是合成的,每一輪都從頭算)。 */
+  /** 上一步要求得太多,說明只做了前面幾個。 */
+  private cutNote(): string[] {
+    return this.cut > 0
+      ? [`You asked for ${AGENT_STEP_MAX_CALLS + this.cut} tool calls at once; only the first ${AGENT_STEP_MAX_CALLS} were taken. Ask again for the others if you still need them.`]
+      : [];
+  }
+
+  /** 名字還原成正名、空的和太長的收成 /chat 收得下的樣子;id 與對話裡既有的撞號就換一個(workers-ai 的 id 是合成的,每一輪都從頭算)。 */
   private ownIds(uses: readonly AiChatToolUse[]): AiChatToolUse[] {
     const taken = new Set(
       this.transcript.flatMap((message) =>
@@ -1175,10 +1212,11 @@ class AgentLoop {
       ),
     );
     return uses.map((use) => {
-      let id = use.id;
-      for (let n = 2; taken.has(id); n++) id = `${use.id}_${n}`;
+      const base = use.id.slice(0, MAX_WIRE_ID_CHARS) || "call";
+      let id = base;
+      for (let n = 2; taken.has(id); n++) id = `${base}_${n}`;
       taken.add(id);
-      return { ...use, id, name: this.toolbox.resolve(use.name) };
+      return { ...use, id, name: this.toolbox.resolve(use.name).slice(0, MAX_WIRE_ID_CHARS) || "unnamed" };
     });
   }
 
@@ -1202,7 +1240,7 @@ class AgentLoop {
     }, STOP_POLL_MS);
 
     const opts: AiChatOptions = {
-      messages: withNotes(this.transcript, runNotes(run, this.staged), params.page),
+      messages: withNotes(this.transcript, dateNote(normalizeTimeZone(params.timeZone)), [...this.cutNote(), ...runNotes(run, this.staged)], params.page),
       tools: this.toolbox.list(),
       system: params.system,
       maxTokens: AGENT_MAX_TOKENS,
