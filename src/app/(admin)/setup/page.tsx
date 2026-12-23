@@ -1,7 +1,10 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { users } from "@/lib/schema";
-import { getLocale, getMessages } from "@/lib/i18n/server";
+import { getPlainSetting } from "@/lib/settings";
+import { getMessages } from "@/lib/i18n/server";
+import { localeFromAcceptLanguage } from "@/lib/i18n/accept-language";
 import { I18nProvider } from "@/lib/i18n/I18nProvider";
 import { SetupForm } from "./SetupForm";
 
@@ -13,7 +16,12 @@ export default async function SetupPage() {
   const rows = await db().select({ id: users.id }).from(users).limit(1);
   if (rows.length > 0) redirect("/login?from=setup");
 
-  const locale = await getLocale();
+  // 還沒有人選過語言:照瀏覽器的。送出時一起存成後台與內容的預設語言(api/setup)。
+  const saved = await getPlainSetting<string>("core.locale", "");
+  const locale =
+    saved === "zh-Hant" || saved === "en"
+      ? saved
+      : localeFromAcceptLanguage((await headers()).get("accept-language"));
   const messages = getMessages(locale);
 
   return (
