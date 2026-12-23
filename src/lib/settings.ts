@@ -337,8 +337,8 @@ export const CORE_SETTINGS: SettingField[] = [
     group: "seo",
     label: { en: "Allow search engines", "zh-Hant": "允許搜尋引擎收錄" },
     description: {
-      en: "When off, /robots.txt asks every crawler to stay out of the whole site. Changes take up to 5 minutes.",
-      "zh-Hant": "關閉後，/robots.txt 會要求所有搜尋引擎不要收錄整個網站。改動最多 5 分鐘後生效。",
+      en: "When off, /robots.txt asks every crawler to stay out of the whole site. When on, search engines may also list images and files your pages link to. Changes take up to 5 minutes.",
+      "zh-Hant": "關閉後，/robots.txt 會要求所有搜尋引擎不要收錄整個網站。開啟時，頁面上的圖片與連結的檔案也可能被收錄。改動最多 5 分鐘後生效。",
     },
     type: "boolean",
     default: true,

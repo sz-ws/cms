@@ -44,6 +44,7 @@ import { fill } from "../src/ext/slots";
 import { escapeXml } from "../src/ext/dx/seo-xml";
 import { GET as sitemapIndex } from "../src/app/sitemap.xml/route";
 import { GET as sitemapChild } from "../src/app/sitemap/[page]/route";
+import robots from "../src/app/robots";
 import { GET as feedXml } from "../src/app/feed.xml/route";
 
 type TestEnv = { DB: D1Database };
@@ -451,5 +452,30 @@ describe("getSeoSnapshot — pages reported through the SitemapPaths slot", () =
     } finally {
       logged.mockRestore();
     }
+  });
+});
+
+// 照 RFC 9309 判斷:對得上的規則裡最長的贏,一樣長時 allow 贏。
+function crawlable(rules: { allow?: string | string[]; disallow?: string | string[] }, path: string): boolean {
+  const longest = (list: string | string[] | undefined) =>
+    Math.max(-1, ...[list ?? []].flat().filter((rule) => path.startsWith(rule)).map((rule) => rule.length));
+  return longest(rules.allow) >= longest(rules.disallow);
+}
+
+describe("robots.txt", () => {
+  it("lets crawlers fetch the images pages show, and nothing else under /api", async () => {
+    const { rules } = await robots();
+    const rule = [rules].flat()[0];
+    for (const path of ["/", "/blog/hello", "/api/files/core/2026/01/a.jpg?w=640", "/api/og/blog/post/hello?v=1"]) {
+      expect(crawlable(rule, path), path).toBe(true);
+    }
+    for (const path of ["/admin", "/admin/ext/blog", "/api/users", "/api/ext/blog/post", "/api/content/x"]) {
+      expect(crawlable(rule, path), path).toBe(false);
+    }
+  });
+
+  it("still blocks everything when search engines are not allowed", async () => {
+    settingsStore.set("core.seo.robots", false);
+    expect(await robots()).toEqual({ rules: { userAgent: "*", disallow: "/" } });
   });
 });
