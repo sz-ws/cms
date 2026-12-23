@@ -2,7 +2,8 @@
 
 - Per-type field renderer registry (FIELD_COMPONENTS map in `index.ts`).
 - Each file is one `FieldComponent<T>` implementation.
-- `field-values.ts`: shared toFieldValue/buildFieldValue — used by both top-level and nested fields (group/repeater/blocks).
+- `field-values.ts`: shared toFieldValue/buildFieldValue — used by both top-level and nested fields (group/repeater/blocks). `buildUpdateValues` sends `null` for a field emptied since it was loaded (the update API merges).
+- `richtext-blank.ts`: is a richtext value visually empty (dependency-free).
 - `types.ts`: FieldComponentProps contract.
 - `richtext-schema.ts`: Tiptap doc validator + plain-text extractor.
 - `ExtraFieldsPanel.tsx`: the admin's additional fields (`data.extra`, lib/extra-fields.ts)
