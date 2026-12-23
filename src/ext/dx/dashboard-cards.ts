@@ -2,6 +2,7 @@ import { and, count, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { contents } from "@/lib/schema";
 import { displayValue, pickTitleField } from "./views/field-utils";
+import { entryHref } from "./submission";
 import type { DeclarativeDashboardCard } from "./manifest";
 import type { Extension } from "../types";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
@@ -60,6 +61,8 @@ export interface ResolvedDashboardCard {
 export interface DashboardCardOptions {
   /** typeKey → 列出那個類型的後台頁;沒有的退回 `/admin/ext/<extId>`。 */
   hrefs?: Readonly<Record<string, string>>;
+  /** 收件匣型別的 typeKey:那些的項目連到收件匣,不是編輯頁(submission.ts 的 entryHref)。 */
+  submissions?: ReadonlySet<string>;
   /** 這個人打不打得開卡片的來源頁;省略 = 全部顯示(預設角色)。 */
   canOpen?: (href: string) => boolean;
 }
@@ -139,7 +142,7 @@ async function resolveCard(
         title: shown.length > 0 ? shown : row.id,
         status: row.status === "published" ? "published" : "draft",
         updatedAt: row.updatedAt,
-        editHref: `${adminHref}/edit?id=${encodeURIComponent(row.id)}`,
+        editHref: entryHref(adminHref, row.id, opts.submissions?.has(typeKey) ?? false),
       };
     });
     return {

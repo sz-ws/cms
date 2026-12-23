@@ -61,6 +61,7 @@ import {
 } from "../src/ext/dx/submission";
 import {
   deleteSubmissionRecord,
+  getSubmission,
   listSubmissions,
   setSubmissionReplied,
   setSubmissionState,
@@ -580,6 +581,14 @@ describe("inbox state", () => {
     expect(await setSubmissionReplied(CONTACT_TYPE, "m2", false)).toBe(true);
     items = (await listSubmissions(CONTACT_TYPE)).items;
     expect(items[0].repliedAt).toBeNull();
+  });
+
+  it("finds one message by id for the inbox link, but only within its own type", async () => {
+    await insertContent({ id: "m3", type: CONTACT_TYPE, status: "draft", data: { name: "Lin" } });
+    await insertContent({ id: "p3", type: "blog.post", status: "draft" });
+    expect(await getSubmission(CONTACT_TYPE, "m3")).toMatchObject({ id: "m3", state: "unread", repliedAt: null, data: { name: "Lin" } });
+    expect(await getSubmission(CONTACT_TYPE, "p3")).toBeNull();
+    expect(await getSubmission(CONTACT_TYPE, "nope")).toBeNull();
   });
 
   it("refuses to change state for an id belonging to another type", async () => {

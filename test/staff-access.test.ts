@@ -126,7 +126,7 @@ import {
   requireMediaAccess,
   type MediaAction,
 } from "../src/lib/access-api";
-import { guardDashboard, guardExtAdminPage } from "../src/lib/access-guards";
+import { guardAdminPage, guardDashboard, guardExtAdminPage } from "../src/lib/access-guards";
 import { GET, POST } from "../src/app/api/ext/[extId]/[[...path]]/route";
 import ExtAdminPage from "../src/app/(admin)/admin/ext/[extId]/[[...page]]/page";
 
@@ -303,12 +303,15 @@ describe("admin pages", () => {
     expect(user.role).toBe("admin");
   });
 
-  it("admin opens every page; editor still gets 403 like before", async () => {
+  it("admin opens every page; an editor gets a 404 on admin-only pages, not a load error", async () => {
     await login("admin");
     expect(await status(() => openPage(["secret"]))).toBe(200);
     cookieState.token = null;
     await login("editor");
-    expect(await status(() => openPage(["orders"]))).toBe(403);
+    expect(await status(() => openPage(["orders"]))).toBe("NEXT_NOT_FOUND");
+    expect(await status(() => guardAdminPage())).toBe("NEXT_NOT_FOUND");
+    cookieState.token = null;
+    expect(await status(() => guardAdminPage())).toBe(401);
   });
 
   it("a role without the dashboard lands on its first page", async () => {

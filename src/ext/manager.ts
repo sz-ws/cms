@@ -432,8 +432,8 @@ async function setDeclarativeEnabled(
 }
 
 // 讀出來的資料說可以、寫入時條件卻不成立:中間有人(另一個分頁)改了相關的插件。
-const REQUIRED_JUST_DISABLED = "必要插件剛被停用，請重新整理後再試一次";
-const DEPENDENT_JUST_ENABLED = "有其他插件剛啟用並需要它，請重新整理後再試一次";
+const REQUIRED_JUST_DISABLED = "必要的擴充功能剛被停用，請重新整理後再試一次";
+const DEPENDENT_JUST_ENABLED = "有其他擴充功能剛啟用並需要它，請重新整理後再試一次";
 
 /**
  * 1.50.0:停用或移除一個插件之前,啟用中、非選用地需要它的插件要先停用(與程式碼插件

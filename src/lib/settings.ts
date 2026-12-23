@@ -85,7 +85,7 @@ export type SettingNumberUnit = "minutes";
  *   - "date":`YYYY-MM-DD`,設定頁畫成日期選擇器。
  * 驗證在 lib/setting-validation.ts,規則本體在 lib/site-notice.ts。
  */
-export type SettingTextFormat = "line" | "link" | "date";
+export type SettingTextFormat = "line" | "link" | "date" | "origin";
 
 export type SettingField = SettingFieldBase &
   (
@@ -154,6 +154,7 @@ export const CORE_SETTINGS: SettingField[] = [
       "zh-Hant": "客人連到網站的網址，例如 https://example.com。付款完成後的返回、第三方登入與 sitemap 都用它組出完整連結。",
     },
     type: "text",
+    format: "origin",
     default: "",
   },
   {
@@ -166,6 +167,7 @@ export const CORE_SETTINGS: SettingField[] = [
       "zh-Hant": "能連到網站的另一個網址（例如好記的短網址）。分享連結會以它開頭，客人點進來後，登入與付款也都會回到這裡。搜尋引擎仍以網站網址為主，Google、LINE 等第三方登入也要允許此網址。沒填就只用網站網址。",
     },
     type: "text",
+    format: "origin",
     default: "",
   },
   {

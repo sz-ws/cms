@@ -1981,4 +1981,7 @@
 // returned. Left out, nothing changes. Migration 0035 adds two indexes.
 // Unversioned (2026-12-23): `ContentProvider.update` without `expectedUpdatedAt` applies its fields to the newest copy
 // of the entry; it throws `ContentConflictError` only when it loses to other writers ten times in a row.
+// Unversioned (2026-12-23): a visitor's message opens at `<list>?open=<id>` (`entryHref`; `DeclarativeTypeInfo.submission`).
+// New setting text `format: "origin"`. `POST /api/setup` accepts an optional `locale`. `displayValue` takes an optional
+// locale. `guardAdminPage()`: an admin-only page answers 404 to everyone else instead of an error page.
 export const CORE_API_VERSION = "2.3.0";

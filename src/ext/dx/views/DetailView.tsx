@@ -239,9 +239,9 @@ export async function DetailView({
                   </span>
                 ) : STRUCTURAL_TYPES.has(f.type) ? (
                   // Tier 2 v1.2: group/repeater/blocks → readable nested render.
-                  renderStructural(f, value, locale, mediaDims, origins)
+                  renderStructural(f, value, locale, mediaDims, origins, timeZone)
                 ) : (
-                  displayValue(f, value, timeZone)
+                  displayValue(f, value, timeZone, locale)
                 )}
               </dd>
             </div>

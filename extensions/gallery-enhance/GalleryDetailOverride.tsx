@@ -90,7 +90,7 @@ export async function GalleryDetailOverride({
               <dt className="text-xs font-medium uppercase tracking-wide text-gray-400">
                 {fieldLabel(f, locale)}
               </dt>
-              <dd className="text-base text-gray-800">{displayValue(f, value)}</dd>
+              <dd className="text-base text-gray-800">{displayValue(f, value, undefined, locale)}</dd>
             </div>
           );
         })}

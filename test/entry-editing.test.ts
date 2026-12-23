@@ -9,7 +9,7 @@ import {
   type FormSnapshot,
 } from "../src/ext/dx/edit-conflict";
 import { stopEnterSubmit } from "../src/ext/dx/views/enter-submit";
-import { leavesPage } from "../src/ext/dx/views/leave-guard";
+import { confirmLeave, guardLeave, leavesPage } from "../src/ext/dx/views/leave-guard";
 import {
   clearAllLocalDrafts,
   localDraftKey,
@@ -222,5 +222,30 @@ describe("Enter in the edit form", () => {
     expect(press("TEXTAREA")).toBe(false);
     expect(press("INPUT", "text", false)).toBe(false);
     expect(press("INPUT", "text", true, { key: "a" })).toBe(false);
+  });
+});
+
+describe("several unsaved places on one page", () => {
+  it("asks once, and keeps asking until the last one is saved", () => {
+    const listeners: string[] = [];
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("window", {
+      confirm,
+      addEventListener: (type: string) => listeners.push(type),
+      removeEventListener: (type: string) => listeners.splice(listeners.indexOf(type), 1),
+    });
+    try {
+      const settings = guardLeave("Leave?");
+      const style = guardLeave("Leave?");
+      expect(listeners).toEqual(["click", "beforeunload"]);
+      style();
+      expect(confirmLeave()).toBe(false);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      settings();
+      expect(confirmLeave()).toBe(true);
+      expect(listeners).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

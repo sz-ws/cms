@@ -107,6 +107,8 @@ export interface DashboardWidgetOptions {
   canOpen?: (href: string) => boolean;
   /** 宣告式類型 → 列出它的後台頁(dashboardCards 用)。 */
   hrefs?: Readonly<Record<string, string>>;
+  /** 收件匣型別的 typeKey(見 dashboard-cards.ts)。 */
+  submissions?: ReadonlySet<string>;
   timeoutMs?: number;
   /** 舊的 dashboardStats 的時限。 */
   statsTimeoutMs?: number;
@@ -421,7 +423,7 @@ export async function loadDashboardWidgets(exts: readonly Extension[], opts: Das
   const requests = exts.map((ext) => widgetRequests(ext, metrics, opts));
   const period = requests.flat().some((r) => r.source.decl.period) ? parseReportPeriod(opts.params, opts.now, timeZone) : null;
   const [declared, stats, loaded] = await Promise.all([
-    resolveDashboardCards([...exts], opts.locale, { hrefs: opts.hrefs, canOpen: opts.canOpen }),
+    resolveDashboardCards([...exts], opts.locale, { hrefs: opts.hrefs, submissions: opts.submissions, canOpen: opts.canOpen }),
     Promise.all(exts.map((ext) => legacyStatEntries(ext, env.base, opts.statsTimeoutMs))),
     Promise.all(requests.map((list) => Promise.all(list.map((request) => loadRequestSafely(request, period, env))))),
   ]);

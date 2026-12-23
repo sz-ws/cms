@@ -1,4 +1,4 @@
-import { requireAuth } from "@/lib/auth";
+import { guardAdminPage } from "@/lib/access-guards";
 import { db } from "@/lib/db";
 import { getLocale, getMessages } from "@/lib/i18n/server";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
@@ -51,7 +51,7 @@ export default async function SettingsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireAuth("admin");
+  await guardAdminPage();
   const { tab, section } = await searchParams;
 
   const locale = await getLocale();

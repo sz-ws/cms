@@ -12,6 +12,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { SignInAgain } from "@/ext/dx/views/SignInAgain";
+import { useLeaveGuard } from "@/ext/dx/views/leave-guard";
 import { EmailDomainChips } from "./EmailDomainChips";
 import { ColorSwatchPicker } from "./ColorSwatchPicker";
 import { SettingUnitHint } from "./SettingUnitHint";
@@ -30,7 +32,6 @@ import {
   AI_CONNECT_ID,
   AI_SKILLS_ID,
   CORE_ADDON_ID,
-  DECLARATIVE_ID,
   EXTRA_FIELDS_ID,
   STYLE_ID,
   accountSettingsLink,
@@ -91,7 +92,6 @@ interface SettingsWorkspaceProps {
 type SettingsState = Record<string, string | boolean>;
 
 const STYLE_KEY = settingsItemKey("style", STYLE_ID);
-const DECLARATIVE_KEY = settingsItemKey("declarative", DECLARATIVE_ID);
 const AI_SKILLS_KEY = settingsItemKey("core", AI_SKILLS_ID);
 const AI_CONNECT_KEY = settingsItemKey("core", AI_CONNECT_ID);
 const EXTRA_FIELDS_KEY = settingsItemKey("core", EXTRA_FIELDS_ID);
@@ -182,15 +182,16 @@ function fieldErrorText(code: string, t: ReturnType<typeof useT>): string {
   if (code === "not_plain_text") return t("settingsWorkspace.fieldNotPlainText");
   if (code === "invalid_link") return t("settingsWorkspace.fieldInvalidLink");
   if (code === "invalid_date") return t("settingsWorkspace.fieldInvalidDate");
+  if (code === "invalid_origin") return t("settingsWorkspace.fieldInvalidOrigin");
   return t("settingsWorkspace.fieldInvalid");
 }
 
 function statusLine(
   pending: boolean,
   saved: boolean,
-  error: string | null,
+  error: React.ReactNode,
   t: ReturnType<typeof useT>,
-): { title: string; note: string } {
+): { title: string; note: React.ReactNode } {
   if (pending) {
     return {
       title: t("settingsWorkspace.saving"),
@@ -466,21 +467,6 @@ export function SettingsWorkspace({
     );
   }
 
-  function renderDeclarativePlaceholder() {
-    return (
-      <section id={sectionAnchorId(DECLARATIVE_ID)} className={SECTION_CARD}>
-        <div className="flex flex-col gap-1">
-          <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-ink/90">
-            {t("settingsWorkspace.declarative")}
-          </h3>
-          <p className="text-[12px] leading-relaxed text-ink/40">
-            {t("settingsWorkspace.declarativeDesc")}
-          </p>
-        </div>
-      </section>
-    );
-  }
-
   const router = useRouter();
   const hasStyle = Boolean(styleTab);
   const hasAiSkills = Boolean(aiSkillsNode);
@@ -520,7 +506,6 @@ export function SettingsWorkspace({
           style: hasStyle
             ? { title: t("settingsWorkspace.style"), keywords: t("settingsNav.styleKeywords") }
             : undefined,
-          declarative: { title: t("settingsWorkspace.declarative") },
         },
       }),
     [sections, locale, t, hasAiSkills, hasAiConnect, hasExtraFields, hasCoreAddon, hasStyle],
@@ -586,10 +571,11 @@ export function SettingsWorkspace({
   // 上次儲存後的值。畫面上一次只有一區,但 state 與這份對照值都是整頁的:
   // 沒顯示的區改過的值留在 state 裡,照樣算「有變更」、照樣一起送出。
   const [baseline, setBaseline] = useState<SettingsState>(state);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<React.ReactNode>(null);
   const [saved, setSaved] = useState(false);
   const [pending, setPending] = useState(false);
   const dirty = !sameState(state, baseline);
+  useLeaveGuard(dirty, t("extForm.admin.leaveConfirm"));
   const [showBar, setShowBar] = useState(false);
   // Show immediately (render-time "adjust state" — see UsersTable's
   // prevInitial pattern); only the delayed hide needs the effect, and that
@@ -647,6 +633,8 @@ export function SettingsWorkspace({
       setFieldErrors((prev) =>
         Object.fromEntries(Object.entries(prev).filter(([key]) => key !== fullKey)),
       );
+      // 被退回的都改過了,儲存列就不再說「先修正這幾項」。
+      if (Object.keys(fieldErrors).length === 1) setError(null);
     }
     setState((prev) => ({ ...prev, [fullKey]: value }));
     if (saved) setSaved(false);
@@ -716,6 +704,15 @@ export function SettingsWorkspace({
               : t("settingsWorkspace.invalidKey"),
           );
         }
+      } else if (res.status === 401) {
+        setError(
+          <SignInAgain
+            m={{
+              "extForm.error.signInExpired": t("extForm.error.signInExpired"),
+              "extForm.error.signInAgain": t("extForm.error.signInAgain"),
+            }}
+          />,
+        );
       } else if (res.status === 403) {
         setError(t("settingsWorkspace.notAllowed"));
       } else {
@@ -763,7 +760,6 @@ export function SettingsWorkspace({
           {renderPanel(AI_CONNECT_KEY, AI_CONNECT_ID, aiConnectNode)}
           {renderPanel(EXTRA_FIELDS_KEY, EXTRA_FIELDS_ID, extraFieldsNode)}
           {renderPanel(CORE_ADDON_KEY, CORE_ADDON_ID, coreAddonNode)}
-          {selected?.key === DECLARATIVE_KEY && renderDeclarativePlaceholder()}
 
           <SaveBar visible={showBar} title={bar.title} note={bar.note} alert={Boolean(error)}>
             <button type="submit" disabled={pending || !dirty} className={SAVE_BUTTON_CLASS}>

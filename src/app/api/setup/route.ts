@@ -26,6 +26,8 @@ const bodySchema = z.object({
   name: z.string().min(1),
   siteTitle: z.string().min(1),
   setupToken: z.string().min(1),
+  /** 設定頁當下用的語言(照瀏覽器選的);存成後台與內容的預設語言。沒帶就照舊用預設值。 */
+  locale: z.enum(["en", "zh-Hant"]).optional(),
 });
 
 /**
@@ -148,7 +150,12 @@ export async function POST(req: Request): Promise<Response> {
   // 「還沒有人,去 /setup」,而使用者不是帶記號的東西:這裡明確通知一次,站名沒寫進去也要重算,
   // 否則 /login 與 /setup 會互相轉。
   try {
-    await setSettings({ "core.siteTitle": parsed.siteTitle });
+    await setSettings({
+      "core.siteTitle": parsed.siteTitle,
+      ...(parsed.locale
+        ? { "core.locale": parsed.locale, "core.content.defaultLocale": parsed.locale }
+        : {}),
+    });
   } finally {
     publicContentChanged("setup");
   }

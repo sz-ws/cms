@@ -130,7 +130,7 @@ describe("建議", () => {
     expect(await site(ALL)).toEqual([
       "有 2 筆「文章」沒有填「摘要」，幫我補上",
       "做一個活動頁，讓人看得到有哪些活動",
-      "有 2 筆「文章」還是草稿，看看哪幾筆可以發佈了",
+      "有 2 筆「文章」還是草稿，看看哪幾筆可以發布了",
       "檢查網站有哪裡需要處理",
     ]);
   });
@@ -143,7 +143,7 @@ describe("建議", () => {
   it("從一筆草稿打開:空著的欄位先講;收件匣沒有建議", async () => {
     await seed("a");
     expect(await pageSuggestions(await page("/admin/ext/blog/edit?id=a"), "zh-Hant")).toEqual([
-      "幫這一筆補上「摘要」", "檢查這一筆的錯字和不順的句子", "看看這一筆發佈之前還缺什麼",
+      "幫這一筆補上「摘要」", "檢查這一筆的錯字和不順的句子", "看看這一筆發布之前還缺什麼",
     ]);
     expect(await pageSuggestions(await page("/admin/ext/blog/messages"), "zh-Hant")).toEqual([]);
     expect(await pageSuggestions(null, "zh-Hant")).toEqual([]);

@@ -75,7 +75,7 @@ function SelectFilter({ def }: { def: SelectFilterDef }) {
           ...def.options.map((o) => ({ value: o, label: o })),
         ]}
       >
-        <SelectTrigger size="sm">
+        <SelectTrigger size="sm" aria-label={def.label}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent align="start" alignItemWithTrigger={false}>

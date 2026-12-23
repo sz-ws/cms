@@ -6,13 +6,15 @@ import { useEffect } from "react";
 // 換頁,瀏覽器不會問,所以在 window 的 capture 階段攔點擊(比 next/link 早)。程式自己換頁
 // (搜尋、登出)的地方先呼叫 confirmLeave()。瀏覽器的上一頁攔不住,靠本機副本找回來。
 
-let unsaved: string | null = null;
+// 同一頁可以有好幾處同時沒存(設定頁的欄位與風格):只裝一組監聽,不然一次離開會問兩次。
+const guards = new Map<symbol, string>();
 /** 剛剛已經答應離開:整頁換頁的連結不要再跳一次 beforeunload。 */
 let allowed = false;
 
 /** 沒有未存的內容,或使用者答應離開 → true。`message` 換掉預設的問法。 */
 export function confirmLeave(message?: string): boolean {
-  if (unsaved === null) return true;
+  const [unsaved] = guards.values();
+  if (unsaved === undefined) return true;
   if (!window.confirm(message ?? unsaved)) return false;
   allowed = true;
   window.setTimeout(() => {
@@ -35,26 +37,34 @@ export function leavesPage(event: MouseEvent, here: string): boolean {
   return to.origin === from.origin && (to.pathname !== from.pathname || to.search !== from.search);
 }
 
-export function useLeaveGuard(active: boolean, message: string): void {
-  useEffect(() => {
-    if (!active) return;
-    unsaved = message;
-    const onClick = (event: MouseEvent) => {
-      if (!leavesPage(event, window.location.href) || confirmLeave()) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (allowed) return;
-      event.preventDefault();
-      event.returnValue = "";
-    };
+function onClick(event: MouseEvent): void {
+  if (!leavesPage(event, window.location.href) || confirmLeave()) return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (allowed) return;
+  event.preventDefault();
+  event.returnValue = "";
+}
+
+/** 登記一處沒存的內容;回傳取消登記。 */
+export function guardLeave(message: string): () => void {
+  const id = Symbol();
+  if (guards.size === 0) {
     window.addEventListener("click", onClick, true);
     window.addEventListener("beforeunload", onBeforeUnload);
-    return () => {
-      unsaved = null;
-      window.removeEventListener("click", onClick, true);
-      window.removeEventListener("beforeunload", onBeforeUnload);
-    };
-  }, [active, message]);
+  }
+  guards.set(id, message);
+  return () => {
+    guards.delete(id);
+    if (guards.size > 0) return;
+    window.removeEventListener("click", onClick, true);
+    window.removeEventListener("beforeunload", onBeforeUnload);
+  };
+}
+
+export function useLeaveGuard(active: boolean, message: string): void {
+  useEffect(() => (active ? guardLeave(message) : undefined), [active, message]);
 }

@@ -25,6 +25,8 @@ type CardLabels = {
   viewAll: string;
   allPublished: string;
   awaitingReview: string;
+  received: string;
+  none: string;
   ofAllContent: string;
 };
 
@@ -37,14 +39,18 @@ interface ContentTypeCardProps {
   shareOfTotal?: number;
 }
 
-type StandardTreatment = "ratio" | "inbox" | "settled";
+type StandardTreatment = "none" | "received" | "ratio" | "inbox" | "settled";
 
 // 純函式:standard 卡的內部呈現由資料形狀決定(見檔頭)。inbox 先判(0 發布),
 // 再 settled(0 草稿),否則 ratio。
 export function standardTreatment(s: {
   published: number;
   drafts: number;
+  /** 收件匣型別:訊息沒有發布這回事。 */
+  submission?: boolean;
 }): StandardTreatment {
+  if (s.published + s.drafts === 0) return "none";
+  if (s.submission) return "received";
   if (s.published === 0 && s.drafts > 0) return "inbox";
   if (s.drafts === 0) return "settled";
   return "ratio";
@@ -152,22 +158,28 @@ function HeroCard({
       {/* Center: horizontal proportion bar (published vs draft) — the visual a
           ring can't be in a wide slot — over the precise split readings. */}
       <div className="flex min-w-0 flex-1 flex-col justify-center gap-3.5">
-        <ProportionBar
-          height={14}
-          segments={[
-            { id: "published", label: labels.published, value: published },
-            { id: "draft", label: labels.draft, value: drafts },
-          ]}
-          colors={[ACCENT, "rgba(0,0,0,0.14)"]}
-        />
-        <div className="flex flex-wrap gap-x-6 gap-y-1.5">
-          <SplitStat tone="good" value={published} label={labels.published} />
-          <SplitStat
-            tone="draft"
-            value={drafts}
-            label={drafts === 1 ? labels.draft : labels.drafts}
-          />
-        </div>
+        {stats.submission ? (
+          <SplitStat tone="good" value={total} label={labels.received} />
+        ) : (
+          <>
+            <ProportionBar
+              height={14}
+              segments={[
+                { id: "published", label: labels.published, value: published },
+                { id: "draft", label: labels.draft, value: drafts },
+              ]}
+              colors={[ACCENT, "rgba(0,0,0,0.14)"]}
+            />
+            <div className="flex flex-wrap gap-x-6 gap-y-1.5">
+              <SplitStat tone="good" value={published} label={labels.published} />
+              <SplitStat
+                tone="draft"
+                value={drafts}
+                label={drafts === 1 ? labels.draft : labels.drafts}
+              />
+            </div>
+          </>
+        )}
       </div>
 
       {/* Right: actions, bottom-aligned on wide layouts. */}
@@ -227,6 +239,16 @@ function StandardBody({
         </div>
       </div>
     );
+  }
+
+  // none —— 一筆都沒有:「0 全部已發布」讀起來像是有什麼發布了。
+  if (treatment === "none") {
+    return <span className="text-[12px] text-ink/40">{labels.none}</span>;
+  }
+
+  // received —— 訪客寄來的訊息:只有收到幾封,沒有草稿與發布。
+  if (treatment === "received") {
+    return <SplitStat tone="good" value={total} label={labels.received} />;
   }
 
   // inbox —— 全是草稿的投稿堆:不畫發布率(0% 空環會像壞掉),標「待處理」。

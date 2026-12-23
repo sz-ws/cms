@@ -1,4 +1,4 @@
-import { requireAuth } from "@/lib/auth";
+import { guardAdminPage } from "@/lib/access-guards";
 import { db } from "@/lib/db";
 import {
   extensions as extTable,
@@ -24,11 +24,11 @@ export const dynamic = "force-dynamic";
 
 // 05 §2 / core-v2 §3.3:列出 code registry(rt.all)+ declarative_extensions 列。
 // 每列 name/version/description/狀態 Badge + Enable/Disable(declarative 標「Declarative」badge)。
-// Phase E §5: requireAuth("admin") mirrors admin/media/page.tsx — installing/
+// Phase E §5: guardAdminPage() mirrors admin/media/page.tsx — installing/
 // enabling/disabling extensions is admin-only, not just any authenticated
 // (editor) session.
 export default async function ExtensionsPage() {
-  await requireAuth("admin");
+  await guardAdminPage();
 
   const locale = await getLocale();
   const m = getMessages(locale);

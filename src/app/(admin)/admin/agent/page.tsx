@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Sparkles } from "lucide-react";
-import { requireAuth } from "@/lib/auth";
+import { guardAdminPage } from "@/lib/access-guards";
 import { isAgentAvailable } from "@/lib/ai";
 import { getLocale, getMessages } from "@/lib/i18n/server";
 import { buildAgentToolRegistry } from "@/ext/agent-tools-runtime";
@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 // docs/spec-admin-agent.md §5:/admin/agent。
 //
 // **admin-only,兩道關**(spec §1.1,不可協商):sidebar 入口只在 role === "admin"
-// 時渲染(admin/layout.tsx),這一頁自己再 requireAuth("admin")。兩道都要有 ——
+// 時渲染(admin/layout.tsx),這一頁自己再 guardAdminPage()。兩道都要有 ——
 // 入口不渲染只是「看不到」,直接輸入網址仍然到得了;而 API 端點各自也有第三道。
 //
 // tool 清單在 **server 端**取出後傳給面板(spec §5 的 Slash Command Dropdown 資料
@@ -31,7 +31,7 @@ export const dynamic = "force-dynamic";
 // ?page=<站內路徑>:從哪一頁打開的(後台頂欄與草稿預覽列的「請小幫手處理」)。標籤上的字由這裡
 // 認出來;之後每一次對話只送路徑,/chat 自己再認一次。
 export default async function AgentPage({ searchParams }: { searchParams: Promise<{ page?: string | string[] }> }) {
-  const user = await requireAuth("admin");
+  const user = await guardAdminPage();
 
   const locale = await getLocale();
   const m = getMessages(locale);

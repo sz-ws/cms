@@ -10,7 +10,7 @@ import {
   registerExtensionLayout,
   type LayoutComponentProps,
 } from "@/ext/dx/extension-layouts";
-import { getMessages } from "@/lib/i18n/index";
+import { format, getMessages } from "@/lib/i18n/index";
 import { readExtraValues } from "@/lib/extra-fields";
 import { ExtraFieldsPanel } from "@/ext/dx/fields/ExtraFieldsPanel";
 import { useExtT } from "@/ext/dx/ext-locale";
@@ -19,6 +19,7 @@ import { PublishCheck } from "@/ext/dx/views/PublishCheck";
 import { PublishScheduleControl } from "@/ext/dx/views/PublishScheduleControl";
 import { stopEnterSubmit } from "@/ext/dx/views/enter-submit";
 import { SignInAgain } from "@/ext/dx/views/SignInAgain";
+import { fieldErrorText } from "@/ext/dx/views/field-errors";
 import { useEntryEditing, type SaveFailure } from "@/ext/dx/views/use-entry-editing";
 import { sameSnapshot, type FormSnapshot } from "@/ext/dx/edit-conflict";
 import { buildBlogPayload } from "./payload";
@@ -164,7 +165,6 @@ export function BlogLayout(props: LayoutComponentProps) {
     toSnapshot: (entry) => toSnapshot(entry, timeZone),
     build,
     onRestore: (copy) => {
-      setShowBar(true);
       applySnapshot(copy);
     },
     onPending: setPending,
@@ -178,10 +178,11 @@ export function BlogLayout(props: LayoutComponentProps) {
     onFailed: (kind: SaveFailure, response) => {
       if (kind === "expired") return setExpired(true);
       if (kind === "validation" && response?.fields) {
+        if (response.fields.title) titleRef.current?.focus();
         return setError(
           Object.entries(response.fields)
-            .map(([key, message]) => `${labelOf(key)}: ${message}`)
-            .join(" · "),
+            .map(([key, code]) => format(m["blogEditor.fieldError"], { field: labelOf(key), message: fieldErrorText(code, m) }))
+            .join(" "),
         );
       }
       setError(
@@ -208,37 +209,35 @@ export function BlogLayout(props: LayoutComponentProps) {
 
   useEffect(() => autoGrow(titleRef.current), [titleRef]);
 
+  // 有沒存的才浮上來(同 FormView):編輯器剛掛上時會送一次沒有改變的內文,不能算數。
+  const barActive = dirty || pending || saved;
+  if (barActive && !showBar) setShowBar(true);
   useEffect(() => {
-    if (dirty || pending || saved) return;
+    if (barActive) return;
     const t = window.setTimeout(() => setShowBar(false), 220);
     return () => window.clearTimeout(t);
-  }, [dirty, pending, saved]);
+  }, [barActive]);
 
   function update(key: (typeof STRING_FIELDS)[number], value: string) {
-    setShowBar(true);
     setStr((p) => ({ ...p, [key]: value }));
     if (error) setError(null);
     if (expired) setExpired(false);
   }
 
   function updateStatus(next: EntryStatus) {
-    setShowBar(true);
     setStatus(next);
   }
 
   function updatePublishAt(next: number | null) {
-    setShowBar(true);
     setPublishAt(next);
   }
 
   function updateExtra(key: string, value: unknown) {
-    setShowBar(true);
     setExtra((p) => ({ ...p, [key]: value }));
   }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setShowBar(true);
     setError(null);
     setExpired(false);
     setSaved(false);
@@ -361,7 +360,6 @@ export function BlogLayout(props: LayoutComponentProps) {
                 key={bodyKey}
                 value={body}
                 onChange={(doc: JSONContent) => {
-                  setShowBar(true);
                   setBody(doc);
                 }}
                 disabled={false}
@@ -416,7 +414,9 @@ export function BlogLayout(props: LayoutComponentProps) {
       </div>
 
       {/* ── Save bar ── */}
+      {/* 收起時 inert:只是透明的話還是會吃掉畫面底部的點擊(同 SaveBar)。 */}
       <div
+        inert={!showBar}
         className={[
           "pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-4 transition-[opacity,transform] duration-220 ease-out",
           showBar ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0",
@@ -430,11 +430,16 @@ export function BlogLayout(props: LayoutComponentProps) {
                   ? m["extForm.admin.saving"]
                   : saved
                     ? m["extForm.admin.saved"]
+                    : error || expired
+                      ? m["extForm.admin.notSaved"]
                     : dirty
                       ? m["extForm.admin.readyToSave"]
                       : m["extForm.admin.upToDate"]}
               </span>
-              <span className="text-[11px] text-black/35">
+              <span
+                role={error || expired ? "alert" : undefined}
+                className={`text-[11px] ${error || expired ? "text-red-700" : "text-black/35"}`}
+              >
                 {(expired ? <SignInAgain m={m} /> : error) ??
                   (saved
                     ? m["extForm.admin.changesApplied"]

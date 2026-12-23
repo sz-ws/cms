@@ -4,6 +4,7 @@ import { useState } from "react";
 import { CheckIcon, PencilIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useImeGuard } from "@/lib/ime";
+import { useT } from "@/lib/i18n/I18nProvider";
 
 // Alt text row for a media card. Sits UNDER the card's selection button (never
 // inside it — nested interactive elements inside a <button> are invalid HTML and
@@ -26,15 +27,19 @@ interface MediaAltFieldProps {
 }
 
 export function MediaAltField({ alt, onSave }: MediaAltFieldProps) {
+  const t = useT();
   const ime = useImeGuard();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(alt ?? "");
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  // 存好或取消之後,編輯框換回這顆按鈕:焦點跟著回來,鍵盤不必從頁首重走。
+  const [edited, setEdited] = useState(false);
 
   function startEditing() {
     setDraft(alt ?? "");
     setFailed(false);
+    setEdited(true);
     setEditing(true);
   }
 
@@ -69,8 +74,8 @@ export function MediaAltField({ alt, onSave }: MediaAltFieldProps) {
             value={draft}
             maxLength={MAX_ALT_LENGTH}
             disabled={saving}
-            aria-label="Alt text"
-            placeholder="Describe this image"
+            aria-label={t("mediaAlt.label")}
+            placeholder={t("mediaAlt.placeholder")}
             onChange={(e) => setDraft(e.target.value)}
             onCompositionStart={ime.onCompositionStart}
             onCompositionEnd={ime.onCompositionEnd}
@@ -93,13 +98,13 @@ export function MediaAltField({ alt, onSave }: MediaAltFieldProps) {
             )}
           />
           {saving ? (
-            <span className="shrink-0 px-1 text-[11px] text-ink/35">Saving…</span>
+            <span className="shrink-0 px-1 text-[11px] text-ink/35">{t("mediaAlt.saving")}</span>
           ) : (
             <>
               <button
                 type="button"
                 onClick={() => void save()}
-                aria-label="Save alt text"
+                aria-label={t("mediaAlt.save")}
                 className="inline-flex size-7 shrink-0 items-center justify-center rounded-[calc(8px*var(--admin-radius-scale,1))] text-ink/45 transition-[background-color,color,transform] duration-150 ease-out hover:bg-ink/[0.03] hover:text-(--admin-accent) active:scale-[0.94]"
               >
                 <CheckIcon className="size-3.5" />
@@ -107,7 +112,7 @@ export function MediaAltField({ alt, onSave }: MediaAltFieldProps) {
               <button
                 type="button"
                 onClick={cancel}
-                aria-label="Cancel"
+                aria-label={t("mediaAlt.cancel")}
                 className="inline-flex size-7 shrink-0 items-center justify-center rounded-[calc(8px*var(--admin-radius-scale,1))] text-ink/30 transition-[background-color,color,transform] duration-150 ease-out hover:bg-ink/[0.03] hover:text-ink/60 active:scale-[0.94]"
               >
                 <XIcon className="size-3.5" />
@@ -116,7 +121,7 @@ export function MediaAltField({ alt, onSave }: MediaAltFieldProps) {
           )}
         </div>
         {failed && (
-          <p className="px-1 text-[11px] text-red-700">Could not save alt text</p>
+          <p role="alert" className="px-1 text-[11px] text-red-700">{t("mediaAlt.failed")}</p>
         )}
       </div>
     );
@@ -125,8 +130,9 @@ export function MediaAltField({ alt, onSave }: MediaAltFieldProps) {
   return (
     <button
       type="button"
+      autoFocus={edited}
       onClick={startEditing}
-      title={alt ? `Alt text: ${alt}` : "Add alt text"}
+      title={alt ? t("mediaAlt.current", { alt }) : t("mediaAlt.add")}
       className="group/alt flex min-w-0 items-center gap-1 px-2.5 py-1.5 text-left outline-none shadow-[inset_0_1px_0_rgba(0,0,0,0.06)] transition-colors duration-150 ease-out hover:bg-ink/[0.02] focus-visible:bg-ink/[0.02]"
     >
       <PencilIcon className="size-3 shrink-0 text-ink/20 transition-colors duration-150 ease-out group-hover/alt:text-ink/40" />
@@ -136,7 +142,7 @@ export function MediaAltField({ alt, onSave }: MediaAltFieldProps) {
           alt ? "text-ink/45" : "text-ink/30",
         )}
       >
-        {alt ? alt : "Add alt text"}
+        {alt ? alt : t("mediaAlt.add")}
       </span>
     </button>
   );

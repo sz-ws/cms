@@ -29,10 +29,25 @@ import {
 
 type LevelOf = (access: AccessMap) => AccessLevel;
 
+/** 登入了但角色不夠:404,跟自訂角色一樣。直接丟 AuthError 會變成「沒有載入成功,請重新整理」。 */
+async function orNotFound(user: Promise<SessionUser>): Promise<SessionUser> {
+  try {
+    return await user;
+  } catch (e) {
+    if (e instanceof AuthError && e.status === 403) notFound();
+    throw e;
+  }
+}
+
+/** 只有管理者的核心頁(成員、角色、設定、擴充功能、助理)。 */
+export function guardAdminPage(): Promise<SessionUser> {
+  return orNotFound(requireAuth("admin"));
+}
+
 async function guardPage(levelFor: LevelOf, legacyMinRole: UserRole): Promise<SessionUser> {
   const session = await getSessionAccess();
   if (!session) throw new AuthError(401);
-  if (!session.access) return requireAuth(legacyMinRole);
+  if (!session.access) return orNotFound(requireAuth(legacyMinRole));
   if (!atLeast(levelFor(session.access), "view")) notFound();
   enterAccessScope({ needed: "view", levelOf: levelFor });
   return { ...session.user, role: "admin" };

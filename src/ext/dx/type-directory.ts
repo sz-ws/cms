@@ -1,5 +1,6 @@
 import { enabledCompatibleManifests } from "./enabled-manifests";
 import { parseManifest } from "./manifest";
+import { isSubmissionType } from "./submission";
 import type { DeclarativeContentType } from "./manifest";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
 import type { Locale } from "@/lib/i18n/index";
@@ -17,6 +18,8 @@ export interface DeclarativeTypeInfo {
   contentType: DeclarativeContentType;
   collectionHref: string; // /admin/ext/<extId>[/<slug>]
   newHref: string; // <collection>/edit
+  /** 收件匣型別:訊息由訪客寄來,後台沒有新增也沒有編輯頁(連結用 submission.ts 的 entryHref)。 */
+  submission?: boolean;
 }
 
 /**
@@ -69,6 +72,7 @@ export async function listDeclarativeTypes(
         contentType: ct,
         collectionHref: base,
         newHref: `${base}/edit`,
+        submission: isSubmissionType(m, ct),
       });
     }
   }

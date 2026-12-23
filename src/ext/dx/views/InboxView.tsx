@@ -3,7 +3,7 @@ import { getSiteTimeZone } from "@/lib/datetime-server";
 import { getMessages } from "@/lib/i18n/index";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
 import type { LocalizedString } from "@/lib/i18n/localized";
-import { listSubmissions, submissionCounts } from "@/lib/submissions";
+import { getSubmission, listSubmissions, submissionCounts, type SubmissionRow } from "@/lib/submissions";
 import {
   SUBMISSION_STATES,
   type SubmissionState,
@@ -83,6 +83,13 @@ export async function InboxView({
   ]);
   const total = counts[state ?? "total"];
 
+  // ?open=<id>(搜尋、儀表板連過來的):打開那一封。通常就在這一頁;不在的話另外查一筆。
+  const openId = searchParams.open || undefined;
+  const opened =
+    openId && !items.some((entry) => entry.id === openId)
+      ? await getSubmission(fullType, openId)
+      : null;
+
   // 列表只放前幾個欄位(標題欄優先),完整內容留給詳情面板 —— 一封詢問的重點是
   // 「誰、什麼時候、大概講什麼」,不是把整份表單攤在表格裡。
   const titleField = pickTitleField(contentType.fields, contentType.slugField);
@@ -102,14 +109,15 @@ export async function InboxView({
     label: fieldLabel(f, locale),
   }));
 
-  const rows: InboxRowDTO[] = items.map((entry) => ({
+  const toRow = (entry: SubmissionRow): InboxRowDTO => ({
     id: entry.id,
     state: entry.state,
     repliedAt: entry.repliedAt,
     createdAt: entry.createdAt,
-    cells: listFields.map((f) => displayValue(f, entry.data[f.key], timeZone)),
-    detail: contentType.fields.map((f) => displayValue(f, entry.data[f.key], timeZone)),
-  }));
+    cells: listFields.map((f) => displayValue(f, entry.data[f.key], timeZone, locale)),
+    detail: contentType.fields.map((f) => displayValue(f, entry.data[f.key], timeZone, locale)),
+  });
+  const rows = items.map(toRow);
 
   const base = `/admin/ext/${extId}${adminSlug ? `/${adminSlug}` : ""}`;
   const tabs = [
@@ -148,6 +156,8 @@ export async function InboxView({
         perPage={PER_PAGE}
         total={total}
         now={requestTimestamp()}
+        openId={openId}
+        opened={opened ? toRow(opened) : null}
         readOnly={!canEdit}
       />
     </div>
