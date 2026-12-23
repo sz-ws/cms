@@ -1,18 +1,19 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { createAgentRunTables } from "./fixtures/agent-tables";
 
-// docs/spec-admin-agent.md §4:code extension 的 write 提案走完 /chat → /execute 的
+// docs/spec-admin-agent.md §4:code extension 的 write 走完 /chat → /execute 的
 // 完整鏈,對真 D1。
 //
 // 與既有兩檔的分工:
 //   * test/agent-loop.test.ts —— 假 registry,測 loop 的規則本身。
 //   * test/agent-routes.test.ts —— 真 registry,但 write 是**自動生成**的 content CRUD。
 //   * 本檔 —— write 來自 code extension(commerce-kit 的訂單核帳),而且那個動作背後
-//     還有一整條 settleManual → payment:succeeded → hook 的路徑。所以「提案階段什麼
+//     還有一整條 settleManual → payment:succeeded → hook 的路徑。所以「準備階段什麼
 //     都沒發生」在這裡不是「contents 表少一列」,而是**錢的狀態沒有被動過**:訂單還在
 //     awaiting_verify、付款列還是 pending、稽核表裡沒有任何 write。
 //
-// 這條鏈是整個確認制唯一會被真正用到的形狀:LLM 提案 → 人看確認卡 → 按下去才執行。
+// 這條鏈是整個確認制唯一會被真正用到的形狀:LLM 準備 → 人看核可卡 → 按下去才執行。
 
 vi.mock("@/lib/cf", () => ({
   getEnv: () => env,
@@ -167,6 +168,7 @@ function req(path: string, body: unknown): Request {
 const HELLO = [{ role: "user", content: [{ type: "text", text: "SOAGENT1 的錢到了嗎" }] }];
 
 beforeAll(async () => {
+  await createAgentRunTables(d1());
   await d1().exec(
     "CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, count INTEGER NOT NULL, window_start INTEGER NOT NULL);",
   );
@@ -177,7 +179,7 @@ beforeAll(async () => {
   // 它 fail-open,少了這張表不會讓測試失敗 —— 但會在每一輪對話留下一則
   // console.error,而那正好會蓋掉真正該被看見的錯誤。
   await d1().exec(
-    "CREATE TABLE IF NOT EXISTS ai_usage (id TEXT PRIMARY KEY, at INTEGER NOT NULL, feature TEXT NOT NULL, mode TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER, user_id TEXT NOT NULL, user_email TEXT NOT NULL, ok INTEGER NOT NULL, error TEXT);",
+    "CREATE TABLE IF NOT EXISTS ai_usage (id TEXT PRIMARY KEY, at INTEGER NOT NULL, feature TEXT NOT NULL, mode TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, user_id TEXT NOT NULL, user_email TEXT NOT NULL, ok INTEGER NOT NULL, error TEXT);",
   );
   await d1().exec(
     "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);",
@@ -268,14 +270,17 @@ async function auditRows(where = "1=1"): Promise<
   return res.results;
 }
 
-interface ProposalBody {
+interface ChangesBody {
   status: string;
-  text: string;
-  proposal: { toolName: string; toolUseId: string; args: unknown; summary: string };
+  toolUseId: string;
+  runId: string;
+  changeSet: { id: string; items: { id: string; toolName: string; args: unknown; summary: string; risk: string }[] };
 }
 
-describe("code extension 的 write 提案:/chat → 確認卡 → /execute(真 D1)", () => {
-  it("走完整條鏈:提案時錢沒動,按下確認才翻單", async () => {
+const DONE: FakeChatResult = { ok: true, text: "請確認。", toolUses: [], stopReason: "end_turn" };
+
+describe("code extension 的 write:/chat → 確認卡 → /execute(真 D1)", () => {
+  it("走完整條鏈:準備時錢沒動,按下核可才翻單;草稿模式也一樣要核可", async () => {
     await seedAwaitingVerify();
     const ARGS = { orderNo: ORDER_NO, note: "對到 5/12 入帳 820" };
     aiState.results = [
@@ -285,40 +290,45 @@ describe("code extension 的 write 提案:/chat → 確認卡 → /execute(真 D
         toolUses: [{ id: "tu-1", name: `${EXT_ID}.orders.verify`, input: ARGS }],
         stopReason: "tool_use",
       },
+      DONE,
     ];
 
-    // ── 1. /chat:回提案,而且**什麼都沒發生** ────────────────────────────
-    const chatRes = await chatPost(req("/api/admin/agent/chat", { messages: HELLO }));
+    // ── 1. /chat:回核可卡,而且**什麼都沒發生** ────────────────────────────
+    // 刻意用草稿模式:這個 tool 沒有說自己的風險,錢的事不會因為換了工作方式就自己動。
+    const chatRes = await chatPost(req("/api/admin/agent/chat", { messages: HELLO, mode: "draft" }));
     expect(chatRes.status).toBe(200);
-    const chatBody = (await chatRes.json()) as ProposalBody;
+    const chatBody = (await chatRes.json()) as ChangesBody;
 
-    expect(chatBody.status).toBe("proposal");
-    expect(chatBody.proposal.toolName).toBe(`${EXT_ID}.orders.verify`);
-    expect(chatBody.proposal.toolUseId).toBe("tu-1");
-    expect(chatBody.proposal.args).toEqual(ARGS);
-    expect(chatBody.proposal.summary.length).toBeGreaterThan(0);
+    expect(chatBody.status).toBe("changes");
+    expect(chatBody.changeSet.items).toHaveLength(1);
+    const [item] = chatBody.changeSet.items;
+    expect(item).toMatchObject({ toolName: `${EXT_ID}.orders.verify`, args: ARGS, risk: "sensitive" });
+    expect(item!.summary.length).toBeGreaterThan(0);
 
     // 錢的狀態一動也沒動 —— 這比「contents 表沒有新列」更貼近這條路徑的風險。
     expect(await orderStatus()).toBe("awaiting_verify");
     expect(await payStatus()).toBe("pending");
     expect(runtimeState.hookEvents).toHaveLength(0);
-    // 提案不是執行:稽核表裡沒有任何 write 列。
+    // 準備不是執行:稽核表裡沒有任何 write 列。
     expect(await auditRows("kind = 'write'")).toHaveLength(0);
-    // 提案就結束,沒有續 loop。
-    expect(aiState.calls).toHaveLength(1);
 
-    // ── 2. /execute:提案原樣送回就會執行(前端不必改形狀)────────────────
+    // ── 2. /execute:只說核可哪一項,參數從 server 存的那一份來 ─────────
     const execRes = await executePost(
       req("/api/admin/agent/execute", {
-        toolName: chatBody.proposal.toolName,
-        args: chatBody.proposal.args,
+        changeSetId: chatBody.changeSet.id,
+        approve: [item!.id],
+        reject: [],
       }),
     );
     expect(execRes.status).toBe(200);
-    expect(await execRes.json()).toEqual({
-      ok: true,
-      toolName: `${EXT_ID}.orders.verify`,
-      result: { orderNo: ORDER_NO, status: "paid" },
+    const execBody = (await execRes.json()) as { done: boolean; items: unknown[]; content: string };
+    expect(execBody).toMatchObject({
+      done: true,
+      changed: true,
+      items: [{ id: item!.id, toolName: `${EXT_ID}.orders.verify`, state: "done" }],
+    });
+    expect(JSON.parse(execBody.content)).toMatchObject({
+      items: [{ outcome: "done", result: { orderNo: ORDER_NO, status: "paid" } }],
     });
 
     // 訂單翻 paid,而且是**經由付款結算 + hook** —— 與 admin 對帳佇列按下的那顆
@@ -346,8 +356,8 @@ describe("code extension 的 write 提案:/chat → 確認卡 → /execute(真 D
       user_email: ADMIN.email,
     });
 
-    // ── 4. 不變量:write 永遠不會以 source='chat' 出現 ─────────────────────
-    // 這一條是 spec §1.2 在稽核表上的投影 —— loop 內執行過 write,這裡就不是 0。
+    // ── 4. 不變量:錢的事不會以 source='chat' 出現 ─────────────────────────
+    // loop 內自己做得了的只有草稿;這裡不是 0,就是有人繞過了核可。
     expect(await auditRows("kind = 'write' AND source = 'chat'")).toHaveLength(0);
   });
 
@@ -366,20 +376,21 @@ describe("code extension 的 write 提案:/chat → 確認卡 → /execute(真 D
         ],
         stopReason: "tool_use",
       },
+      DONE,
     ];
 
     const res = await chatPost(req("/api/admin/agent/chat", { messages: HELLO }));
-    const body = (await res.json()) as ProposalBody;
-    expect(body.status).toBe("proposal");
+    const body = (await res.json()) as ChangesBody;
+    expect(body.status).toBe("changes");
     // 「哪一張單」與「要做什麼」都在同一行 —— admin 只讀這一行就按下去。
-    expect(body.proposal.summary).toContain("訂單");
-    expect(body.proposal.summary).toContain(ORDER_NO);
+    expect(body.changeSet.items[0]!.summary).toContain("訂單");
+    expect(body.changeSet.items[0]!.summary).toContain(ORDER_NO);
     // 而且不是舊的推導版(英文的 description 第一句 + args JSON 預覽)。
-    expect(body.proposal.summary).not.toContain("Mark a bank-transfer order");
-    expect(body.proposal.summary).not.toContain('{"orderNo"');
+    expect(body.changeSet.items[0]!.summary).not.toContain("Mark a bank-transfer order");
+    expect(body.changeSet.items[0]!.summary).not.toContain('{"orderNo"');
   });
 
-  it("轉移類的提案同樣不執行:狀態機沒被碰過", async () => {
+  it("轉移類的同樣不執行:狀態機沒被碰過", async () => {
     await seedAwaitingVerify();
     aiState.results = [
       {
@@ -394,12 +405,13 @@ describe("code extension 的 write 提案:/chat → 確認卡 → /execute(真 D
         ],
         stopReason: "tool_use",
       },
+      DONE,
     ];
 
     const res = await chatPost(req("/api/admin/agent/chat", { messages: HELLO }));
-    const body = (await res.json()) as ProposalBody;
-    expect(body.proposal.toolName).toBe(`${EXT_ID}.orders.transition`);
-    expect(body.proposal.summary).toBe(`把訂單 ${ORDER_NO} 轉為已取消`);
+    const body = (await res.json()) as ChangesBody;
+    expect(body.changeSet.items[0]!.toolName).toBe(`${EXT_ID}.orders.transition`);
+    expect(body.changeSet.items[0]!.summary).toBe(`把訂單 ${ORDER_NO} 轉為已取消`);
     expect(await orderStatus()).toBe("awaiting_verify");
     expect(await auditRows("kind = 'write'")).toHaveLength(0);
   });

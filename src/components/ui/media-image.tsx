@@ -38,6 +38,9 @@ export interface MediaImageProps {
   fetchPriority?: "high" | "low" | "auto";
 }
 
+/** 一頁裡最先看到的那張大圖用:不等捲動,也排在其他圖前面。一頁最多一張。 */
+export const LEAD_IMAGE = { loading: "eager", fetchPriority: "high" } as const satisfies Partial<MediaImageProps>;
+
 export function MediaImage({
   mediaKey,
   alt,

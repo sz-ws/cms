@@ -12,7 +12,17 @@ import type { AgentChatOutcome, AgentLoopEvent } from "@/ext/agent-loop";
 // docs/spec-admin-agent.md §4:agent loop 的入口。
 //
 //   POST /api/admin/agent/chat   admin session + same-origin
-//   body: { messages }           ← transcript 由前端持有,server stateless
+//   body: { messages, mode?, runId?, resume? }
+//     messages  transcript 由前端持有。**不可信**:它只是模型的脈絡,不能證明任何事 ——
+//               核可只認 /execute 的 change set,上限記在 server 的 run 上。
+//     mode      人在面板選的工作方式:"ask"(預設)或 "draft"。只有這裡進得來。
+//     runId     接續哪一次執行(上一個 outcome 給的)。
+//     resume    true = 面板自己接著送的(paused 之後、卡片處理完之後);省略 = 人叫出來的,
+//               上限重新算。
+//
+// 「目前頁面」的位置:之後要讓助理知道管理員正在看哪一頁時,在 bodySchema 加一個 strict 的
+// `page`(路徑、內容類型、項目 id、選取的文字,各有上限),在這裡對站上的資料驗過,整理成
+// 一段字放進 runAgentChat 的 `notes`。那段字只跟著這一個請求,不進 transcript。
 //
 // 兩種回應形狀,由請求端的 Accept 決定(1.32.0):
 //   · 預設 → 單一 JSON body,就是 AgentChatOutcome。
@@ -33,14 +43,19 @@ import type { AgentChatOutcome, AgentLoopEvent } from "@/ext/agent-loop";
 // 改為 handler 內 dynamic import(同 /api/ai/generate 的既有慣例),頂層只留
 // type import(編譯期抹除)。
 
-/** transcript 的位元組上限。多輪對話會長,但 256 KB 已遠大於任何合理的 8 步對話。 */
-const MAX_BODY_BYTES = 256_000;
-/** 訊息則數上限。前端該做的是開新對話,不是無限累積同一份 transcript。 */
-const MAX_MESSAGES = 80;
-/** 單則訊息的 content block 數上限。 */
-const MAX_BLOCKS = 40;
-/** 單一文字/結果字串的字元上限(loop 自己產生的 tool_result 遠小於此)。 */
-const MAX_BLOCK_CHARS = 24_000;
+// 這幾個上限都必須**大於 loop 自己產生得出來的東西**:超過的那一則已經在對話裡了,每次都會
+// 被退回,那段對話就再也送不出去。長度的正常管道是 loop 開頭的整理(agent-compact.ts,
+// 60 則 / 約 16 萬字元),這裡只擋不合理的請求。
+/** transcript 的位元組上限。 */
+const MAX_BODY_BYTES = 2_000_000;
+/** 訊息則數上限。 */
+const MAX_MESSAGES = 200;
+/** 單則訊息的 content block 數上限。模型一次可以叫很多個工具。 */
+const MAX_BLOCKS = 100;
+/**
+ * 單一文字/結果字串的字元上限。模型一次最多寫 16000 個 token,英文大約是 64000 個字元。
+ */
+const MAX_BLOCK_CHARS = 100_000;
 /** tool_use / tool_result 識別碼與 tool 名稱的長度上限。 */
 const MAX_ID_CHARS = 200;
 
@@ -88,6 +103,9 @@ const bodySchema = z
       )
       .min(1)
       .max(MAX_MESSAGES),
+    mode: z.enum(["ask", "draft"]).default("ask"),
+    runId: z.string().min(1).max(MAX_ID_CHARS).optional(),
+    resume: z.boolean().default(false),
   })
   .strict();
 
@@ -137,11 +155,12 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   // ai-generate 是 10/分鐘;對話是一來一往的互動,額度稍高才不會在正常使用中撞牆。
-  // 每一次呼叫最多會打 8 次上游,所以這個數字同時是成本上限(20 × 8)。
+  // 每一次呼叫最多會打 8 次上游,所以這個數字同時是成本上限(30 × 8)。一件長工作由面板
+  // 自己接著送好幾個請求,所以比原本的 20 高一點。
   if (
     await hitRateLimit(user.id, {
       namespace: "agent-chat",
-      limit: 20,
+      limit: 30,
       windowMs: 60_000,
     })
   ) {
@@ -199,7 +218,7 @@ export async function POST(req: Request): Promise<Response> {
   const [registry, services, system] = await Promise.all([
     registryPromise,
     createServices("core"),
-    registryPromise.then((built) => loadAgentSystemPrompt(locale, built)),
+    registryPromise.then((built) => loadAgentSystemPrompt(locale, built, parsed.mode)),
   ]);
 
   const params = {
@@ -208,11 +227,14 @@ export async function POST(req: Request): Promise<Response> {
     registry,
     ctx: { user, services },
     locale,
+    mode: parsed.mode,
+    ...(parsed.runId ? { runId: parsed.runId } : {}),
+    startedByPerson: !parsed.resume,
   };
 
   if (wantsEventStream(req)) {
     return sseResponse((onEvent) =>
-      // signal:client 關掉分頁/按下開新對話時,loop 在下一步就停,不再打上游。
+      // signal:client 關掉分頁/按下開新對話時,正在等的上游呼叫一起中斷,不再往下跑。
       runAgentChat({ ...params, onEvent, signal: req.signal }),
     );
   }
@@ -240,7 +262,7 @@ function wantsEventStream(req: Request): boolean {
  * 「為串流另外整理過的版本」。前端的 transcript 因此只認 outcome 一個來源
  * (components/admin/agent/transcript.ts 的鐵律),delta 純屬暫態顯示。
  *
- * client 斷線:`req.signal` 傳進 loop(步間檢查,不再打下一次上游),同時 enqueue
+ * client 斷線:`req.signal` 傳進 loop(中斷正在等的上游呼叫,也不再打下一次),同時 enqueue
  * 本身會 throw(controller 已關),故一律吞掉 —— 對著一條沒人聽的流報錯沒有意義。
  */
 function sseResponse(

@@ -19,7 +19,7 @@ export const ASK_DESCRIPTION = [
   "Prefer concrete choices: two to six options they can click beats an open question.",
   "Provide `options` (single choice) OR `fields` (a short form) — exactly one of the two, never both, never neither.",
   "Set `allowFreeText` when none of the options may fit and a written answer is acceptable.",
-  "Do NOT use it for anything a read tool can answer, do NOT ask more than one question per turn, and do NOT use it to ask permission for a write — write tools already produce their own confirmation card.",
+  "Do NOT use it for anything a read tool can answer, do NOT ask more than one question per turn, and do NOT use it to ask permission for a change — changes that need approval are shown to the administrator on their own card.",
 ].join(" ");
 
 const askOptionSchema = z

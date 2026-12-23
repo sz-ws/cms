@@ -24,12 +24,13 @@ function renderLeaf(
   field: DeclarativeLeafField,
   value: unknown,
   dims: MediaDims,
+  origins: readonly string[],
 ): ReactNode {
   if (value === undefined || value === null || value === "") return null;
   if (field.type === "richtext") {
     return (
       <div className="richtext-content flex flex-col gap-2 [&_a]:text-indigo-600 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-gray-200 [&_blockquote]:pl-4 [&_blockquote]:text-gray-600 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:text-base [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6">
-        {renderRichtext(value, dims)}
+        {renderRichtext(value, { dims, origins })}
       </div>
     );
   }
@@ -87,16 +88,18 @@ function LeafList({
   data,
   locale,
   dims,
+  origins,
 }: {
   fields: readonly DeclarativeLeafField[];
   data: Record<string, unknown>;
   locale: Locale;
   dims: MediaDims;
+  origins: readonly string[];
 }) {
   return (
     <dl className="flex flex-col gap-2">
       {fields.map((sf) => {
-        const node = renderLeaf(sf, data[sf.key], dims);
+        const node = renderLeaf(sf, data[sf.key], dims, origins);
         if (node === null) return null;
         return (
           <div key={sf.key} className="flex flex-col gap-0.5">
@@ -136,6 +139,8 @@ export function renderStructural(
   locale: Locale,
   // 預設空 map:呼叫端沒帶尺寸時,<img> 就不放 width/height,行為同 1.19 之前。
   dims: MediaDims = NO_MEDIA_DIMS,
+  // 內文連結用:網站自己的網址(見 RichtextRenderOptions.origins)。
+  origins: readonly string[] = [],
 ): ReactNode {
   if (field.type === "group") {
     const fields = field.fields ?? [];
@@ -143,7 +148,7 @@ export function renderStructural(
     if (Object.keys(data).length === 0) return null;
     return (
       <div className="rounded-xl bg-gray-50 p-4 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.05)]">
-        <LeafList fields={fields} data={data} locale={locale} dims={dims} />
+        <LeafList fields={fields} data={data} locale={locale} dims={dims} origins={origins} />
       </div>
     );
   }
@@ -159,7 +164,7 @@ export function renderStructural(
             key={i}
             className="rounded-xl bg-gray-50 p-4 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.05)]"
           >
-            <LeafList fields={fields} data={row} locale={locale} dims={dims} />
+            <LeafList fields={fields} data={row} locale={locale} dims={dims} origins={origins} />
           </li>
         ))}
       </ol>
@@ -185,7 +190,7 @@ export function renderStructural(
                 {def ? blockLabel(def, locale) : name || "unknown"}
               </span>
               {def ? (
-                <LeafList fields={def.fields} data={item} locale={locale} dims={dims} />
+                <LeafList fields={def.fields} data={item} locale={locale} dims={dims} origins={origins} />
               ) : (
                 <p className="text-sm text-gray-400">{getMessages(locale)["dxField.blocks.unknownShort"]}</p>
               )}

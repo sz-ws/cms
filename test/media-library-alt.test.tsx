@@ -9,6 +9,7 @@ vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("notFound"
 vi.mock("next/link", () => ({ default: ({ children }: { children: unknown }) => children }));
 vi.mock("@/lib/i18n/server", () => ({ getLocale: async () => "en" }));
 vi.mock("@/lib/datetime-server", () => ({ getSiteTimeZone: async () => "UTC" }));
+vi.mock("@/lib/site-origins", () => ({ siteOrigins: async () => ["https://site.test"] }));
 vi.mock("@/lib/storage", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/storage")>()),
   headFile: async (key: string) => {
@@ -25,7 +26,7 @@ vi.mock("@/ext/dx/runtime", async (importActual) => ({
 }));
 
 import { DetailView } from "../src/ext/dx/views/DetailView";
-import { RICHTEXT_ALT_MAX } from "../src/ext/dx/views/media-dims";
+import { RICHTEXT_IMAGES_MAX } from "../src/ext/dx/views/media-dims";
 
 const key = (name: string) => `core/2026/10/${name}.png`;
 const image = (name: string, alt?: string) => ({ type: "image", attrs: { src: `/api/files/${key(name)}`, ...(alt === undefined ? {} : { alt }) } });
@@ -70,8 +71,8 @@ describe("public pages use the media library's alt text", () => {
   it("falls back to what it drew before, and asks for a limited number of pictures in the text", async () => {
     expect(await alts({ cover: key("broken") })).toEqual(["Post"]);
     state.heads = [];
-    const out = await alts({ body: { type: "doc", content: Array.from({ length: 40 }, (_, i) => image(`p${i}`)) } });
-    expect(out).toHaveLength(40);
-    expect(state.heads).toHaveLength(RICHTEXT_ALT_MAX);
+    const out = await alts({ body: { type: "doc", content: Array.from({ length: 45 }, (_, i) => image(`p${i}`)) } });
+    expect(out).toHaveLength(45);
+    expect(state.heads).toHaveLength(RICHTEXT_IMAGES_MAX);
   });
 });

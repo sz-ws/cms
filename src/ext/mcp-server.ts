@@ -13,11 +13,11 @@ import type { Locale } from "@/lib/i18n/index";
 // 每個 POST 回一個 JSON(不開 SSE、不發 session id),伺服器端沒有任何連線狀態。
 //
 // ── 與面板的確認制是什麼關係 ─────────────────────────────────────────────────
-// 面板(agent-loop.ts)的鐵律是「write 在 loop 內永不執行,只變成確認卡」。MCP 沒有這張
-// 卡:呼叫 tool 之前問使用者的,是那個 AI App(Claude、ChatGPT 都會在動手前問)。所以:
+// 面板(agent-loop.ts)的 write 要人在確認卡上核可(人自己選了草稿模式時,只有草稿例外)。MCP
+// 沒有這張卡:呼叫 tool 之前問使用者的,是那個 AI App(Claude、ChatGPT 都會在動手前問)。所以:
 //   * write tool 只在連線有「可以修改」權限時才**列出**、才**接受呼叫** —— 管理員在同意
 //     畫面上選「只能查看」,write 就不存在於這條連線上。
-//   * 被呼叫時走的是與 /api/admin/agent/execute **同一條**執行路徑:invokeAgentTool
+//   * 被呼叫時走的是與面板核可之後**同一條**執行路徑:invokeAgentTool
 //     (先過該 tool 自己的 zod schema 才執行)→ recordAgentToolRun。source = "mcp",
 //     `app` 記是哪個 App —— 事後分得清哪一筆是在面板按的、哪一筆是 App 那邊按的。
 //   * read 也記(spec §1.3:查了什麼與改了什麼是同一個問題的兩半)。

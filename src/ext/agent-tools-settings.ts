@@ -184,6 +184,13 @@ export function settingsWriteTools(): AgentTool[] {
           return isFullAdmin(ctx.user) ? "The settings could not be checked just now. Try again." : "Only a site admin can change settings.";
         }
       },
+      subject: async (_ctx, args) => ({
+        versions: Object.fromEntries(
+          await Promise.all(
+            args.changes.map(async ({ key }) => [key, JSON.stringify(await getPlainSetting<unknown>(key, null))] as const),
+          ),
+        ),
+      }),
       preview: async (_ctx, args) => {
         const plan = await planChanges(args.changes, await getLocale());
         return plan.ok ? plan.preview : undefined;

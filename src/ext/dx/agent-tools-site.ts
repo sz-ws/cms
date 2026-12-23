@@ -442,7 +442,7 @@ async function saveTranslation(ctx: AgentToolCtx, args: SaveArgs) {
   }
   const provider = await contentProviderFor(ctx, type);
   const saved = pair.sibling
-    ? await provider.update(type.typeKey, pair.sibling.id, plan.payload)
+    ? await provider.update(type.typeKey, pair.sibling.id, plan.payload, { expectedUpdatedAt: pair.sibling.updatedAt })
     : await provider.create(type.typeKey, { ...plan.payload, locale: args.to, translationGroup: pair.source.translationGroup });
   const finished = isFinished(plan.remaining);
   await saveRecord(saved.id, pair.source, plan.hashes, finished);
@@ -504,6 +504,15 @@ function translationTools(): AgentTool[] {
         if (args.markOnly) return "draft";
         const { sibling } = await loadPair(await editableType(args.type), args.id, args.to);
         return entriesRisk([sibling], false);
+      },
+      subject: async (_ctx, args) => {
+        const type = await editableType(args.type);
+        const { source, sibling } = await loadPair(type, args.id, args.to);
+        return {
+          title: entryTitle(type.ct, source),
+          // 還沒有譯文時也要記:等核可的時候別人先建了一份,就不是原來那件事了。
+          versions: { [`${args.id}:${args.to}`]: sibling ? sibling.updatedAt : 0 },
+        };
       },
       check: async (_ctx, args) => {
         try {

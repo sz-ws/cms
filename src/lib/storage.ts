@@ -170,8 +170,9 @@ export async function putFile(
   return file;
 }
 
-export async function getFile(key: string): Promise<R2ObjectBody | null> {
-  return (await getStorage().get(key)) ?? null;
+/** range:只要其中一段(影片的 Range 請求)。超出檔尾的起點由 R2 丟錯。 */
+export async function getFile(key: string, range?: R2Range): Promise<R2ObjectBody | null> {
+  return (await getStorage().get(key, range ? { range } : undefined)) ?? null;
 }
 
 /**

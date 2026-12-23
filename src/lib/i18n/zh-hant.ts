@@ -969,6 +969,7 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "extForm.public.submit": "送出",
   "extForm.public.submitting": "送出中…",
   "extForm.public.requiredField": "此欄位為必填。",
+  "extForm.error.invalidValue": "這個內容無法使用，請重新填寫。",
   "extForm.error.fixHighlighted": "請先修正標示的欄位。",
   "extForm.error.crossOrigin": "此頁面禁止跨來源提交。",
   "extForm.error.tooManyRequests": "提交過於頻繁，請稍後再試。",
@@ -1052,6 +1053,11 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "blogEditor.close": "關閉",
   // 公開列表頁(views/ListView.tsx)。
   "publicList.empty": "還沒有發布的內容。",
+  "publicList.position": "第 {page} 頁，共 {total} 頁",
+  "publicList.pageTitle": "{title}（第 {page} 頁）",
+  "publicList.pages": "分頁",
+  "publicList.previous": "上一頁",
+  "publicList.next": "下一頁",
 
   // 草稿的排程發布(views/PublishScheduleControl.tsx)。
   "publishSchedule.trigger": "排程發布…",
@@ -1330,12 +1336,12 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "agent.unavailable.title": "AI 還沒設定好",
   "agent.unavailable.body": "到設定選好服務、填好模型和金鑰，就能開始用了。",
   "agent.unavailable.action": "去設定",
-  // 「會先停下來等你確認」這句話是**開場承諾**,不是頁面常設說明:它住在空狀態
+  // 「會先給你看過」這句話是**開場承諾**,不是頁面常設說明:它住在空狀態
   // 裡,第一則訊息送出去就跟著空狀態一起消失。已經在對話中的人不需要每一輪都被
-  // 重講一次規則 —— 那條規則此時已經由確認卡自己在現場示範。
+  // 重講一次規則 —— 那條規則此時已經由核可卡自己在現場示範。
   "agent.emptyTitle": "想看什麼？",
   "agent.emptyBody":
-    "它讀得到你的內容、設定與已安裝的擴充；任何會改動資料的動作都會先停下來等你確認。輸入 / 可以直接點名一個工具。",
+    "它讀得到你的內容、設定與已安裝的擴充。每個變更都會先給你看過、等你核可；想讓它自己存草稿，在輸入框下面切換。輸入 / 可以直接點名一個工具。",
   "agent.placeholder": "問點什麼，或輸入 / 選工具…",
   "agent.send": "送出",
   "agent.stopHint": "處理中…",
@@ -1347,7 +1353,19 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "agent.toolFailed": "失敗",
   "agent.toolTruncated": "結果已截斷",
   "agent.toolsAvailable": "可用工具 {count} 個",
-  "agent.lockedByProposal": "先處理上面的確認，才能繼續對話。",
+  "agent.stop": "停止",
+  "agent.stopping": "做完這一步就停。再按一次立刻停。",
+  "agent.continue": "繼續",
+  "agent.mode.label": "小幫手的工作方式",
+  "agent.mode.ask": "都先問我",
+  "agent.mode.askHint": "每個變更都等你核可才執行。",
+  "agent.mode.draft": "草稿自己存",
+  "agent.mode.draftHint": "它會自己存草稿。訪客看得到的內容，以及金錢、刪除、權限這類變更，還是等你核可。",
+  "agent.plan.progress": "完成 {done} / {total}",
+  "agent.plan.done": "全部完成",
+  "agent.plan.status.done": "完成",
+  "agent.draftDone": "已自動存好",
+  "agent.lockedByProposal": "先決定上面的變更，才能繼續對話。",
   "agent.lockedByAsk": "先回答上面的問題，才能繼續對話。",
   "agent.lockedByCode": "等上面那段計算跑完。",
 
@@ -1364,12 +1382,30 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "agent.proposal.emptyBlock": "(沒有文字)",
   "agent.proposal.showArgs": "查看送出的參數",
   "agent.proposal.confirm": "確認執行",
-  "agent.proposal.cancel": "取消",
   "agent.proposal.running": "執行中…",
   "agent.proposal.done": "已執行",
   "agent.proposal.failed": "執行失敗",
   "agent.proposal.cancelled": "已取消 —— 沒有執行任何東西",
-  "agent.proposal.resultLabel": "結果",
+  "agent.changes.heading": "{count} 個變更等你核可",
+  "agent.changes.note": "你核可之前，什麼都不會發生。不要的就取消勾選。",
+  "agent.changes.approve": "核可 {count} 項",
+  "agent.changes.decline": "不要執行",
+  "agent.changes.declineAll": "全部不要",
+  "agent.changes.back": "返回",
+  "agent.changes.reason": "為什麼不要？（可不填，小幫手會看）",
+  "agent.changes.details": "內容",
+  "agent.changes.undo": "到執行紀錄復原",
+  "agent.changes.open": "打開",
+  "agent.changes.partly": "執行了一部分",
+  "agent.changes.expired": "這張卡已經過期，沒有執行任何東西",
+  "agent.changes.risk.draft": "草稿，不公開",
+  "agent.changes.risk.live": "訪客會看到",
+  "agent.changes.risk.sensitive": "請仔細核對",
+  "agent.changes.state.done": "已執行",
+  "agent.changes.state.failed": "執行失敗",
+  "agent.changes.state.rejected": "沒有執行",
+  "agent.changes.state.stale": "沒有執行：卡片出現之後，這筆資料變了。可以請小幫手重新準備一次。",
+  "agent.changes.state.waiting": "等待中…",
 
   // 反問卡 —— 助理不用猜的,直接問(spec §4.6)
   "agent.ask.heading": "有個問題想先確認",
@@ -1384,12 +1420,12 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "agent.ask.missingRequired": "還有必填的欄位沒填。",
 
   // 執行紀錄(spec §1.3「admin 可在面板查看」;§8 開放問題 2 —— 做成獨立頁
-  // /admin/agent/audit)。用詞刻意保留 read/write 的分野:查詢是助理自己做的,
-  // 寫入一定經過人按確認。
+  // /admin/agent/audit)。用詞刻意保留 read/write 的分野;「自動執行」的寫入只會是
+  // 人選了「草稿自己存」之後的草稿。
   "agent.audit.link": "執行紀錄",
   "agent.audit.title": "AI 小幫手執行紀錄",
   "agent.audit.subtitle":
-    "AI 小幫手在這個站上執行過的每一個工具 —— 它自己做的查詢，以及你確認過的變更。",
+    "AI 小幫手在這個站上執行過的每一個工具 —— 它自己做的查詢與草稿，以及你核可過的變更。",
   "agent.audit.back": "回到 AI 小幫手",
   "agent.audit.filter.all": "全部",
   "agent.audit.filter.read": "查詢",
@@ -1446,7 +1482,11 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "agent.stream.usingTool": "正在使用 {name}…",
 
   // 提示
-  "agent.maxSteps": "已達步數上限，以下是目前的進度。",
+  "agent.stopped": "你在這裡按了停止，工作還沒做完。",
+  "agent.limit.steps": "已達一次工作的步數上限，還沒做完。",
+  "agent.limit.tokens": "已達一次工作的用量上限，還沒做完。",
+  "agent.limit.repeat": "它一直重複同一個步驟，所以先停下來，還沒做完。",
+  "agent.limit.length": "這段回答到了長度上限，後面被截斷了。",
   "agent.error.toolUseNotSupported": "目前設定的 AI mode/model 不支援工具呼叫。請換一個支援的模型。",
   "agent.error.notConfigured": "這個站還沒把 AI 設定好。",
   "agent.error.notConfiguredCta": "前往 AI 設定",
@@ -1454,6 +1494,7 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "agent.error.timeout": "模型沒有在時間內回應，再試一次。",
   "agent.error.outputTruncated": "這次要寫的內容太長，沒寫完就中斷了，什麼都沒有改動。請拆小一點再試，例如一次只處理一段。",
   "agent.error.emptyResponse": "模型這次沒有回覆，再試一次。",
+  "agent.error.runUnavailable": "小幫手沒辦法開始。資料庫可能還沒更新，完成網站更新後再試。",
   "agent.error.generic": "出了點狀況：{detail}",
   "agent.error.network": "連不上伺服器。檢查一下網路再試。",
   "agent.error.executeFailed": "這個動作執行不了：{detail}",
