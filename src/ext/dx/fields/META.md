@@ -10,6 +10,6 @@
 - Adding a new field type:
   1. add `leafFieldSchema` to `manifest.ts` FIELD_TYPES;
   2. add component file here;
-  3. register in `index.ts`;
+  3. register in `index.ts` (admin-only types through `admin-fields.ts`, so public forms do not download them);
   4. add validation branch in `content-provider.ts validateField`.
 - Public-mode allowlist (extra narrow) is enforced in `FormView.publicRenderableFields`, not here.

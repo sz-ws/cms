@@ -93,3 +93,12 @@ describe("what a public page sends to the browser", () => {
     expect([...sent].filter(([file]) => banned.test(file)).map(([file, via]) => `${file} (via ${via})`)).toEqual([]);
   });
 });
+
+describe("what a public form sends to the browser", () => {
+  const form = browserCode(["src/ext/dx/views/FormView.tsx"]);
+  it("draws text fields and leaves the calendar and the admin's fields to their own chunks", () => {
+    expect([...form.keys()]).toContain("src/ext/dx/fields/TextField.tsx");
+    const heavy = /^(src\/ext\/dx\/fields\/(admin-fields|Media|Gallery|Json|Relation|Group|Repeater|Blocks)|src\/components\/ui\/(calendar|combobox)|react-day-picker$)/;
+    expect([...form].filter(([file]) => heavy.test(file)).map(([file]) => file)).toEqual([]);
+  });
+});

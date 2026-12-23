@@ -11,10 +11,13 @@ import { useEffect } from "react";
 // 檔裡時,元件各自成一塊,真的畫到它的頁面才載入;伺服器照樣把它們畫進 HTML。
 //
 // 規則:server component 的 view 要用下面這些元件,從這裡 import。新增一個大的 client 元件時也加在這裡。
-// test/public-page-graph.test.ts 守著這件事。
+// scripts/public-page-graph.test.ts 守著這件事。
 
 const loaders = {
   form: () => import("./AdminFormSurface"),
+  schedule: () => import("./PublishScheduleControl"),
+  // AdminFormSurface 裡的欄位元件自己也分塊(../fields/index.ts)。
+  fields: () => import("../fields").then((m) => Promise.all(Object.values(m.fieldLoaders).map((load) => load()))),
   publicForm: () => import("./FormView"),
   revisions: () => import("./RevisionHistory"),
   inbox: () => import("./InboxTable"),
