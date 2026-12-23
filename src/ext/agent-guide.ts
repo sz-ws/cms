@@ -178,6 +178,40 @@ function orientation(ctx: GuideContext, canChange: boolean): string[] {
       "- 關聯欄位(例如商品的分類)填另一筆內容的 id,用那種內容的 list 工具查。",
     ),
   );
+  lines.push(
+    pick(
+      locale,
+      "- Rich text is read and written as Markdown. List tools take `filters` to find, for example, posts whose summary is empty.",
+      "- 內文用 Markdown 讀寫。list 工具可以帶 `filters`,例如找出摘要是空的文章。",
+    ),
+  );
+  if (canChange && ctx.has("core.content.update_many")) {
+    lines.push(
+      pick(
+        locale,
+        `- To change many entries of one type, use ${tool("core.content.update_many")} instead of one call each.`,
+        `- 同一種內容要改很多筆時,用 ${tool("core.content.update_many")},不要一筆一筆改。`,
+      ),
+    );
+  }
+  if (ctx.has("core.site.worklist")) {
+    lines.push(
+      pick(
+        locale,
+        `- When asked what needs attention, start with ${tool("core.site.worklist")}.`,
+        `- 使用者問有什麼要處理時,先用 ${tool("core.site.worklist")}。`,
+      ),
+    );
+  }
+  if (ctx.has("core.translation.list")) {
+    lines.push(
+      pick(
+        locale,
+        `- To translate content, begin with ${tool("core.translation.list")}; it shows what is missing or out of date.`,
+        `- 要翻譯內容時,從 ${tool("core.translation.list")} 開始,它會列出缺的和過期的。`,
+      ),
+    );
+  }
   if (Object.values(ctx.extraFields).some((defs) => defs.length > 0)) {
     lines.push(
       pick(

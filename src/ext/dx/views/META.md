@@ -21,6 +21,8 @@
   - `ListView` (public list).
   - `DetailView` (public detail). `forwardOrNotFound()` replaces `notFound()` for a slug with
     no published entry: 307 to the entry's present address, else 404. Overrides use it too.
+  - `DetailView` (public detail). `media-dims.ts` reads each picture's size and library alt text;
+    the alt text is used where the content has none of its own.
 - **DO NOT** add extension-specific components here. An extension's own frontend kit
   belongs under `extensions/<id>/` — never imported by manifest, never living in this dir.
 - Progressive override (per surface) is handled via `src/ext/overrides.ts`,

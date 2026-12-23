@@ -243,4 +243,13 @@ describe("page cache (2.0)", () => {
     await deleteFile(KEY);
     expect(publicCache.reasons).toEqual([`files:${KEY.split("/")[0]}`]);
   });
+
+  it("updateFileAlt tells it: public pages draw the library's alt text", async () => {
+    seed();
+    publicCache.reasons = [];
+    await updateFileAlt("core/2026/07/gone.png", "x");
+    expect(publicCache.reasons).toEqual([]);
+    await updateFileAlt(KEY, "A bike");
+    expect(publicCache.reasons).toEqual(["files:core"]);
+  });
 });

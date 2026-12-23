@@ -178,8 +178,8 @@ export function defineAgentTool<S extends z.ZodType>(def: {
   kind: AgentToolKind;
   /** 見 AgentTool.destructive。 */
   destructive?: boolean;
-  /** 見 AgentTool.risk。函式版收到的是驗過 schema 的參數(resolveToolRisk 先 parse)。 */
-  risk?: AgentTool["risk"];
+  /** 見 AgentTool.risk。函式收到的是驗過 schema 的參數;schema 沒過就是 sensitive。 */
+  risk?: AgentToolRisk | ((ctx: AgentToolCtx, args: z.output<S>) => Promise<AgentToolRisk>);
   /** 見 AgentTool.panelOnly。 */
   panelOnly?: boolean;
   schema: S;
@@ -200,6 +200,7 @@ export function defineAgentTool<S extends z.ZodType>(def: {
   /** 見 AgentTool.preview。收到的是驗過 schema 的參數;schema 沒過就沒有預覽。 */
   preview?: (ctx: AgentToolCtx, args: z.output<S>) => Promise<AgentPreview | undefined>;
 }): AgentTool {
+  const { risk } = def;
   const tool: AgentTool = {
     name: def.name,
     description: def.description,
@@ -209,7 +210,17 @@ export function defineAgentTool<S extends z.ZodType>(def: {
     // 回傳型別寫著 Promise,呼叫端就有權只用 .catch()/await 攔錯。
     execute: async (ctx, args) => def.run(ctx, def.schema.parse(args)),
     ...(def.destructive === undefined ? {} : { destructive: def.destructive }),
-    ...(def.risk === undefined ? {} : { risk: def.risk }),
+    ...(risk === undefined
+      ? {}
+      : {
+          risk:
+            typeof risk === "string"
+              ? risk
+              : async (ctx: AgentToolCtx, args: unknown) => {
+                  const parsed = def.schema.safeParse(args);
+                  return parsed.success ? risk(ctx, parsed.data) : "sensitive";
+                },
+        }),
     ...(def.panelOnly ? { panelOnly: true } : {}),
     ...(def.summarize ? { summarize: def.summarize } : {}),
     ...(def.display ? { display: def.display } : {}),
