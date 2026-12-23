@@ -11,7 +11,8 @@ import type { AgentTool, AgentToolCtx } from "./agent-tools";
 
 // core.settings.update:助理提案改設定,管理者看過改前改後、核准才寫入。
 //
-// 能改哪些**只看欄位定義上的 agentEditable: true**(core 的在 lib/settings.ts,插件的在 settings[]),
+// 能改哪些**只看欄位定義上的 agentEditable: true**(core 的在 lib/settings.ts,程式碼插件的在 settings[];
+// 宣告式插件的 manifest 不收這個 key),
 // 不從名字猜。沒標的一律拒絕,以後新增的設定預設就是不能改。值的規則同設定頁(validateSettingValue)。
 //
 // panelOnly:AI 連線的 write 是叫了就做,沒有人先看過預覽。

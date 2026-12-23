@@ -25,7 +25,6 @@ import {
   statusLines,
   changedLines,
   publishes,
-  valueLine,
   type PreviewWords,
   type WriteResult,
 } from "./agent-entry";

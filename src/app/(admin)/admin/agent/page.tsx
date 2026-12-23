@@ -4,7 +4,6 @@ import { requireAuth } from "@/lib/auth";
 import { isAgentAvailable } from "@/lib/ai";
 import { getLocale, getMessages } from "@/lib/i18n/server";
 import { buildAgentToolRegistry } from "@/ext/agent-tools-runtime";
-import { countImagesWithoutAlt } from "@/ext/agent-tools-media";
 import { resolveAgentPage } from "@/ext/dx/agent-page";
 import { pageSuggestions, siteSuggestions } from "@/ext/dx/agent-suggestions";
 import { buildAdminMenu } from "@/lib/admin-nav";
@@ -72,7 +71,7 @@ export default async function AgentPage({ searchParams }: { searchParams: Promis
   ]);
   const [forPage, forSite] = await Promise.all([
     pageSuggestions(page, locale),
-    siteSuggestions({ registry, locale, imagesWithoutAlt: countImagesWithoutAlt }),
+    siteSuggestions({ registry, locale }),
   ]);
   const tools: AgentToolSummary[] = registry.list().map((tool) => ({
     name: tool.name,

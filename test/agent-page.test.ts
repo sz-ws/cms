@@ -118,31 +118,26 @@ describe("建議", () => {
     return built;
   };
   const ALL = ["core.media.set_alt", "core.section.install", "core.site.worklist"];
-  const site = (tools: string[], images = 0) => siteSuggestions({ registry: registry(...tools), locale: "zh-Hant", imagesWithoutAlt: async () => images });
+  const site = (tools: string[]) => siteSuggestions({ registry: registry(...tools), locale: "zh-Hant" });
 
   it("新網站:從還沒有內容的型別開始", async () => {
-    expect(await site(ALL)).toEqual(["幫我寫第一筆「文章」的草稿", "做一個活動頁，讓人看得到有哪些活動、也能報名"]);
+    expect(await site(ALL)).toEqual(["幫我寫第一筆「文章」的草稿", "做一個活動頁，讓人看得到有哪些活動"]);
   });
 
-  it("數出來的:空著的欄位(空白也算空)、沒有替代文字的圖;最多四個", async () => {
+  it("數出來的:空著的欄位(空白也算空)、草稿;看不到圖,所以不提替代文字", async () => {
     await seed("a"); await seed("b", { summary: "  " }); await seed("c", { summary: "有" }, "published");
     await seed("n", {}, "draft", "blog.note");
-    expect(await site(ALL, 7)).toEqual([
+    expect(await site(ALL)).toEqual([
       "有 2 筆「文章」沒有填「摘要」，幫我補上",
-      "有 7 張圖片沒有替代文字，看用在哪裡、幫我寫上",
-      "做一個活動頁，讓人看得到有哪些活動、也能報名",
+      "做一個活動頁，讓人看得到有哪些活動",
       "有 2 筆「文章」還是草稿，看看哪幾筆可以發佈了",
+      "檢查網站有哪裡需要處理",
     ]);
   });
 
-  it("沒有工具可以做的不列;查不到的少那一項,其他照列", async () => {
+  it("沒有工具可以做的不列", async () => {
     await seed("a", { summary: "有" }, "published"); await seed("n", {}, "published", "blog.note");
-    expect(await site(["core.site.worklist"], 7)).toEqual(["檢查網站有哪裡需要處理"]);
-    const broken = await siteSuggestions({
-      registry: registry(...ALL), locale: "en", imagesWithoutAlt: async () => { throw new Error("R2 is down"); },
-    });
-    expect(broken).toContain("Check what on this site needs attention");
-    expect(broken.join()).not.toContain("alt text");
+    expect(await site(["core.site.worklist"])).toEqual(["檢查網站有哪裡需要處理"]);
   });
 
   it("從一筆草稿打開:空著的欄位先講;收件匣沒有建議", async () => {

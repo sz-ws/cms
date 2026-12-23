@@ -161,12 +161,6 @@ async function listMedia(ctx: AgentToolCtx, args: ListArgs) {
   return { items, cursor: next ? formatListCursor(next) : null };
 }
 
-/** 媒體庫第一頁(100 個檔案)裡,沒有替代文字的圖片有幾張。 */
-export async function countImagesWithoutAlt(): Promise<number> {
-  const { files } = await listFiles("");
-  return files.filter((file) => isImage(file) && !file.alt && isAltTarget(file.key)).length;
-}
-
 // ---- set_alt ----
 
 const SET_ALT_MAX = 20;

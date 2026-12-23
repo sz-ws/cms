@@ -281,6 +281,7 @@ export function sectionAgentTools(): AgentTool[] {
         "Check a new section for this site before proposing it, or a change to one the owner made earlier: its content types and fields, " +
         "admin pages, public addresses and dashboard cards. For example an events page is a content type \"event\" (title, date, place) with a list " +
         'at "/events" and a detail at "/events/:slug", plus a "submission" type for the sign-up form at "/events/sign-up". ' +
+        "A form is one page for the whole site and does not know which entry the visitor came from, so give it a required field that asks (which event). " +
         "Nothing is saved. Returns ok, or every problem with where it is and how to fix it: fix them all and draft again. " +
         "When it is ok, propose the same section with core.section.install, or core.section.update when it exists already. " +
         "For a change, send the whole section from core.section.get with your additions, and its version as baseVersion. " +

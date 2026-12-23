@@ -11,8 +11,8 @@ import type { DeclarativeField } from "./manifest";
 import { getContentProvider } from "./runtime";
 
 // 空的對話面板上那幾個「可以請它做什麼」:從站上現有的東西算出來,按下去就是送出那一句話。
-// 不問模型:每種內容一條計數查詢(最多 6 種),圖片看媒體庫的第一頁。哪一項查不到就少那一項。
-// 只列這次真的有工具可以做的事。
+// 不問模型:每種內容一條計數查詢(最多 6 種)。哪一項查不到就少那一項。
+// 只列它真的做得到的事:有工具,而且不必看圖片(助理看不到圖,寫不出替代文字)。
 
 const MAX_TYPES = 6;
 /** 一種內容最多數幾筆:每次打開面板都會數,成本不能跟著網站變大。 */
@@ -71,26 +71,20 @@ async function orNull<T>(what: string, run: () => Promise<T>): Promise<T | null>
 export interface SuggestionSources {
   registry: AgentToolRegistry;
   locale: Locale;
-  /** 媒體庫第一頁裡沒有替代文字的圖片有幾張。 */
-  imagesWithoutAlt: () => Promise<number>;
 }
 
 /** 整個網站的建議。 */
-export async function siteSuggestions({ registry, locale, imagesWithoutAlt }: SuggestionSources): Promise<string[]> {
+export async function siteSuggestions({ registry, locale }: SuggestionSources): Promise<string[]> {
   const can = (tool: string) => registry.get(tool) !== null;
   // 後台沒有編輯頁的(收件匣、別的內容用的資料)不是人會去寫的東西。
   const types = (await orNull("content types", listAgentTypes) ?? []).filter((type) => type.editPath !== null);
-  const [facts, noAlt] = await Promise.all([
-    Promise.all(types.slice(0, MAX_TYPES).map((type) => orNull(type.typeKey, () => factsOf(type, locale)))),
-    can("core.media.set_alt") ? orNull("media", imagesWithoutAlt) : null,
-  ]);
+  const facts = await Promise.all(types.slice(0, MAX_TYPES).map((type) => orNull(type.typeKey, () => factsOf(type, locale))));
   const known = facts.filter((fact) => fact !== null);
   const most = <T,>(items: readonly T[], size: (item: T) => number): T | undefined => [...items].sort((a, b) => size(b) - size(a))[0];
 
   const out: string[] = [];
   const blank = most(known.filter((fact) => fact.blank), (fact) => fact.blank!.count);
   if (blank) out.push(translate(locale, "agent.suggest.blank", { count: blank.blank!.count, type: blank.label, field: blank.blank!.field }));
-  if (noAlt) out.push(translate(locale, "agent.suggest.alt", { count: noAlt }));
   const empty = known.find((fact) => fact.total === 0);
   if (empty) out.push(translate(locale, "agent.suggest.first", { type: empty.label }));
   const eventLike = types.some((type) => EVENT_LIKE.test(`${type.typeKey} ${JSON.stringify(type.ct.label ?? "")}`));
