@@ -35,7 +35,8 @@
 - `write-origin.ts`: who is writing (AsyncLocalStorage). Opened only by `invokeAgentTool`;
   no scope means a person, or a job.
 - `forwarding-address.ts`: a slug an entry was published under → its present slug.
-- `rate-limit.ts`: shared `hitRateLimit` (D1 KV-style table).
+- `rate-limit.ts`: shared `hitRateLimit` (D1 KV-style table). Password sign-in takes an attempt
+  before it checks the password (`takeLoginAttempt`) and gives it back on success.
 - `mcp/` (1.59.0): AI connections — the OAuth 2.1 authorization server behind `/api/mcp`.
   `site.ts` (switch `core.mcp.enabled`, origin, discovery documents, CORS/OAuth responses),
   `clients.ts` (dynamic registration, redirect URI rules), `grants.ts` (connections, codes,
@@ -46,6 +47,8 @@
   no credentials, no private hosts, redirects re-checked per hop, timeout, size cap) or base64
   into bytes whose image format is sniffed (`image-dimensions.ts#sniffImageFormat`).
 - `ai-notes.ts` (1.60.0): `core.ai.notes` key, 2000-character cap and normalisation.
+- `ai-skills.ts`: the owner's AI skills (`core.ai.skills`) and the length limits plugin skills share.
+  Pure (zod only) so the settings card (`AiSkillsManager`) and the validator use one schema.
 - `extra-fields.ts`: additional fields an admin adds per content type
   (`core.content.extraFields`; values in `data.extra`). Pure (zod only) so the settings
   manager and editors share it; `extra-fields-server.ts` reads the setting. Anything that

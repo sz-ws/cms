@@ -16,6 +16,9 @@ import { sentry } from "./sentry";
 // 掛入。import 需在 registry 陣列建立前發生,故置於檔案頂部。
 import "./gallery-enhance";
 
+// 同一個 repo 的 blog 給 AI 助理的技能(agent-skills.ts registerAgentSkills)。
+import "./blog/skills";
+
 // 03 §3:Registry。唯一需要「手動維護」的檔案。
 // 安裝新 extension = 加一行 import + 加入陣列 + deploy。
 // 陣列順序 = hook 執行順序 = 公開路由匹配優先序(先註冊先贏)。

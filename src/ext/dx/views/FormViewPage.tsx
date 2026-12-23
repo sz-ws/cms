@@ -11,6 +11,7 @@ import { format } from "@/lib/i18n/index";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
 import type { LocalizedString } from "@/lib/i18n/localized";
 import { canEditCurrentPage } from "@/lib/access-guards";
+import { getSessionUser } from "@/lib/auth";
 import { getExtraFieldDefs } from "@/lib/extra-fields-server";
 import { buttonVariants } from "@/components/ui/button";
 import { draftPreviewHref } from "../preview-link";
@@ -49,10 +50,11 @@ export async function FormViewPage({
   const def = toTypeDef(extId, contentType);
   // 1.50.0:只能檢視這一頁的角色看得到內容,改不了(API 另外守門)。
   // 額外欄位的定義在設定頁(lib/extra-fields.ts),跟 locale 一起讀。
-  const [locale, canEdit, extraFields] = await Promise.all([
+  const [locale, canEdit, extraFields, viewer] = await Promise.all([
     getLocale(),
     canEditCurrentPage(),
     getExtraFieldDefs(def.type),
+    getSessionUser(),
   ]);
   const m = getMessages(locale);
   const resolvedTitle = resolveLocalizedString(title, locale) ?? contentType.name;
@@ -61,6 +63,7 @@ export async function FormViewPage({
   let initialData: Record<string, unknown> = {};
   let initialStatus: "draft" | "published" = "draft";
   let initialPublishAt: number | null = null;
+  let initialUpdatedAt: number | undefined;
   let previewHref: string | null = null;
   // 版本紀錄在 server 就查好(client 不再為了首屏打一次自己的 API)。歷史表讀不到
   // (0010 migration 尚未套用)時退回空陣列 —— 編輯頁本身絕不能因為附屬面板而 500。
@@ -71,6 +74,7 @@ export async function FormViewPage({
     if (existing) {
       initialData = existing.data;
       initialStatus = existing.status;
+      initialUpdatedAt = existing.updatedAt;
       previewHref = draftPreviewHref(publicRoutes, contentType.name, existing);
       // publishAt 為 row 欄位,不在 ContentEntry 上(見 content-provider.ts)。
       initialPublishAt = await getContentPublishAt(entryId);
@@ -132,6 +136,8 @@ export async function FormViewPage({
         locale={locale}
         readOnly={!canEdit}
         extraFields={extraFields}
+        initialUpdatedAt={initialUpdatedAt}
+        viewerId={viewer?.id}
       />
       {/* 版本紀錄只在編輯既有 entry 時出現(新建頁沒有 id,自然沒有歷史)。放在表單
           之後、留出下緣間距,避免被 FormView 那條 fixed 底部儲存列蓋住。 */}

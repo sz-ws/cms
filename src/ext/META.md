@@ -62,11 +62,34 @@
     facet in parallel with all user ids; a facet that throws, times out (3 s) or returns something
     that is not an object is logged and left out, and invalid values or links are dropped one by
     one. Only people who can open the member list see facets. Requires coreApi `^1.60.0`.
-  - `agent-tools-media.ts` (1.60.0): `core.media.list` (read) and `core.media.upload` (write,
-    from a public URL or base64) — stores through `lib/media-upload.ts`, same as the admin uploader.
+  - `agent-tools.ts`: the agent tool contract and registry. A write tool sets `risk` ("draft" = visitors
+    can't see it and it can be undone, "live" = visitors can see it, "sensitive" = deletes, money, access,
+    email, scripts), as a value or a function that reads the current data. A write without one counts as
+    sensitive.
+  - `agent-tools-media.ts` (1.60.0): `core.media.list` (read), `core.media.upload` (write,
+    from a public URL or base64) — stores through `lib/media-upload.ts`, same as the admin uploader —
+    and `core.media.set_alt` (write, up to 20 pictures).
   - `agent-guide.ts` (1.60.0): the guide for AI — orientation plus recipes built from what is
     enabled, each extension's `agentGuide`, then the owner's `core.ai.notes`. Appended to the
     assistant's system prompt and sent as MCP `initialize` instructions.
+  - `agent-skills.ts`: skills — a job written down for the assistant (`{ id, title, when, instructions }`).
+    Sources: `Extension.agentSkills`, the same field in a declarative manifest (coreApi `^2.3.0`),
+    `registerAgentSkills(extId, …)` for a code layer on a declarative plugin (the built-in blog's), and the
+    owner's own (`core.ai.skills`, `lib/ai-skills.ts`). The guide lists only title and `when`; the steps come
+    from `core.skills.load` (`agent-tools-skills.ts`). At most 8 per plugin, 4000 characters each. A skill is
+    text: it never changes which tools exist or what needs approval.
+  - `agent-tool-search.ts`: `findAgentTools(tools, query, { limit, kind })`, a pure ranked search over tool
+    names and descriptions (English words, Chinese character pairs), and the `core.tools.find` tool over it.
+  - `agent-tools-sections.ts`: the section builder, `core.section.get / draft / install / update`. The model
+    writes a `SiteSection` (`dx/site-section.ts`), never a manifest. `draft` only validates; the two writes are
+    `panelOnly` and check everything again when they run. Rows are stored through the same
+    `dx/install-commit.ts` as a registry install, with source `site`: `installVerdict` asks before a registry
+    install replaces one, and the builder refuses any row whose source is not `site`.
+  - `agent-tools-settings.ts`: `core.settings.update` (`panelOnly`). It only accepts settings whose definition
+    says `agentEditable: true` (core's in `src/lib/settings.ts`, an extension's in `settings[]`). Never mark
+    a secret, or anything about payment, sign-in, access, plugin sources, the assistant or custom code.
+  - `AgentTool.panelOnly`: not listed to AI connections (MCP) and refused when called there. For writes a
+    person must see a preview of first; a write-scope connection runs a write as soon as it is called.
   - `dashboard-widgets.ts` (1.62.0): the dashboard contract — `Extension.dashboardWidgets` (cards of
     kind number / timeseries / proportion / list with `load(ctx)`, optional `unit`, `metric`,
     `period`, `href`) and `Extension.metrics` (shared numbers `<namespace>.<name>` with a unit and

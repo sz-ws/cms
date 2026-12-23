@@ -28,6 +28,7 @@ import {
 import { SettingsNav } from "./SettingsNav";
 import {
   AI_CONNECT_ID,
+  AI_SKILLS_ID,
   CORE_ADDON_ID,
   DECLARATIVE_ID,
   EXTRA_FIELDS_ID,
@@ -70,6 +71,8 @@ interface SettingsWorkspaceProps {
   coreAddon?: React.ReactNode;
   /** 額外欄位管理(核心底下自己一區)。有自己的儲存鈕,不進這裡的表單。 */
   extraFieldsSection?: React.ReactNode;
+  /** 站長寫的 AI 技能(核心底下自己一區,排在 AI 設定後面)。有自己的儲存鈕,不進這裡的表單。 */
+  aiSkillsSection?: React.ReactNode;
   /**
    * 1.59.0:AI 連線(核心底下自己一區,排在 AI 設定後面)。開關與中斷連線
    * 各自即時生效,不進這裡的表單。
@@ -89,6 +92,7 @@ type SettingsState = Record<string, string | boolean>;
 
 const STYLE_KEY = settingsItemKey("style", STYLE_ID);
 const DECLARATIVE_KEY = settingsItemKey("declarative", DECLARATIVE_ID);
+const AI_SKILLS_KEY = settingsItemKey("core", AI_SKILLS_ID);
 const AI_CONNECT_KEY = settingsItemKey("core", AI_CONNECT_ID);
 const EXTRA_FIELDS_KEY = settingsItemKey("core", EXTRA_FIELDS_ID);
 const CORE_ADDON_KEY = settingsItemKey("core", CORE_ADDON_ID);
@@ -213,6 +217,7 @@ export function SettingsWorkspace({
   values,
   coreAddon,
   extraFieldsSection,
+  aiSkillsSection,
   aiConnectSection,
   styleTab,
   initialTab,
@@ -225,6 +230,7 @@ export function SettingsWorkspace({
   const locale = useLocale();
   const coreAddonNode = coreAddon ?? null;
   const extraFieldsNode = extraFieldsSection ?? null;
+  const aiSkillsNode = aiSkillsSection ?? null;
   const aiConnectNode = aiConnectSection ?? null;
   // fullKey → 伺服器回的錯誤碼;改動該欄位就清掉那一格的錯誤。
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -477,6 +483,7 @@ export function SettingsWorkspace({
 
   const router = useRouter();
   const hasStyle = Boolean(styleTab);
+  const hasAiSkills = Boolean(aiSkillsNode);
   const hasAiConnect = Boolean(aiConnectNode);
   const hasExtraFields = Boolean(extraFieldsNode);
   const hasCoreAddon = Boolean(coreAddonNode);
@@ -494,6 +501,9 @@ export function SettingsWorkspace({
           extensions: t("settingsWorkspace.extensions"),
         },
         panels: {
+          aiSkills: hasAiSkills
+            ? { title: t("aiSkills.title"), description: t("aiSkills.desc") }
+            : undefined,
           aiConnect: hasAiConnect
             ? { title: t("aiConnect.title"), description: t("aiConnect.desc") }
             : undefined,
@@ -513,7 +523,7 @@ export function SettingsWorkspace({
           declarative: { title: t("settingsWorkspace.declarative") },
         },
       }),
-    [sections, locale, t, hasAiConnect, hasExtraFields, hasCoreAddon, hasStyle],
+    [sections, locale, t, hasAiSkills, hasAiConnect, hasExtraFields, hasCoreAddon, hasStyle],
   );
   const navLinks = [
     accountSettingsLink(
@@ -749,6 +759,7 @@ export function SettingsWorkspace({
           className={`flex flex-col gap-5 ${showBar ? "pb-28" : "pb-6"}`}
         >
           {shownSection && selected && renderSection(shownSection, selected.key)}
+          {renderPanel(AI_SKILLS_KEY, AI_SKILLS_ID, aiSkillsNode)}
           {renderPanel(AI_CONNECT_KEY, AI_CONNECT_ID, aiConnectNode)}
           {renderPanel(EXTRA_FIELDS_KEY, EXTRA_FIELDS_ID, extraFieldsNode)}
           {renderPanel(CORE_ADDON_KEY, CORE_ADDON_ID, coreAddonNode)}

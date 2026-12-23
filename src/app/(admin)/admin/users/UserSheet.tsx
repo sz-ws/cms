@@ -424,6 +424,11 @@ function UserSheetForm({
                   minLength={8}
                   required={!editing}
                 />
+                {editing && (
+                  <span className="text-[12px] text-ink/45">
+                    {t(isSelf ? "userSheet.resetSignsOutSelf" : "userSheet.resetSignsOut")}
+                  </span>
+                )}
               </FieldShell>
             )}
           </div>

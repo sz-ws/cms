@@ -439,11 +439,14 @@ describe("POST /api/admin/agent/execute — 執行與稽核", () => {
     const body = (await res.json()) as {
       ok: boolean;
       toolName: string;
-      result: { id: string; data: Record<string, unknown> };
+      result: { id: string; status: string };
     };
     expect(body.ok).toBe(true);
     expect(body.toolName).toBe("content.gallery_item.create");
-    expect(body.result.data.title).toBe("確認後才建");
+    // 結果只回摘要(id、狀態、警告);寫進去的內容看資料庫。
+    expect(body.result.status).toBe("draft");
+    const row = await d1().prepare("SELECT data FROM contents WHERE id = ?").bind(body.result.id).first<{ data: string }>();
+    expect(JSON.parse(row!.data)).toMatchObject({ title: "確認後才建" });
     expect(await countRows("contents")).toBe(1);
 
     const rows = await auditRows();
