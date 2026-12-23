@@ -56,3 +56,26 @@ test("a post is written, published, taken down and deleted", async ({ page, brow
   expect((await visitor.goto("/blog/tomato-and-eggs"))?.status()).toBe(404);
   await visitor.context().close();
 });
+
+// 網路慢:頁面先看得到,程式晚一點才到。這段時間打的字不能不見。
+test("words typed before the page is ready are kept", async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/_next/static/**/*.js*", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/admin/ext/blog/edit", { waitUntil: "commit" });
+  const title = page.getByPlaceholder("Untitled");
+  const excerpt = page.getByPlaceholder("One or two lines shown in the post list");
+  await title.fill("Typed early");
+  await excerpt.fill("Before the scripts arrived.");
+  release();
+
+  await page.locator(".tiptap").click();
+  await page.keyboard.type("Then the body.");
+  await expect(title).toHaveValue("Typed early");
+  await expect(excerpt).toHaveValue("Before the scripts arrived.");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("row", { name: /Typed early/ })).toBeVisible();
+});

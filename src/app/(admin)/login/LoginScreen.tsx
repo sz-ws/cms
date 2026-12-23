@@ -30,7 +30,7 @@ export function LoginScreen({
 
       {/* corner captions */}
       <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-6">
-        <div className="flex items-start justify-between text-[12px] text-black/40">
+        <div className="flex items-start justify-between text-[12px] text-black/60">
           <span className="font-medium text-black/55">{siteTitle}</span>
           <span className="flex items-center gap-1.5">
             <span

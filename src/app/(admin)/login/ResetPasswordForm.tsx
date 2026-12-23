@@ -118,7 +118,7 @@ export function ResetPasswordForm({
     <div className="flex flex-col gap-4">
       <div>
         <h2 className="text-[15px] font-semibold text-black/85">{t("reset.title")}</h2>
-        <p className="mt-0.5 text-[13px] text-black/45">
+        <p className="mt-0.5 text-[13px] text-black/60">
           {step === "email" ? t("reset.lede") : t("reset.sent", { email })}
         </p>
       </div>

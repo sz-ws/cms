@@ -211,7 +211,7 @@ export function LoginForm({
           {t("login.forgot")}
         </TextButton>
       ) : (
-        <p className="text-[13px] text-black/45">{t("login.forgotContact")}</p>
+        <p className="text-[13px] text-black/60">{t("login.forgotContact")}</p>
       )}
     </form>
   );
@@ -248,7 +248,7 @@ export function LoginForm({
           <h1 className="text-[17px] font-semibold tracking-[-0.01em] text-black/90">
             {siteTitle}
           </h1>
-          <p className="mt-0.5 text-[13px] text-black/45">
+          <p className="mt-0.5 text-[13px] text-black/60">
             {t("login.signInToAdmin")}
           </p>
         </div>
@@ -294,7 +294,7 @@ export function LoginForm({
                     type="button"
                     onClick={() => setShowOther((v) => !v)}
                     aria-expanded={showOther}
-                    className="flex cursor-pointer items-center gap-1 text-[13px] text-black/45 transition-colors select-none hover:text-black/70"
+                    className="flex cursor-pointer items-center gap-1 text-[13px] text-black/60 transition-colors select-none hover:text-black/70"
                   >
                     {t("login.otherMethods")}
                     <motion.span
@@ -341,7 +341,7 @@ export function LoginForm({
               <div className="flex flex-col gap-3">
                 <div className="flex items-center gap-3">
                   <span aria-hidden className="h-px flex-1 bg-black/[0.08]" />
-                  <span className="text-[12px] text-black/40 select-none">
+                  <span className="text-[12px] text-black/60 select-none">
                     {t("login.orContinueWith")}
                   </span>
                   <span aria-hidden className="h-px flex-1 bg-black/[0.08]" />

@@ -51,7 +51,7 @@ export function Field({
         className="h-10 w-full rounded-[8px] border border-black/10 bg-white px-3 text-[14px] text-black/85 transition-[border-color,box-shadow] duration-150 outline-none placeholder:text-black/25 focus:border-black/30 focus:shadow-[0_0_0_3px_rgba(0,0,0,0.05)]"
       />
       {hint && (
-        <p id={hintId} className="text-[12px] text-black/40">
+        <p id={hintId} className="text-[12px] text-black/60">
           {hint}
         </p>
       )}
@@ -105,7 +105,7 @@ export function TextButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="w-fit text-[13px] text-black/45 underline decoration-black/15 underline-offset-2 transition-colors hover:text-black/70 hover:decoration-black/35 disabled:cursor-default disabled:no-underline disabled:hover:text-black/45"
+      className="w-fit text-[13px] text-black/60 underline decoration-black/15 underline-offset-2 transition-colors hover:text-black/70 hover:decoration-black/35 disabled:cursor-default disabled:no-underline disabled:hover:text-black/60"
     >
       {children}
     </button>

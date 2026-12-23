@@ -1,5 +1,7 @@
 "use client";
 
+import { useRef } from "react";
+import { useTypedEarly } from "@/hooks/use-typed-early";
 import { Textarea } from "@/components/ui/textarea";
 import { fieldAria, type FieldComponentProps } from "./types";
 
@@ -14,8 +16,11 @@ export function TextareaField({
   disabled,
   rows = 6,
 }: FieldComponentProps<string> & { rows?: number }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useTypedEarly(ref, value ?? "", onChange);
   return (
     <Textarea
+      ref={ref}
       id={`field-${field.key}`}
       value={value ?? ""}
       rows={rows}

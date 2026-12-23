@@ -1,5 +1,7 @@
 "use client";
 
+import { useRef } from "react";
+import { useTypedEarly } from "@/hooks/use-typed-early";
 import { Input } from "@/components/ui/input";
 import { fieldAria, type FieldComponentProps } from "./types";
 
@@ -14,8 +16,11 @@ export function TextField({
   disabled,
   inputKind,
 }: FieldComponentProps<string>) {
+  const ref = useRef<HTMLInputElement>(null);
+  useTypedEarly(ref, value ?? "", onChange);
   return (
     <Input
+      ref={ref}
       id={`field-${field.key}`}
       value={value ?? ""}
       disabled={disabled}

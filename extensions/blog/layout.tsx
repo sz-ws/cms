@@ -1,5 +1,6 @@
 "use client";
 
+import { useTypedEarly } from "@/hooks/use-typed-early";
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
@@ -119,6 +120,7 @@ export function BlogLayout(props: LayoutComponentProps) {
   const [showBar, setShowBar] = useState(false);
   const [coverPreset] = useState(0);
   const titleRef = useRef<HTMLTextAreaElement | null>(null);
+  const excerptRef = useRef<HTMLTextAreaElement | null>(null);
   // 狀態與排程照 FormView 的做法:存檔帶著目前的狀態,發佈/取消發佈在版面裡切。
   const [baseline, setBaseline] = useState<FormSnapshot>(() =>
     toSnapshot(
@@ -208,6 +210,8 @@ export function BlogLayout(props: LayoutComponentProps) {
   }
 
   useEffect(() => autoGrow(titleRef.current), [titleRef]);
+  useTypedEarly(titleRef, str.title, (value) => update("title", value));
+  useTypedEarly(excerptRef, str.excerpt, (value) => update("excerpt", value));
 
   // 有沒存的才浮上來(同 FormView):編輯器剛掛上時會送一次沒有改變的內文,不能算數。
   const barActive = dirty || pending || saved;
@@ -344,6 +348,7 @@ export function BlogLayout(props: LayoutComponentProps) {
           <div className="mt-5">
             <Label>{m["blogEditor.excerpt"]}</Label>
             <textarea
+              ref={excerptRef}
               value={str.excerpt}
               onChange={(e) => update("excerpt", e.target.value)}
               placeholder={m["blogEditor.excerptPlaceholder"]}

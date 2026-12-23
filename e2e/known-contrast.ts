@@ -1,11 +1,7 @@
 // 已知太淡的字(WCAG AA 要 4.5:1),逐頁列出:字色 on 底色: 標籤與 class。
 // 這是待修清單,不是例外:修好一處就刪掉那一行,不要往上加。
 export const KNOWN_CONTRAST = {
-  login: [
-    "#8c8c8c on #ffffff: p mt-0.5 text-[13px] text-black/45",
-    "#8c8c8c on #ffffff: p text-[13px] text-black/45",
-    "#999999 on #ffffff: span text-[12px] text-black/40 select-none",
-  ],
+  login: [],
   dashboard: [
     // 頁首的說明
     "#979695 on #fbfaf9: p text-[13.5px] text-ink/40",
