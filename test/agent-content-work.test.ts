@@ -374,15 +374,13 @@ describe("core.content.update_many", () => {
     expect(await many().preview!(ctx, { type: "blog.post", items: [{ id: "a", data: { summary: "new", body: "one\n\n2" }, status: "published" }] })).toEqual({
       kind: "changes",
       lines: [
-        { change: "kept", text: "A", heading: true },
-        { change: "removed", text: "summary: old" },
-        { change: "added", text: "summary: new" },
-        { change: "kept", text: "body", heading: true },
-        { change: "kept", text: "one" },
-        { change: "removed", text: "two" },
-        { change: "added", text: "2" },
-        { change: "removed", text: "status: draft" },
-        { change: "added", text: "status: published" },
+        { change: "removed", text: "old", label: "summary" },
+        { change: "added", text: "new", label: "summary" },
+        { change: "kept", text: "one", label: "body" },
+        { change: "removed", text: "two", label: "body" },
+        { change: "added", text: "2", label: "body" },
+        { change: "removed", text: "Draft", label: "Status" },
+        { change: "added", text: "Published", label: "Status" },
       ],
     });
   });

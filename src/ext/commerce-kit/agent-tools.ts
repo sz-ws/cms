@@ -191,6 +191,7 @@ export function createCommerceAgentTools(
   return [
     defineAgentTool({
       name: `${extId}.orders.list`,
+      label: { en: "Look at the orders", "zh-Hant": "查看訂單清單" },
       description:
         "List shop orders, newest first. " +
         "Returns one summary row per order (order number, status, total, item count, customer name, payment provider, created time) — " +
@@ -215,6 +216,7 @@ export function createCommerceAgentTools(
 
     defineAgentTool({
       name: `${extId}.orders.get`,
+      label: { en: "Read an order", "zh-Hant": "讀取一筆訂單" },
       description:
         "Read one shop order in full by its order number. " +
         "Includes the line items, the amount breakdown, the customer's contact and delivery details, " +

@@ -526,9 +526,9 @@ describe("edit_text:改內文的一部分", () => {
     expect(await edit.preview!(ctx, args)).toEqual({
       kind: "changes",
       lines: [
-        { change: "kept", text: "第一段。" },
-        { change: "added", text: "現場", image: "/api/files/core/2026/10/abc.png" },
-        { change: "kept", text: "第二段。" },
+        { change: "kept", text: "第一段。", label: "body" },
+        { change: "added", text: "現場", image: "/api/files/core/2026/10/abc.png", label: "body" },
+        { change: "kept", text: "第二段。", label: "body" },
         { change: "gap", count: 1 },
       ],
     });
@@ -536,11 +536,13 @@ describe("edit_text:改內文的一部分", () => {
     expect(await edit.preview!(ctx, { id, field: "nope", edits: [] })).toBeUndefined();
   });
 
-  it("確認卡的摘要說得出改了幾處", () => {
-    const args = { id: "abc", field: "body", edits: [{ op: "insert" }, { op: "insert" }, { op: "remove" }] };
-    expect(edit.summarize!(args, "zh-Hant")).toBe("修改一筆「Post」的內文(id: abc;新增 2 處、移除 1 處)");
-    expect(edit.summarize!(args, "en")).toBe('Edit the text of one "Post" entry (id: abc; add 2, remove 1)');
-    expect(edit.summarize!({}, "zh-Hant")).toBe("修改一筆「Post」的內文");
+  it("確認卡的摘要說做了什麼,不寫編號 —— 是哪一筆由標題說", async () => {
+    const ctx = makeCtx();
+    const id = await seedPost(ctx);
+    const args = { id, field: "body", edits: [{ op: "insert", blocks: ["一段"] }] };
+    expect(edit.summarize!(args, "zh-Hant")).toBe("修改 Post 的內文");
+    expect(edit.summarize!(args, "en")).toBe("Edit the text of Post");
+    expect(await edit.subject!(ctx, args)).toMatchObject({ title: expect.any(String), entry: { type: "blog.post", id } });
   });
 });
 
@@ -650,46 +652,46 @@ describe("summarize:自動生成的 write 動詞(1.31.0)", () => {
 
   it("label 依 locale 解析(description 仍固定取 en,讀者是 LLM)", () => {
     expect(say("content.gallery_item.create", { data: {} }, "zh-Hant")).toBe(
-      "建立一筆新的「作品」",
+      "新增作品",
     );
     expect(say("content.gallery_item.create", { data: {} }, "en")).toBe(
-      'Create a new "Gallery item" entry',
+      'Create Gallery item',
     );
     expect(tools().get("content.gallery_item.create")!.description).toContain(
       '"Gallery item"',
     );
   });
 
-  it("update:指名 id 與被改的欄位數 —— 「動的是哪一筆」要看得見", () => {
+  it("update:說做了什麼;是哪一筆由標題說,摘要不寫編號", () => {
     const args = { id: "abc", data: { title: "新標題", shotAt: "2026-01-01" } };
     expect(say("content.gallery_item.update", args, "zh-Hant")).toBe(
-      "更新一筆「作品」(id: abc;2 個欄位)",
+      "更新作品",
     );
     expect(say("content.gallery_item.update", args, "en")).toBe(
-      'Update one "Gallery item" entry (id: abc; 2 fields)',
+      'Update Gallery item',
     );
   });
 
-  it("update:id 或 data 缺席 → 整段括號省略,不生出半句假參數", () => {
+  it("update:id 或 data 缺席 → 同一句話", () => {
     for (const args of [{ data: { title: "x" } }, { id: "abc" }, {}]) {
       expect(say("content.gallery_item.update", args, "zh-Hant")).toBe(
-        "更新一筆「作品」",
+        "更新作品",
       );
       expect(say("content.gallery_item.update", args, "en")).toBe(
-        'Update one "Gallery item" entry',
+        'Update Gallery item',
       );
     }
   });
 
   it("delete:不可復原那句留在句尾;缺 id 時仍是一句完整的話", () => {
     expect(say("content.gallery_item.delete", { id: "abc" }, "zh-Hant")).toBe(
-      "永久刪除一筆「作品」(id: abc)—— 無法復原",
+      "永久刪除作品(無法復原)",
     );
     expect(say("content.gallery_item.delete", { id: "abc" }, "en")).toBe(
-      'Permanently delete one "Gallery item" entry (id: abc) — cannot be undone',
+      'Permanently delete Gallery item (cannot be undone)',
     );
     expect(say("content.gallery_item.delete", {}, "zh-Hant")).toBe(
-      "永久刪除一筆「作品」—— 無法復原",
+      "永久刪除作品(無法復原)",
     );
   });
 
@@ -724,7 +726,7 @@ describe("summarize:自動生成的 write 動詞(1.31.0)", () => {
       contentTypeAgentTools("gallery", { name: "item", fields: [] }),
     );
     expect(bare.get("content.gallery_item.create")!.summarize!({}, "zh-Hant")).toBe(
-      "建立一筆新的「item」",
+      "新增 item",
     );
   });
 });

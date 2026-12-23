@@ -44,6 +44,7 @@ import {
   boundedResult,
   changePreview,
   changeSummary,
+  plainCall,
   displayArgs,
   jsonText,
   resolveDisplay,
@@ -178,6 +179,8 @@ export interface AgentChangeLog {
   summary: string;
   /** 動的是哪一筆。 */
   title?: string;
+  /** 同上,機器認的(見 AgentToolSubject.entry)。 */
+  entry?: { type: string; id: string };
   adminUrl?: string;
   /** 改之前的版本還在,可以在執行紀錄復原。新增的沒有上一版,不算。 */
   undo?: boolean;
@@ -185,6 +188,8 @@ export interface AgentChangeLog {
 
 export interface AgentToolCallLog {
   toolName: string;
+  /** 給人看的說法(「搜尋內容」「更新食譜」)。沒有就顯示 toolName。 */
+  label?: string;
   ok: boolean;
   /** 失敗時的摘要(已截斷)。 */
   error?: string;
@@ -318,7 +323,7 @@ export type AgentLoopEvent =
   /** 任務清單更新了(整份)。 */
   | { type: "plan"; steps: AgentPlanStep[] }
   /** 一個工具開始執行。 */
-  | { type: "tool"; name: string }
+  | { type: "tool"; name: string; label?: string }
   | { type: "tool_done"; name: string; ok: boolean };
 
 export interface AgentChatParams {
@@ -747,8 +752,10 @@ class AgentLoop {
         handled.push({ use, result: this.refuse(use, problem) });
         continue;
       }
-      this.emit({ type: "tool", name: use.name });
+      const label = this.callLabel(use);
+      this.emit({ type: "tool", name: use.name, ...(label ? { label } : {}) });
       const result = await this.handle(use);
+      if (label) result.log.label = label;
       handled.push({ use, result });
       this.emit({ type: "tool_done", name: use.name, ok: result.log.ok });
     }
@@ -792,6 +799,11 @@ class AgentLoop {
 
   // ── 單一工具 ──────────────────────────────────────────────────────────────
 
+  private callLabel(use: AiChatToolUse): string | undefined {
+    const tool = this.params.registry.get(use.name);
+    return tool ? plainCall(tool, use.input, this.locale) : undefined;
+  }
+
   private async handle(use: AiChatToolUse): Promise<Handled> {
     const { registry } = this.params;
     const run = this.agentRun;
@@ -831,6 +843,7 @@ class AgentLoop {
       source: "chat",
       args: use.input,
       outcome,
+      summary: plainCall(tool, use.input, this.locale),
     });
     if (!outcome.ok) return this.refuse(use, { error: outcome.error, issues: outcome.issues });
     if (tool.name === CORE_TOOLS_FIND) this.toolbox.load(foundNames(outcome.result));
@@ -902,6 +915,8 @@ class AgentLoop {
         failed.push({ error: "stopped", detail: "The administrator pressed stop. Nothing was executed." });
         break;
       }
+      const subject = await toolSubject(tool, ctx, part.args);
+      const summary = changeSummary(tool, part.args, this.locale, subject);
       const outcome = await invokeAgentTool(tool, ctx, part.args);
       await recordAgentToolRun({
         actor: ctx.user,
@@ -910,6 +925,7 @@ class AgentLoop {
         source: "chat",
         args: part.args,
         outcome,
+        summary: plainCall(tool, part.args, this.locale, subject),
       });
       if (!outcome.ok) {
         failed.push({ error: outcome.error, issues: outcome.issues, ...(parts.length > 1 ? { args: part.args } : {}) });
@@ -917,11 +933,13 @@ class AgentLoop {
       }
       done.push(outcome.result ?? null);
       const adminUrl = adminUrlOf(outcome.result);
-      const title = (await toolSubject(tool, ctx, part.args))?.title;
+      // 標題可能就是這次改的,所以做完再問一次。
+      const title = (await toolSubject(tool, ctx, part.args))?.title ?? subject?.title;
       changes.push({
         state: "done",
-        summary: changeSummary(tool, part.args, this.locale),
+        summary,
         ...(title ? { title } : {}),
+        ...(subject?.entry ? { entry: subject.entry } : {}),
         ...(adminUrl ? { adminUrl } : {}),
         ...(outcome.revision?.previousId ? { undo: true } : {}),
       });
@@ -932,9 +950,15 @@ class AgentLoop {
     }
 
     const items: string[] = [];
+    // 同一次呼叫的每一筆做的是同一件事,問一次就夠;標題只有一筆時才寫(卡片上每一筆都有)。
+    const what = fresh[0] ? await toolSubject(tool, ctx, fresh[0].args) : null;
     for (const { args: partArgs, risk } of fresh) {
       items.push(changeItemId(await stageChange(run, { tool: tool.name, args: jsonText(canonical(partArgs)), risk })));
-      changes.push({ state: "staged", summary: changeSummary(tool, partArgs, this.locale) });
+      changes.push({
+        state: "staged",
+        summary: changeSummary(tool, partArgs, this.locale, what),
+        ...(fresh.length === 1 && what?.title ? { title: what.title } : {}),
+      });
     }
     this.staged = staged.length + items.length;
 
@@ -997,6 +1021,7 @@ class AgentLoop {
       source: "chat",
       args: original.input,
       outcome,
+      summary: plainCall(tool, original.input, this.locale),
     });
     if (!outcome.ok) return this.refuse(use, { error: outcome.error, issues: outcome.issues });
     const text = jsonText(outcome.result);
@@ -1087,8 +1112,9 @@ class AgentLoop {
             id: changeItemId(row),
             toolName: row.tool,
             args: displayArgs(args),
-            summary: changeSummary(tool, args, this.locale),
+            summary: changeSummary(tool, args, this.locale, subject),
             ...(subject?.title ? { title: truncate(subject.title, 200) } : {}),
+            ...(subject?.entry ? { entry: subject.entry } : {}),
             risk,
             ...(preview ? { preview } : {}),
           },

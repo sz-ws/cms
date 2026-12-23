@@ -1,11 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { richtextImageSrc, stringToDoc } from "./richtext-schema";
-import {
-  AGENT_PREVIEW_MAX_LINES,
-  AGENT_PREVIEW_MAX_TEXT,
-  type AgentPreview,
-  type AgentPreviewLine,
-} from "../../agent-preview";
+import { AGENT_PREVIEW_MAX_TEXT, type AgentPreviewLine } from "../../agent-preview";
 
 // 1.70.0:改 richtext 的一部分,不必整份重寫。
 //
@@ -188,12 +183,8 @@ function previewLine(step: RichtextStep): AgentPreviewLine {
   };
 }
 
-/**
- * 修改的結果 → 確認卡的預覽:改動的每一塊,加上緊鄰的前後各一塊沒變的內容當位置,其餘沒變的
- * 收成「中間 N 段」。行數超過上限就不給預覽(回 undefined,卡片退回參數表)—— 只畫前幾十行
- * 會讓人以為那就是全部的改動。
- */
-export function richtextChangePreview(steps: readonly RichtextStep[]): AgentPreview | undefined {
+/** 改動的每一塊,加上緊鄰的前後各一塊沒變的內容當位置,其餘沒變的收成「中間 N 段」。 */
+export function richtextChangeLines(steps: readonly RichtextStep[]): AgentPreviewLine[] {
   const changedAt = (i: number) => i >= 0 && i < steps.length && steps[i]!.change !== "kept";
   const near = (i: number) => changedAt(i - 1) || changedAt(i + 1);
   const lines: AgentPreviewLine[] = [];
@@ -208,6 +199,5 @@ export function richtextChangePreview(steps: readonly RichtextStep[]): AgentPrev
     lines.push(previewLine(step));
   }
   if (skipped > 0) lines.push({ change: "gap", count: skipped });
-  const changed = lines.some((line) => line.change === "added" || line.change === "removed");
-  return changed && lines.length <= AGENT_PREVIEW_MAX_LINES ? { kind: "changes", lines } : undefined;
+  return lines;
 }

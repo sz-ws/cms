@@ -1357,6 +1357,7 @@ export const en = {
   "agent.proposal.noArgs": "No parameters.",
   "agent.proposal.changes": "What will change",
   "agent.proposal.unchanged": "{count} unchanged",
+  "agent.proposal.more": "{count} more changes are not listed here",
   "agent.proposal.added": "Added",
   "agent.proposal.removed": "Removed",
   "agent.proposal.emptyBlock": "(no text)",
@@ -1373,7 +1374,14 @@ export const en = {
   "agent.changes.declineAll": "Run none of them",
   "agent.changes.back": "Back",
   "agent.changes.reason": "Why not? (optional, the assistant reads this)",
-  "agent.changes.details": "Details",
+  "agent.changes.expand": "See everything",
+  "agent.changes.collapse": "Show less",
+  "agent.changes.expandAll": "Expand all",
+  "agent.changes.collapseAll": "Collapse all",
+  "agent.changes.moreParts": "and {count} more",
+  "agent.unsaved.pending":
+    "You have unsaved changes to this in the editor. If you approve now, saving there will conflict and ask which copy to keep.",
+  "agent.unsaved.saved": "You have unsaved changes to this in the editor. Saving there will conflict and ask which copy to keep.",
   "agent.changes.undo": "Undo in the activity log",
   "agent.changes.open": "Open",
   "agent.changes.partly": "Some of these were run",
@@ -1463,7 +1471,7 @@ export const en = {
   // in-flight status line (static text; design red line: no pulsing indicators)
   "agent.stream.thinking": "Thinking…",
   "agent.stream.thinkingStep": "Thinking… (step {step})",
-  "agent.stream.usingTool": "Using {name}…",
+  "agent.stream.usingTool": "Working: {name}…",
 
   // notices
   "agent.stopped": "You stopped it here. The work is not finished.",

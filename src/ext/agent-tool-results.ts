@@ -3,8 +3,9 @@ import { agentDisplaySchema } from "./agent-display";
 import type { AgentDisplay } from "./agent-display";
 import { agentPreviewSchema } from "./agent-preview";
 import type { AgentPreview } from "./agent-preview";
-import type { AgentTool, AgentToolCtx } from "./agent-tools";
+import type { AgentTool, AgentToolCtx, AgentToolSubject } from "./agent-tools";
 import type { Locale } from "@/lib/i18n/index";
+import { resolveLocalizedString } from "@/lib/i18n/localized";
 
 // 工具的輸出 → 模型讀的 tool_result、人看的卡片與摘要。agent-loop.ts 的控制流用到的
 // 都是這裡的純轉換:截斷、標注、驗過才畫。
@@ -121,7 +122,8 @@ export function resolveDisplay(
  * 而確認卡是整個系統唯一「admin 據以按下確認」的字。模型自己的說法不會消失 ——
  * 它在 outcome.text 裡,面板照樣渲染在卡片上方。
  *
- * 兩條路,依序:
+ * 依序:
+ *   0. subject.summary:tool 查過站上的資料才說得清楚的那一句。
  *   1. tool.summarize(1.31.0):作者寫的 admin 語言短句。這是**該走的**那條。
  *   2. 退回推導:description 第一句(作者寫給人看的、必定與 tool 實際做的事一致)
  *      + args 預覽(讓「動的是哪一筆」看得見)。英文,但總比沒有好。
@@ -133,7 +135,10 @@ export function changeSummary(
   tool: AgentTool,
   input: unknown,
   locale: Locale,
+  subject?: AgentToolSubject | null,
 ): string {
+  const known = subject?.summary?.trim();
+  if (known) return truncate(known, SUMMARY_MAX_CHARS);
   if (tool.summarize) {
     try {
       const written = tool.summarize(input, locale);
@@ -152,6 +157,17 @@ export function changeSummary(
     `${firstSentence.trim()} — ${preview}`,
     SUMMARY_MAX_CHARS,
   );
+}
+
+/**
+ * 一次呼叫在畫面上叫什麼(進度、用過的工具、執行紀錄)。tool 沒有寫人看的說法就沒有:推導出來的
+ * 英文說明加一團參數,不如直接顯示 tool 名。
+ */
+export function plainCall(tool: AgentTool, input: unknown, locale: Locale, subject?: AgentToolSubject | null): string | undefined {
+  if (tool.kind === "read") return resolveLocalizedString(tool.label, locale);
+  if (!tool.summarize && !subject?.summary) return undefined;
+  const summary = changeSummary(tool, input, locale, subject);
+  return subject?.title ? `${summary} · ${truncate(subject.title, 200)}` : summary;
 }
 
 /**

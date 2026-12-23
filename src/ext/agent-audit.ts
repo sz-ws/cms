@@ -40,6 +40,8 @@ export const AGENT_AUDIT_RESULT_MAX = 1_000;
 export const AGENT_AUDIT_ERROR_MAX = 200;
 /** App 名稱上限。名字是 App 登記時自己報的(公開登記),截斷只是為了控制表的大小。 */
 export const AGENT_AUDIT_APP_MAX = 100;
+/** 那一句話的上限(摘要 300 字加標題 200 字)。 */
+const AGENT_AUDIT_SUMMARY_MAX = 510;
 
 export interface AgentAuditEntry {
   /** who。只取 id 與 email —— 稽核要的是「誰」,不是整個 session 物件。 */
@@ -53,6 +55,8 @@ export interface AgentAuditEntry {
   outcome: AgentToolResult;
   /** source = "mcp" 時,連線的 App 名稱。其餘來源省略(寫成 NULL)。 */
   app?: string;
+  /** 這次做的是什麼,給人看的一句(agent-tool-results.ts 的 plainCall)。 */
+  summary?: string;
 }
 
 function truncate(raw: string, max: number): string {
@@ -112,6 +116,7 @@ export async function recordAgentToolRun(entry: AgentAuditEntry): Promise<void> 
           : null,
         error: outcome.ok ? null : errorSummary(outcome),
         app: entry.app ? truncate(entry.app, AGENT_AUDIT_APP_MAX) : null,
+        summary: entry.summary ? truncate(entry.summary, AGENT_AUDIT_SUMMARY_MAX) : null,
         revisionId: outcome.ok ? (outcome.revision?.id ?? null) : null,
         previousRevisionId: outcome.ok ? (outcome.revision?.previousId ?? null) : null,
       });
@@ -182,6 +187,8 @@ export interface AgentAuditRow {
   error: string | null;
   /** source = "mcp" 的列才有:那個 App 的名字。 */
   app: string | null;
+  /** 這次做的是什麼。0031 之前的列是 null。 */
+  summary: string | null;
   /** 改了一筆既有內容、而且前後兩版都還在才有;其餘(查詢、建立、刪除、版本已修剪)是 null。 */
   undo: AgentAuditUndo | null;
 }
@@ -300,6 +307,7 @@ export async function listAgentAudit(
     result: r.result,
     error: r.error,
     app: r.app,
+    summary: r.summary,
     undo: undo.get(r.id) ?? null,
   }));
   const last = page[page.length - 1];

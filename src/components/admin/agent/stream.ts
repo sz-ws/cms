@@ -78,7 +78,7 @@ function parseSseFrame(raw: string): SseFrame | null {
  */
 export type StreamingStatus =
   | { kind: "thinking" }
-  | { kind: "tool"; name: string };
+  | { kind: "tool"; name: string; label?: string };
 
 export interface StreamingState {
   /** 這一輪目前為止串流出來的文字(暫態,見檔頭)。 */
@@ -122,7 +122,7 @@ export function applyLoopEvent(
     case "text_delta":
       return { ...state, text: state.text + event.text, status: null };
     case "tool":
-      return { ...state, status: { kind: "tool", name: event.name } };
+      return { ...state, status: { kind: "tool", name: event.name, ...(event.label ? { label: event.label } : {}) } };
     case "tool_done":
       // 工具跑完但下一步的 step 事件還沒到 —— 回到「思考中」而不是留在工具名上,
       // 否則畫面會停在一個已經結束的動作上。成敗不在這裡表達:它會出現在

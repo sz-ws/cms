@@ -236,6 +236,7 @@ export function sectionAgentTools(): AgentTool[] {
   return [
     defineAgentTool({
       name: "core.section.get",
+      label: { en: "Look at a section of the site", "zh-Hant": "查看網站的一個區塊" },
       description:
         "Read the sections the owner made on this site (not plugins from the store). Without an id it lists them; " +
         "with an id it returns the whole section and its version. Read a section before changing it with core.section.update.",
@@ -269,6 +270,7 @@ export function sectionAgentTools(): AgentTool[] {
     }),
     defineAgentTool({
       name: "core.section.draft",
+      label: { en: "Check a section before adding it", "zh-Hant": "檢查區塊的設計" },
       description:
         "Check a new section for this site before proposing it, or a change to one the owner made earlier: its content types and fields, " +
         "admin pages, public addresses and dashboard cards. For example an events page is a content type \"event\" (title, date, place) with a list " +

@@ -84,10 +84,11 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   // 見檔頭:全部 handler 內 dynamic import。
-  const [{ buildAgentToolRegistry }, { createServices }, { executeChangeSet }] = await Promise.all([
+  const [{ buildAgentToolRegistry }, { createServices }, { executeChangeSet }, { resolveLocale }] = await Promise.all([
     import("@/ext/agent-tools-runtime"),
     import("@/ext/services"),
     import("@/ext/agent-runs"),
+    import("@/ext/agent-prompt"),
   ]);
   // 與 /chat 走同一個接線點,兩邊認得的 tool 因此完全相同。
   const [registry, services] = await Promise.all([buildAgentToolRegistry(), createServices("core")]);
@@ -95,6 +96,7 @@ export async function POST(req: Request): Promise<Response> {
   const outcome = await executeChangeSet({
     setId: parsed.data.changeSetId,
     decision: { approve: parsed.data.approve, reject: parsed.data.reject },
+    locale: await resolveLocale(),
     registry,
     ctx: { user, services },
   });

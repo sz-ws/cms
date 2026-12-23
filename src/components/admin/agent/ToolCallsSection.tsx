@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n/I18nProvider";
 import { StatusDot } from "@/components/admin/dashboard/StatusDot";
 import type { AgentToolCallLog } from "@/ext/agent-loop";
-import { toolLeaf, toolNamespace } from "./tools";
+import { ToolName } from "./ToolName";
 
 // docs/spec-admin-agent.md §5:GAIA UI 的 Tool Calls Section 在這裡的角色 ——
 // 「agent 這一輪實際查了什麼」的摺疊顯示。
@@ -24,6 +24,18 @@ import { toolLeaf, toolNamespace } from "./tools";
 
 interface ToolCallsSectionProps {
   calls: readonly AgentToolCallLog[];
+}
+
+/** 做了什麼;tool 的正名停在上面看得到。以前存下來的對話沒有這句話,照舊顯示正名。 */
+function CallName({ call }: { call: AgentToolCallLog }) {
+  const [first, ...rest] = call.changes ?? [];
+  const text = first ? `${first.summary}${rest.length > 0 ? ` × ${rest.length + 1}` : first.title ? ` · ${first.title}` : ""}` : call.label;
+  if (!text) return <ToolName name={call.toolName} className="min-w-0 flex-1 truncate" />;
+  return (
+    <span title={call.toolName} className="min-w-0 flex-1 truncate text-[12px] text-ink/70">
+      {text}
+    </span>
+  );
 }
 
 export function ToolCallsSection({ calls }: ToolCallsSectionProps) {
@@ -76,10 +88,7 @@ export function ToolCallsSection({ calls }: ToolCallsSectionProps) {
               className="flex items-center gap-2.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-2 py-1.5"
             >
               <StatusDot tone={call.ok ? "good" : "draft"} className="shrink-0" />
-              <span className="min-w-0 flex-1 truncate font-mono text-[11px] lowercase">
-                <span className="text-ink/35">{toolNamespace(call.toolName)}.</span>
-                <span className="text-ink/75">{toolLeaf(call.toolName)}</span>
-              </span>
+              <CallName call={call} />
               {call.truncated && (
                 <span className="shrink-0 text-[10.5px] text-ink/35">
                   {t("agent.toolTruncated")}

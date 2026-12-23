@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { ArrowUpRight, Check, ChevronRight, Minus, Plus, X } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Check, ChevronDown, Minus, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useImeGuard } from "@/lib/ime";
 import { useT } from "@/lib/i18n/I18nProvider";
@@ -13,7 +13,9 @@ import type { AgentPreview, AgentPreviewLine } from "@/ext/agent-preview";
 import type { AgentChangeDecision, AgentChangeResult } from "@/ext/agent-runs";
 import type { ChangesResolution } from "./transcript";
 import { flattenArgs } from "./args";
-import { toolLeaf, toolNamespace } from "./tools";
+import { changeExcerpt, type ExcerptPart } from "./excerpt";
+import { ToolName } from "./ToolName";
+import { useUnsaved } from "./unsaved";
 
 // docs/spec-admin-agent.md §5:**核可卡是整個 UX 的核心 surface**。
 //
@@ -25,6 +27,9 @@ import { toolLeaf, toolNamespace } from "./tools";
 //     admin 分不清哪一句可信。
 //   · summary 由 server 從 tool 推導(agent-tool-results 的 changeSummary),不是模型寫的;
 //     風險標示也是 server 依目前的資料判定的。
+//   · 每一項都看得到一小段「會改什麼」(excerpt.ts),不必打開;完整的預覽在旁邊的按鈕裡。
+//     訪客看得到的、要仔細核對的,一開始就是打開的。
+//   · 平常的字說的是做了什麼(「更新食譜 · 家常菜」);tool 的正名跟參數放在一起。
 //   · 參數表逐列攤開真正會送出去的 args(args.ts),而不是一團 JSON。
 //   · 決定之後,每一項各自說做了沒有。一項失敗不會藏在「已執行」後面。
 //
@@ -39,6 +44,8 @@ import { toolLeaf, toolNamespace } from "./tools";
 // 位移(compositor-friendly),且 prefers-reduced-motion 時直接關掉。
 
 interface ProposalCardProps {
+  /** 目前登入的人:看這幾筆有沒有還沒儲存的修改用。 */
+  userId: string;
   set: AgentChangeSet;
   resolution: ChangesResolution;
   /** 每一項的下場;執行中時是目前為止的進度。 */
@@ -48,7 +55,7 @@ interface ProposalCardProps {
   onDecide: (decision: AgentChangeDecision) => void;
 }
 
-/** 這麼多項以內,內容直接攤開;再多就收起來,先看得到整組有哪些。 */
+/** 這麼多項以內,內容直接攤開;再多就只看摘錄,先看得到整組有哪些。 */
 const OPEN_ITEMS_MAX = 3;
 const REASON_MAX_CHARS = 500;
 
@@ -215,10 +222,10 @@ function ArgsTable({ args }: { args: unknown }) {
  */
 function ChangeLine({ line }: { line: AgentPreviewLine }) {
   const t = useT();
-  if (line.change === "gap") {
+  if (line.change === "gap" || line.change === "more") {
     return (
-      <li className="px-2.5 py-1 text-[11.5px] text-ink/30">
-        {t("agent.proposal.unchanged", { count: line.count })}
+      <li className={cn("px-2.5 py-1 text-[11.5px]", line.change === "gap" ? "text-ink/30" : "font-medium text-ink/60")}>
+        {t(line.change === "gap" ? "agent.proposal.unchanged" : "agent.proposal.more", { count: line.count })}
       </li>
     );
   }
@@ -268,23 +275,37 @@ function ChangeLine({ line }: { line: AgentPreviewLine }) {
   );
 }
 
+const labelOf = (line: AgentPreviewLine | undefined): string | undefined => (line && "text" in line ? line.label : undefined);
+
 function ChangesPreview({ preview }: { preview: AgentPreview }) {
   return (
     <ul className="flex flex-col gap-0.5">
-      {preview.lines.map((line, index) => (
-        <ChangeLine key={index} line={line} />
-      ))}
+      {preview.lines.map((line, index) => {
+        const label = labelOf(line);
+        const before = preview.lines.slice(0, index).findLast((other) => "text" in other);
+        return (
+          <Fragment key={index}>
+            {label !== undefined && label !== labelOf(before) && (
+              <li className="px-2.5 pt-2 pb-0.5 text-[11.5px] font-medium text-ink/55 first:pt-0">{label}</li>
+            )}
+            <ChangeLine line={line} />
+          </Fragment>
+        );
+      })}
     </ul>
   );
 }
 
-/** 一項的內容:有預覽就畫預覽、參數收在後面;沒有就是參數表。 */
+/** 一項的內容:有預覽就畫預覽、參數收在後面;沒有就是參數表。tool 的正名跟著參數。 */
 function ItemContent({ item }: { item: AgentChangeItem }) {
   const t = useT();
   if (!item.preview) {
     return (
       <div className="flex flex-col gap-1.5">
-        <p className="text-[11.5px] font-medium text-ink/45">{t("agent.proposal.args")}</p>
+        <p className="flex flex-wrap items-baseline gap-x-2 text-[11.5px] font-medium text-ink/45">
+          {t("agent.proposal.args")}
+          <ToolName name={item.toolName} className="font-normal break-all" />
+        </p>
         <ArgsTable args={item.args} />
       </div>
     );
@@ -296,7 +317,8 @@ function ItemContent({ item }: { item: AgentChangeItem }) {
       {/* 參數還是看得到,只是收在後面:有預覽時,它不再是判斷的依據。 */}
       <details>
         <summary className={TOGGLE_CLASSES}>{t("agent.proposal.showArgs")}</summary>
-        <div className="mt-1.5">
+        <div className="mt-1.5 flex flex-col gap-1.5">
+          <ToolName name={item.toolName} className="break-all" />
           <ArgsTable args={item.args} />
         </div>
       </details>
@@ -306,19 +328,87 @@ function ItemContent({ item }: { item: AgentChangeItem }) {
 
 function ItemHeading({ item }: { item: AgentChangeItem }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <p className="min-w-0 font-mono text-[11px] break-all lowercase">
-          <span className="text-ink/35">{toolNamespace(item.toolName)}.</span>
-          <span className="text-ink/75">{toolLeaf(item.toolName)}</span>
-        </p>
-        <RiskLabel risk={item.risk} />
-      </div>
-      <p className="text-[14px] leading-relaxed break-words text-ink/85">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <p className="min-w-0 text-[14px] leading-relaxed break-words text-ink/85">
         {item.summary}
         {item.title && <span className="text-ink/55"> · {item.title}</span>}
       </p>
+      <RiskLabel risk={item.risk} />
     </div>
+  );
+}
+
+function ExcerptLine({ part }: { part: ExcerptPart }) {
+  return (
+    <li className="flex min-w-0 items-start gap-2">
+      {part.image && (
+        // eslint-disable-next-line @next/next/no-img-element -- 站內檔案(/api/files/<key>),路徑已過 agentPreviewSchema。
+        <img
+          src={`${part.image}?w=160`}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className="size-9 shrink-0 rounded-[calc(6px*var(--admin-radius-scale,1))] object-cover outline outline-1 -outline-offset-1 outline-black/10"
+        />
+      )}
+      <p className="line-clamp-2 min-w-0 text-[12.5px] leading-relaxed break-words text-ink/45">
+        {part.label && <span className="mr-1.5 text-ink/40">{part.label}</span>}
+        {part.lead}
+        {part.before && <del className="text-ink/40 decoration-ink/30">{part.before}</del>}
+        {part.before && part.after && " "}
+        {part.after && <ins className="text-ink/80 no-underline">{part.after}</ins>}
+        {part.tail}
+      </p>
+    </li>
+  );
+}
+
+/** 不打開也看得到的那幾行(excerpt.ts)。 */
+function ItemExcerpt({ item }: { item: AgentChangeItem }) {
+  const t = useT();
+  const { parts, more } = changeExcerpt(item);
+  if (parts.length === 0) return null;
+  return (
+    <ul className="flex flex-col gap-1 rounded-[calc(8px*var(--admin-radius-scale,1))] bg-ink/[0.02] px-2.5 py-2">
+      {parts.map((part, index) => (
+        <ExcerptLine key={index} part={part} />
+      ))}
+      {more > 0 && <li className="text-[11.5px] text-ink/40">{t("agent.changes.moreParts", { count: more })}</li>}
+    </ul>
+  );
+}
+
+const EXPAND_CLASSES = cn(
+  "inline-flex h-8 w-fit items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] bg-ink/[0.04] px-2.5 text-[12px] font-medium text-ink/65",
+  "transition-[background-color,color] duration-150 hover:bg-ink/[0.07] hover:text-ink/90",
+);
+
+function ExpandButton({ open, onToggle, label }: { open: boolean; onToggle: () => void; label: string }) {
+  return (
+    <button type="button" aria-expanded={open} onClick={onToggle} className={EXPAND_CLASSES}>
+      {label}
+      <ChevronDown aria-hidden className={cn("size-3.5 transition-transform duration-150 ease-out", open && "rotate-180")} />
+    </button>
+  );
+}
+
+/** 這一筆在編輯器裡還有沒存的字:核可之後兩邊會衝突,先說。 */
+export function UnsavedNote({
+  userId,
+  entry,
+  text,
+}: {
+  userId: string;
+  entry: AgentChangeItem["entry"];
+  text: "agent.unsaved.pending" | "agent.unsaved.saved";
+}) {
+  const t = useT();
+  if (!useUnsaved(userId, entry)) return null;
+  return (
+    <p className="flex items-start gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] bg-amber-50 px-2.5 py-2 text-[12px] leading-relaxed text-amber-900">
+      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+      {t(text)}
+    </p>
   );
 }
 
@@ -334,7 +424,7 @@ function headingKey(
   return results.some((result) => result.state === "failed") ? "agent.proposal.failed" : "agent.proposal.cancelled";
 }
 
-export function ProposalCard({ set, resolution, results = [], running, onDecide }: ProposalCardProps) {
+export function ProposalCard({ userId, set, resolution, results = [], running, onDecide }: ProposalCardProps) {
   const t = useT();
   const reduced = useReducedMotion();
   /** 取消勾選的項目 → 理由(可以是空的)。 */
@@ -342,10 +432,21 @@ export function ProposalCard({ set, resolution, results = [], running, onDecide 
   /** 按了「不要」之後:整組的理由。null = 還沒按。 */
   const [declining, setDeclining] = useState<string | null>(null);
 
+  /** 人按過展開或收合的那幾項;沒按過的照預設。 */
+  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
+
   const pending = resolution === "pending";
   const single = set.items.length === 1;
   const approved = set.items.filter((item) => !skipped.has(item.id));
   const resultOf = new Map(results.map((result) => [result.id, result]));
+
+  const isOpen = (item: AgentChangeItem): boolean =>
+    toggled.get(item.id) ?? (pending && (item.risk !== "draft" || set.items.length <= OPEN_ITEMS_MAX));
+  const allOpen = set.items.every(isOpen);
+
+  function setOpen(items: readonly AgentChangeItem[], open: boolean): void {
+    setToggled(new Map([...toggled, ...items.map((item) => [item.id, open] as const)]));
+  }
 
   function setSkip(id: string, reason: string | null): void {
     const next = new Map(skipped);
@@ -399,6 +500,15 @@ export function ProposalCard({ set, resolution, results = [], running, onDecide 
                 ? t("agent.proposal.heading")
                 : t("agent.changes.heading", { count: set.items.length })}
           </span>
+          {!single && (
+            <span className="ml-auto shrink-0">
+              <ExpandButton
+                open={allOpen}
+                onToggle={() => setOpen(set.items, !allOpen)}
+                label={t(allOpen ? "agent.changes.collapseAll" : "agent.changes.expandAll")}
+              />
+            </span>
+          )}
         </div>
 
         <ul className="flex flex-col divide-y divide-ink/[0.06]">
@@ -406,6 +516,7 @@ export function ProposalCard({ set, resolution, results = [], running, onDecide 
             const reason = skipped.get(item.id);
             const result = resultOf.get(item.id);
             const choosable = pending && !single;
+            const open = isOpen(item);
             return (
               <li key={item.id} className="flex items-start gap-3 py-3.5 first:pt-0 last:pb-0">
                 {choosable && (
@@ -424,18 +535,15 @@ export function ProposalCard({ set, resolution, results = [], running, onDecide 
                   {choosable && reason !== undefined && !running && (
                     <ReasonInput value={reason} onChange={(value) => setSkip(item.id, value)} />
                   )}
-                  {single ? (
-                    <ItemContent item={item} />
-                  ) : (
-                    <details className="group" open={pending && set.items.length <= OPEN_ITEMS_MAX}>
-                      <summary className={cn(TOGGLE_CLASSES, "flex items-center gap-1")}>
-                        <ChevronRight className="size-3 transition-transform duration-150 group-open:rotate-90" />
-                        {t("agent.changes.details")}
-                      </summary>
-                      <div className="mt-1.5">
-                        <ItemContent item={item} />
-                      </div>
-                    </details>
+                  {pending && !running && <UnsavedNote userId={userId} entry={item.entry} text="agent.unsaved.pending" />}
+                  {/* 打開之後就是完整的內容,摘錄不必再重複一次。 */}
+                  {open ? <ItemContent item={item} /> : <ItemExcerpt item={item} />}
+                  {!(single && pending) && (
+                    <ExpandButton
+                      open={open}
+                      onToggle={() => setOpen([item], !open)}
+                      label={t(open ? "agent.changes.collapse" : "agent.changes.expand")}
+                    />
                   )}
                   {result && (!pending || running) && <ResultLine result={result} />}
                 </div>

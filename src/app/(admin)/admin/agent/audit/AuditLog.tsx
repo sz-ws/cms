@@ -9,13 +9,14 @@ import { relativeTimeWords } from "@/lib/relative-time";
 import { useDateFormatter } from "@/components/DateTimeProvider";
 import type { DateFormatter } from "@/lib/datetime";
 import { StatusDot } from "@/components/admin/dashboard/StatusDot";
-import { toolLeaf, toolNamespace } from "@/components/admin/agent/tools";
+import { ToolName } from "@/components/admin/agent/ToolName";
 import type { AgentAuditRow } from "@/ext/agent-audit";
 import { auditHref, type AuditView } from "./audit-filter";
 import { AuditUndo } from "./AuditUndo";
 
 // 稽核列表。視覺沿用面板內的 ToolCallsSection(同一種資料,同一種讀法):白底
-// rounded-[calc(12px*var(--admin-radius-scale,1))] 容器、每列一個 ring-dot、tool 名 mono 兩段色、失敗紅字。
+// rounded-[calc(12px*var(--admin-radius-scale,1))] 容器、每列一個 ring-dot、做了什麼一句話、失敗紅字。
+// tool 名在展開之後(0031 之前、推不出那句話的列才直接顯示)。
 // 這裡多了三樣面板沒有的東西 —— 誰(email)、什麼時候、以及展開後的
 // args / result / error 全文(截斷版,上限見 src/ext/agent-audit.ts)。
 //
@@ -82,10 +83,11 @@ export function AuditLog({ rows, now, view, tool, empty }: AuditLogProps) {
               )}
             >
               <StatusDot tone={row.ok ? "good" : "draft"} className="shrink-0" />
-              <span className="min-w-0 flex-1 truncate font-mono text-[11px] lowercase">
-                <span className="text-ink/35">{toolNamespace(row.tool)}.</span>
-                <span className="text-ink/75">{toolLeaf(row.tool)}</span>
-              </span>
+              {row.summary ? (
+                <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink/80">{row.summary}</span>
+              ) : (
+                <ToolName name={row.tool} className="min-w-0 flex-1 truncate" />
+              )}
               <span
                 className={cn(
                   "hidden shrink-0 rounded-[calc(5px*var(--admin-radius-scale,1))] px-1.5 py-px text-[10.5px] sm:inline",
@@ -125,6 +127,8 @@ export function AuditLog({ rows, now, view, tool, empty }: AuditLogProps) {
                 {/* 中繼資料一行:來源(自動 / 經確認)、誰(窄視窗時列頭放不下才在這裡補)、
                     絕對時間。都是短句,用 flex 排開就好,不套 dl 語意 —— 沒有真正的
                     term/description 配對。 */}
+                {/* 列上的字放不下會截斷,這裡給完整的。 */}
+                {row.summary && <p className="text-[12.5px] leading-relaxed break-words text-ink/75">{row.summary}</p>}
                 <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[11px] text-ink/45">
                   <span
                     className={cn(
@@ -136,6 +140,7 @@ export function AuditLog({ rows, now, view, tool, empty }: AuditLogProps) {
                   >
                     {sourceLabel(row, t)}
                   </span>
+                  {row.summary && <ToolName name={row.tool} className="break-all" />}
                   <span className="truncate md:hidden">{row.userEmail}</span>
                   <span className="tabular-nums">{absoluteTime(row.at, dates)}</span>
                   {tool !== row.tool && (

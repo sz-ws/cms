@@ -1320,6 +1320,7 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "agent.proposal.noArgs": "沒有參數。",
   "agent.proposal.changes": "會改動的地方",
   "agent.proposal.unchanged": "{count} 段不變",
+  "agent.proposal.more": "還有 {count} 段改動沒有列在這裡",
   "agent.proposal.added": "加入",
   "agent.proposal.removed": "移除",
   "agent.proposal.emptyBlock": "(沒有文字)",
@@ -1336,7 +1337,13 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "agent.changes.declineAll": "全部不要",
   "agent.changes.back": "返回",
   "agent.changes.reason": "為什麼不要？（可不填，小幫手會看）",
-  "agent.changes.details": "內容",
+  "agent.changes.expand": "看完整內容",
+  "agent.changes.collapse": "收起",
+  "agent.changes.expandAll": "全部展開",
+  "agent.changes.collapseAll": "全部收起",
+  "agent.changes.moreParts": "還有 {count} 處改動",
+  "agent.unsaved.pending": "你在編輯器裡還有沒儲存的修改。現在核可的話，等一下在編輯器儲存時會發生衝突，要選留下哪一份。",
+  "agent.unsaved.saved": "你在編輯器裡還有沒儲存的修改，那邊儲存時會發生衝突，要選留下哪一份。",
   "agent.changes.undo": "到執行紀錄復原",
   "agent.changes.open": "打開",
   "agent.changes.partly": "執行了一部分",
@@ -1422,7 +1429,7 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   // 串流中的狀態行(靜態文字,設計紅線:不准任何閃爍/呼吸/pulsing 指示)
   "agent.stream.thinking": "思考中…",
   "agent.stream.thinkingStep": "思考中…（第 {step} 步）",
-  "agent.stream.usingTool": "正在使用 {name}…",
+  "agent.stream.usingTool": "處理中：{name}…",
 
   // 提示
   "agent.stopped": "你在這裡按了停止，工作還沒做完。",

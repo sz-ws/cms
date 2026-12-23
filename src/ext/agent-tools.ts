@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { SessionUser } from "@/lib/auth";
 import type { Locale } from "@/lib/i18n/index";
+import type { LocalizedString } from "@/lib/i18n/localized";
 import { runAsAgentWrite, type AgentWriteScope, type CapturedRevision, type WriteOrigin } from "@/lib/write-origin";
 import type { AgentDisplay } from "./agent-display";
 import type { AgentPreview } from "./agent-preview";
@@ -55,6 +56,13 @@ export function isRiskier(a: AgentToolRisk, b: AgentToolRisk): boolean {
 export interface AgentToolSubject {
   /** 給人認的名字,例:文章標題。確認卡用它分辨「更新一筆文章」是哪一篇。 */
   title?: string;
+  /**
+   * 這次呼叫在做什麼(後台語言),蓋過 summarize。給「要查了站上的資料才說得清楚」的 tool 用,例:
+   * 參數只有型別代號,畫面上要寫那個型別的名字。
+   */
+  summary?: string;
+  /** 動的是哪一筆既有內容。面板用它看這位管理員是不是正開著那一筆、還有沒存的修改。 */
+  entry?: { type: string; id: string };
   /** 會被改到的每一筆 → 它現在的版本(例:id → updatedAt)。新增的不用列。 */
   versions?: Record<string, string | number>;
 }
@@ -65,6 +73,11 @@ export interface AgentTool {
   /** 給 LLM 看的:何時該用、參數語意。空字串 = 這個 tool 對 LLM 不存在,故拒收。 */
   description: string;
   kind: AgentToolKind;
+  /**
+   * 給人看的名字,例:「搜尋內容」。面板的進度、用過的工具與執行紀錄顯示它,不顯示 `name`。
+   * read tool 用;write tool 有 summarize,說得更清楚。省略 = 顯示 `name`。
+   */
+  label?: LocalizedString;
   /**
    * write tool 會不會蓋掉或刪掉既有資料(1.59.0)。省略 = 會 —— 保守的那一邊。
    *
@@ -208,6 +221,8 @@ export function defineAgentTool<S extends z.ZodType>(def: {
   name: string;
   description: string;
   kind: AgentToolKind;
+  /** 見 AgentTool.label。 */
+  label?: LocalizedString;
   /** 見 AgentTool.destructive。 */
   destructive?: boolean;
   /** 見 AgentTool.risk。函式收到的是驗過 schema 的參數;schema 沒過就是 sensitive。 */
@@ -247,6 +262,7 @@ export function defineAgentTool<S extends z.ZodType>(def: {
     // async 是刻意的:parse 失敗要走 rejected promise,而不是同步 throw ——
     // 回傳型別寫著 Promise,呼叫端就有權只用 .catch()/await 攔錯。
     execute: async (ctx, args) => def.run(ctx, def.schema.parse(args)),
+    ...(def.label ? { label: def.label } : {}),
     ...(def.destructive === undefined ? {} : { destructive: def.destructive }),
     ...(risk === undefined
       ? {}

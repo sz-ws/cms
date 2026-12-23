@@ -254,6 +254,7 @@ export function mediaAgentTools(): AgentTool[] {
   return [
     defineAgentTool({
       name: "core.media.list",
+      label: { en: "Look through the media library", "zh-Hant": "查看媒體庫" },
       description:
         "List files in the site's media library: each file's key, public URL, content type, size, pixel width/height and alt text where known. " +
         "Use it to reuse an image that is already uploaded instead of uploading it again — image fields store the `key`. " +

@@ -182,7 +182,7 @@ beforeAll(async () => {
     "CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, count INTEGER NOT NULL, window_start INTEGER NOT NULL);",
   );
   await d1().exec(
-    "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT, revision_id TEXT, previous_revision_id TEXT);",
+    "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT, revision_id TEXT, previous_revision_id TEXT, summary TEXT);",
   );
   // 1.34.0:agent loop 每一次上游呼叫都會寫一列用量(src/ext/ai-usage.ts)。
   // 它 fail-open,少了這張表不會讓測試失敗 —— 但會在每一輪對話留下一則
@@ -349,9 +349,10 @@ describe("POST /api/admin/agent/chat — 確認制(真 registry + 真 provider)"
         id: "c1",
         toolName: "content.gallery_item.create",
         args: { data: { title: "新照片" } },
-        summary: expect.stringContaining("Create a new"),
+        summary: "Create Gallery item",
         title: "新照片",
         risk: expect.stringMatching(/^(draft|live|sensitive)$/),
+        preview: { kind: "changes", lines: [{ change: "added", text: "新照片", label: "title" }] },
       },
     ]);
     expect(await countRows("contents")).toBe(0);
@@ -614,6 +615,7 @@ describe("POST /api/admin/agent/chat — SSE(Accept: text/event-stream)", () => 
     expect(events[3]!.data).toEqual({
       type: "tool",
       name: "content.gallery_item.list",
+      label: "List Gallery item",
     });
     expect(events[4]!.data).toEqual({
       type: "tool_done",

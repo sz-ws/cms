@@ -119,6 +119,8 @@ const messageSchema = z.object({
   content: z.array(contentBlockSchema),
 });
 
+const entryRefSchema = z.object({ type: z.string(), id: z.string() }).optional().catch(undefined);
+
 /** 同 contentBlockSchema 的 tool_use:`args` 是 unknown,transform 把鍵補回必填。 */
 const changeItemSchema = z
   .object({
@@ -127,6 +129,7 @@ const changeItemSchema = z
     args: z.unknown(),
     summary: z.string(),
     title: z.string().optional(),
+    entry: entryRefSchema,
     risk: z.enum(["draft", "live", "sensitive"]),
     // 壞掉的預覽當作沒有(卡片退回參數表),不讓整份對話因此讀不回來。
     preview: agentPreviewSchema.optional().catch(undefined),
@@ -165,6 +168,7 @@ const legacyProposalSchema = z.object({
 
 const toolCallLogSchema = z.object({
   toolName: z.string().min(1),
+  label: z.string().optional(),
   ok: z.boolean(),
   error: z.string().optional(),
   truncated: z.boolean(),
@@ -177,6 +181,7 @@ const toolCallLogSchema = z.object({
         state: z.enum(["done", "staged"]),
         summary: z.string(),
         title: z.string().optional(),
+        entry: entryRefSchema,
         adminUrl: z.string().optional().transform(adminPath),
         undo: z.boolean().optional(),
       }),

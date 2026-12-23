@@ -2,7 +2,10 @@ import { AdminLink } from "@/components/admin/AdminLink";
 import { ArrowLeft } from "lucide-react";
 import { requireAuth } from "@/lib/auth";
 import { getLocale, getMessages } from "@/lib/i18n/server";
-import { listAgentAudit, formatAuditCursor } from "@/ext/agent-audit";
+import type { Locale } from "@/lib/i18n/index";
+import { listAgentAudit, formatAuditCursor, type AgentAuditRow } from "@/ext/agent-audit";
+import { plainCall } from "@/ext/agent-tool-results";
+import { buildAgentToolRegistry } from "@/ext/agent-tools-runtime";
 import { AuditLog } from "./AuditLog";
 import { AuditFilters } from "./AuditFilters";
 import { readAuditQuery, auditHref, type SearchParams } from "./audit-filter";
@@ -26,6 +29,26 @@ function requestTimestamp(): number {
   return Date.now();
 }
 
+/**
+ * 0031 之前的列沒有存那句話:用 tool 名與參數推一句。標題推不出來(內容可能已經改名或刪掉),
+ * 參數被截斷、tool 已經移除的就維持 null,列表顯示 tool 名。
+ */
+async function withSummaries(rows: AgentAuditRow[], locale: Locale): Promise<AgentAuditRow[]> {
+  if (rows.every((row) => row.summary !== null)) return rows;
+  const registry = await buildAgentToolRegistry();
+  return rows.map((row) => {
+    const tool = row.summary === null ? registry.get(row.tool) : null;
+    if (!tool) return row;
+    let args: unknown = {};
+    try {
+      args = JSON.parse(row.args);
+    } catch {
+      // 截斷過的參數:說得出做了什麼動作就好。
+    }
+    return { ...row, summary: plainCall(tool, args, locale) ?? null };
+  });
+}
+
 interface AgentAuditPageProps {
   searchParams: Promise<SearchParams>;
 }
@@ -36,6 +59,7 @@ export default async function AgentAuditPage({ searchParams }: AgentAuditPagePro
   const [page, locale] = await Promise.all([listAgentAudit(query.filter), getLocale()]);
   const m = getMessages(locale);
   const now = requestTimestamp();
+  const rows = await withSummaries(page.rows, locale);
 
   const filtered = query.view !== "all" || query.tool !== null;
   const olderHref = page.nextCursor
@@ -63,7 +87,7 @@ export default async function AgentAuditPage({ searchParams }: AgentAuditPagePro
       <AuditFilters view={query.view} tool={query.tool} />
 
       <AuditLog
-        rows={page.rows}
+        rows={rows}
         now={now}
         view={query.view}
         tool={query.tool}

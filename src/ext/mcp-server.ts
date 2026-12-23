@@ -1,6 +1,8 @@
 import { invokeAgentTool } from "./agent-tools";
 import type { AgentTool, AgentToolCtx, AgentToolRegistry, AgentToolResult } from "./agent-tools";
 import { recordAgentToolRun } from "./agent-audit";
+import { toolSubject } from "./agent-runs";
+import { plainCall } from "./agent-tool-results";
 import { UNTRUSTED_CONTENT_RULES } from "./untrusted-content";
 import { toAiToolDefs } from "./agent-loop";
 import { toWireToolName } from "./providers/ai-chat";
@@ -31,7 +33,7 @@ import type { Locale } from "@/lib/i18n/index";
 //
 // ── 回傳給 App 的內容 ────────────────────────────────────────────────────────
 // 成功:結果的 JSON 文字(與面板餵給模型的是同一份,secret 在 registry 那一層就進不來)。
-// write 成功時前面多一行 tool 自己的 summarize() —— 那是作者為「這個動作做了什麼」寫的
+// write 成功時前面多一行 plainCall() 的說法(tool 的 summarize 加上是哪一筆)—— 那是作者為「這個動作做了什麼」寫的
 // 人話,App 的模型拿它回報最不容易說錯。display() 的圖卡是面板專用的 widget,不送。
 // 失敗:isError 的結果(不是 JSON-RPC 錯誤)—— 模型看得到失敗才會換個做法(MCP 規格對
 // tool 執行錯誤的建議)。只有「沒有這個 tool」是協定層的錯。
@@ -137,21 +139,16 @@ function jsonText(value: unknown): string {
   }
 }
 
-function bounded(raw: string): string {
+/** 截斷的標注要說怎麼讀到其餘的:tool 自己有更好的讀法(moreHint)就說那個。 */
+function bounded(raw: string, tool: AgentTool, registry: AgentToolRegistry): string {
   if (raw.length <= MCP_RESULT_MAX_CHARS) return raw;
-  return `${raw.slice(0, MCP_RESULT_MAX_CHARS)}\n…[truncated: showing ${MCP_RESULT_MAX_CHARS} of ${raw.length} characters. Narrow the query or fetch a single entry to see the rest.]`;
+  const hint = tool.moreHint ? wireNames(tool.moreHint, registry) : "Narrow the query or fetch a single entry to see the rest.";
+  return `${raw.slice(0, MCP_RESULT_MAX_CHARS)}\n…[truncated: showing ${MCP_RESULT_MAX_CHARS} of ${raw.length} characters. ${hint}]`;
 }
 
-/** write 成功時那一行摘要。作者的 summarize 壞了或回空白就不附(結果本身仍在)。 */
-function writeSummary(tool: AgentTool, args: unknown, locale: Locale): string | null {
-  if (!tool.summarize) return null;
-  try {
-    const line = tool.summarize(args, locale).trim();
-    return line.length > 0 ? line : null;
-  } catch (e) {
-    console.error(`[mcp] "${tool.name}".summarize failed`, e);
-    return null;
-  }
+/** 提示裡的 tool 名換成這條連線上叫得到的那個名字。 */
+function wireNames(text: string, registry: AgentToolRegistry): string {
+  return text.replace(/[a-z][\w-]*(?:\.[\w-]+)+/gi, (name) => (registry.get(name) ? toWireToolName(name) : name));
 }
 
 interface TextContent {
@@ -164,16 +161,15 @@ interface CallToolResult {
   isError?: boolean;
 }
 
-function toolResult(tool: AgentTool, args: unknown, outcome: AgentToolResult, locale: Locale): CallToolResult {
+function toolResult(tool: AgentTool, outcome: AgentToolResult, summary: string | undefined, registry: AgentToolRegistry): CallToolResult {
   if (!outcome.ok) {
     return {
       content: [{ type: "text", text: jsonText({ error: outcome.error, ...(outcome.issues ? { issues: outcome.issues } : {}) }) }],
       isError: true,
     };
   }
-  const body: TextContent = { type: "text", text: bounded(jsonText(outcome.result)) };
-  const summary = tool.kind === "write" ? writeSummary(tool, args, locale) : null;
-  return { content: summary ? [{ type: "text", text: `Done: ${summary}` }, body] : [body] };
+  const body: TextContent = { type: "text", text: bounded(jsonText(outcome.result), tool, registry) };
+  return { content: tool.kind === "write" && summary ? [{ type: "text", text: `Done: ${summary}` }, body] : [body] };
 }
 
 const READ_ONLY_REFUSAL =
@@ -202,6 +198,8 @@ async function callTool(params: Record<string, unknown>, session: McpSession): P
   // 省略 arguments 等同空物件(同 /execute 對 args 的處理);null 不當成 {}。
   const args = params.arguments === undefined ? {} : params.arguments;
   const ctx = await session.toolCtx();
+  // 動手之前問:刪掉之後就查不到標題了。
+  const summary = plainCall(tool, args, session.locale, tool.kind === "write" ? await toolSubject(tool, ctx, args) : null);
   const outcome = await invokeAgentTool(tool, ctx, args, {
     kind: "mcp",
     connectionId: session.connectionId,
@@ -215,8 +213,9 @@ async function callTool(params: Record<string, unknown>, session: McpSession): P
     app: session.app,
     args,
     outcome,
+    summary,
   });
-  return toolResult(tool, args, outcome, session.locale);
+  return toolResult(tool, outcome, summary, registry);
 }
 
 // ---------------------------------------------------------------------------

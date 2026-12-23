@@ -15,6 +15,7 @@ export function skillAgentTools(): AgentTool[] {
   return [
     defineAgentTool({
       name: "core.skills.load",
+      label: { en: "Read a guide", "zh-Hant": "讀取做法說明" },
       description:
         "Load the step-by-step instructions of a skill: a job this site's owner or one of its plugins has written down. " +
         'Pass its ref, e.g. "shop/check-transfers", before you start a job that a listed skill covers. ' +

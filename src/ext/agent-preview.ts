@@ -13,6 +13,7 @@ import { z } from "zod";
 
 export const AGENT_PREVIEW_MAX_LINES = 60;
 export const AGENT_PREVIEW_MAX_TEXT = 400;
+export const AGENT_PREVIEW_MAX_LABEL = 80;
 
 /** 一行:一段內容(沒變 / 加入 / 移除),或「中間 N 段沒變」。 */
 export type AgentPreviewLine =
@@ -24,8 +25,12 @@ export type AgentPreviewLine =
       image?: string;
       /** 這一段是標題。 */
       heading?: boolean;
+      /** 這一行屬於哪個欄位(後台語言的欄位名稱)。 */
+      label?: string;
     }
-  | { change: "gap"; count: number };
+  | { change: "gap"; count: number }
+  /** 畫不下的:後面還有幾行改動。一定要說出來,不然畫出來的部分會被當成全部。 */
+  | { change: "more"; count: number };
 
 export interface AgentPreview {
   kind: "changes";
@@ -46,9 +51,10 @@ const lineSchema = z.union([
       text: z.string().max(AGENT_PREVIEW_MAX_TEXT),
       image: imagePath.optional(),
       heading: z.boolean().optional(),
+      label: z.string().max(AGENT_PREVIEW_MAX_LABEL).optional(),
     })
     .strict(),
-  z.object({ change: z.literal("gap"), count: z.number().int().min(1).max(100_000) }).strict(),
+  z.object({ change: z.enum(["gap", "more"]), count: z.number().int().min(1).max(100_000) }).strict(),
 ]);
 
 export const agentPreviewSchema: z.ZodType<AgentPreview> = z

@@ -56,7 +56,7 @@ beforeAll(async () => {
     "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);",
     "CREATE TABLE IF NOT EXISTS declarative_extensions (id TEXT PRIMARY KEY, version TEXT NOT NULL, manifest TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, scripts_approval TEXT);",
     "CREATE TABLE IF NOT EXISTS content_revisions (id TEXT PRIMARY KEY, content_id TEXT NOT NULL, type TEXT NOT NULL, slug TEXT, status TEXT NOT NULL, publish_at INTEGER, data TEXT NOT NULL, actor_id TEXT, reason TEXT NOT NULL, created_at INTEGER NOT NULL, origin TEXT, origin_id TEXT, origin_app TEXT);",
-    "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT, revision_id TEXT, previous_revision_id TEXT);",
+    "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT, revision_id TEXT, previous_revision_id TEXT, summary TEXT);",
     "CREATE TABLE IF NOT EXISTS ai_usage (id TEXT PRIMARY KEY, at INTEGER NOT NULL, feature TEXT NOT NULL, mode TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, user_id TEXT NOT NULL, user_email TEXT NOT NULL, ok INTEGER NOT NULL, error TEXT);",
   ]) await d1().exec(ddl);
 });
@@ -121,6 +121,27 @@ describe("一次改很多筆", () => {
     expect(rows.map((row) => row.source)).toEqual(["execute", "execute"]);
     expect(new Set(rows.map((row) => row.revision_id)).size).toBe(2);
     expect(rows.every((row) => row.revision_id)).toBe(true);
+  });
+
+  it("畫面上說的是做了什麼:拆出來的一筆讀起來跟單筆更新一樣,執行紀錄記著當時的標題", async () => {
+    await seed("a"); await seed("b");
+    const set = await staged(many({ id: "a", summary: "A" }, { id: "b", summary: "B" }), ["content.blog_post.delete", { id: "b" }]);
+    expect(set.items.map((item) => [item.summary, item.entry])).toEqual([
+      ["Update Post", { type: "blog.post", id: "a" }],
+      ["Update Post", { type: "blog.post", id: "b" }],
+      ["Permanently delete Post (cannot be undone)", { type: "blog.post", id: "b" }],
+    ]);
+    expect(set.items[0]!.preview!.lines).toEqual([
+      { change: "removed", text: "old", label: "summary" },
+      { change: "added", text: "A", label: "summary" },
+    ]);
+    const outcome = await approve(set, ["c1", "c3"]);
+    expect(outcome.items.map((item) => item.state)).toEqual(["done", "rejected", "done"]);
+    const { results } = await d1().prepare("SELECT summary FROM agent_audit WHERE kind = 'write' ORDER BY at, rowid").all<{ summary: string }>();
+    expect(results.map((row) => row.summary)).toEqual([
+      "Update Post · Title a",
+      "Permanently delete Post (cannot be undone) · Title b",
+    ]);
   });
 
   it("草稿模式:是草稿的那幾筆當場改,上線中的留在卡片上", async () => {

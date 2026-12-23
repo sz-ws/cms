@@ -4,7 +4,8 @@ import { agentChanges, agentRuns } from "@/lib/schema";
 import { adminUrlOf } from "./agent-admin-url";
 import { recordAgentToolRun } from "./agent-audit";
 import type { AgentPreview } from "./agent-preview";
-import { changePreview } from "./agent-tool-results";
+import { changePreview, plainCall } from "./agent-tool-results";
+import type { Locale } from "@/lib/i18n/index";
 import { invokeAgentTool, isRiskier, resolveToolRisk } from "./agent-tools";
 import type { AgentTool, AgentToolCtx, AgentToolRegistry, AgentToolRisk, AgentToolSubject } from "./agent-tools";
 
@@ -60,6 +61,8 @@ export interface AgentChangeItem {
   summary: string;
   /** 動的是哪一筆(文章標題)。tool 有說才有。 */
   title?: string;
+  /** 動的是哪一筆既有內容。面板用它看這位管理員是不是還有沒存的修改。 */
+  entry?: { type: string; id: string };
   risk: AgentToolRisk;
   /** 會改動什麼。tool 有提供才有;沒有時卡片顯示參數。 */
   preview?: AgentPreview;
@@ -456,7 +459,7 @@ function sharesEntry(row: AgentChangeRow, set: readonly AgentChangeRow[]): boole
   );
 }
 
-async function runChange(row: AgentChangeRow, tool: AgentTool | null, ctx: AgentToolCtx): Promise<void> {
+async function runChange(row: AgentChangeRow, tool: AgentTool | null, ctx: AgentToolCtx, locale: Locale): Promise<void> {
   const args = parseJson(row.args);
   if (!tool || tool.kind !== "write") {
     return settle(row, { state: "failed", error: "unknown_tool" });
@@ -470,6 +473,8 @@ async function runChange(row: AgentChangeRow, tool: AgentTool | null, ctx: Agent
   const set = await changeSetRows(row.setId!, row.userId);
   const changed = await changedSince(row, set, tool, ctx, args);
   if (changed) return settle(row, { state: "stale", error: changed });
+  // 動手之前問:刪掉之後就查不到標題了。
+  const summary = plainCall(tool, args, locale, await toolSubject(tool, ctx, args));
   const outcome = await invokeAgentTool(tool, ctx, args);
   await recordAgentToolRun({
     actor: ctx.user,
@@ -478,6 +483,7 @@ async function runChange(row: AgentChangeRow, tool: AgentTool | null, ctx: Agent
     source: "execute",
     args,
     outcome,
+    summary,
   });
   if (outcome.ok) {
     const text = JSON.stringify(outcome.result ?? null) ?? "null";
@@ -547,8 +553,10 @@ export async function executeChangeSet(input: {
   decision: AgentChangeDecision;
   registry: AgentToolRegistry;
   ctx: AgentToolCtx;
+  /** 執行紀錄上那句話的語言。 */
+  locale?: Locale;
 }): Promise<ExecuteChangeSetResult> {
-  const { setId, registry, ctx } = input;
+  const { setId, registry, ctx, locale = "en" } = input;
   const issued = await changeSetRows(setId, ctx.user.id);
   if (issued.length === 0) return { status: "not_found" };
   if ((await decide(issued, input.decision)) === "invalid") return { status: "invalid" };
@@ -577,7 +585,7 @@ export async function executeChangeSet(input: {
     }
     if (!(await claim(row))) break;
     try {
-      await runChange(row, registry.get(row.tool), ctx);
+      await runChange(row, registry.get(row.tool), ctx, locale);
     } catch (e) {
       // invokeAgentTool 不會丟;走到這裡是資料庫出錯。一項壞掉不能讓其餘的沒有下文。
       console.error(`[agent-runs] change ${row.id} ("${row.tool}") failed`, e);

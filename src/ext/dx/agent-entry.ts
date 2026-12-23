@@ -1,7 +1,10 @@
+import { getMessages } from "@/lib/i18n/index";
+import type { Locale } from "@/lib/i18n/index";
 import { agentWriteScope } from "@/lib/write-origin";
 import type { AgentToolRisk, AgentToolSubject } from "../agent-tools";
 import type { ContentEntry } from "../capabilities";
 import {
+  AGENT_PREVIEW_MAX_LABEL,
   AGENT_PREVIEW_MAX_LINES,
   AGENT_PREVIEW_MAX_TEXT,
   type AgentPreview,
@@ -10,7 +13,7 @@ import {
 import type { DeclarativeContentType, DeclarativeField } from "./manifest";
 import { checkContent, type ContentProblem } from "./content-checks";
 import { getContentPublishAt } from "./content-provider";
-import { richtextChangePreview, type RichtextStep } from "./fields/richtext-edit";
+import { richtextChangeLines, type RichtextStep } from "./fields/richtext-edit";
 import { richtextImageSrc, toDoc } from "./fields/richtext-schema";
 import {
   RANGE_DEFAULT_COUNT,
@@ -20,7 +23,7 @@ import {
   type DroppedLink,
   type RichtextRange,
 } from "./richtext-fields";
-import { displayValue, pickTitleField } from "./views/field-utils";
+import { displayValue, fieldLabel, pickTitleField } from "./views/field-utils";
 
 // 內容工具共用的三件事:一筆內容讀出來給模型看的樣子、寫入之後回什麼、這次寫入訪客看不看得到。
 
@@ -32,7 +35,9 @@ export function entryTitle(ct: DeclarativeContentType, entry: Pick<ContentEntry,
 
 /** AgentTool.subject 的內容版:哪一筆、現在是哪一版。不在了就沒有版本可報。 */
 export function entrySubject(ct: DeclarativeContentType, entry: ContentEntry | null | undefined): AgentToolSubject {
-  return entry ? { title: entryTitle(ct, entry), versions: { [entry.id]: entry.updatedAt } } : {};
+  return entry
+    ? { title: entryTitle(ct, entry), entry: { type: entry.type, id: entry.id }, versions: { [entry.id]: entry.updatedAt } }
+    : {};
 }
 
 // ── 讀 ──────────────────────────────────────────────────────────────────────
@@ -218,15 +223,42 @@ function richtextSteps(before: unknown, after: unknown): RichtextStep[] {
   ];
 }
 
-function plainValue(field: DeclarativeField, value: unknown): string {
+/** 預覽的字怎麼寫。 */
+export interface PreviewWords {
+  locale: Locale;
+  /** 關聯欄位指到的那幾筆:id → 標題。查不到的照樣顯示 id。 */
+  names?: ReadonlyMap<string, string>;
+}
+
+function plainValue(field: DeclarativeField, value: unknown, { locale, names }: PreviewWords): string {
   if (field.type === "group" || field.type === "repeater" || field.type === "blocks") return JSON.stringify(value);
+  if (typeof value === "boolean") return locale === "zh-Hant" ? (value ? "是" : "否") : value ? "Yes" : "No";
+  if (field.type === "relation" || field.type === "relations") {
+    const ids = (Array.isArray(value) ? value : [value]).map(String);
+    return ids.map((id) => names?.get(id) ?? id).join(locale === "zh-Hant" ? "、" : ", ");
+  }
   if (Array.isArray(value)) return value.join(", ");
   return displayValue(field, value);
 }
 
-function valueLine(change: "added" | "removed", field: DeclarativeField, value: unknown): AgentPreviewLine {
+const clipLabel = (label: string): string => clip(label).slice(0, AGENT_PREVIEW_MAX_LABEL);
+
+/** 一行改動,帶著它是哪個欄位。 */
+export function valueLine(change: "added" | "removed", label: string, text: string) {
+  return { change, label: clipLabel(label), text: clip(text) };
+}
+
+function fieldLine(change: "added" | "removed", field: DeclarativeField, value: unknown, words: PreviewWords): AgentPreviewLine {
   const image = field.type === "media" ? richtextImageSrc(value) : null;
-  return { change, text: clip(`${field.key}: ${plainValue(field, value)}`), ...(image ? { image } : {}) };
+  // 圖片本身就看得到,不必再寫一次檔案的 key。
+  const line = valueLine(change, fieldLabel(field, words.locale), image ? "" : plainValue(field, value, words));
+  return image ? { ...line, image } : line;
+}
+
+/** 內文的改動,每一行都帶著是哪個欄位。 */
+export function richtextLines(field: Pick<DeclarativeField, "key" | "label">, steps: readonly RichtextStep[], locale: Locale): AgentPreviewLine[] {
+  const label = clipLabel(fieldLabel(field, locale));
+  return richtextChangeLines(steps).map((line) => ("text" in line ? { ...line, label } : line));
 }
 
 /** 送來的欄位裡真的會變的,各是「拿掉舊的、放上新的」。沒變的欄位不列。 */
@@ -234,6 +266,7 @@ export function fieldChangeLines(
   fields: readonly DeclarativeField[],
   before: Record<string, unknown>,
   incoming: Record<string, unknown>,
+  words: PreviewWords,
 ): AgentPreviewLine[] {
   const lines: AgentPreviewLine[] = [];
   for (const [key, value] of Object.entries(incoming)) {
@@ -242,29 +275,29 @@ export function fieldChangeLines(
     if (field.type === "richtext") {
       const steps = richtextSteps(old, value);
       if (steps.every((step) => step.change === "kept")) continue;
-      // 太長畫不下時只說這個欄位整份換掉。
-      const preview = richtextChangePreview(steps);
-      lines.push(headingLine(key), ...(preview?.lines ?? [{ change: "added" as const, text: clip(displayValue(field, value)) }]));
+      lines.push(...richtextLines(field, steps, words.locale));
       continue;
     }
     if (JSON.stringify(old ?? "") === JSON.stringify(value ?? "")) continue;
-    if (!isEmpty(old)) lines.push(valueLine("removed", field, old));
-    if (!isEmpty(value)) lines.push(valueLine("added", field, value));
+    if (!isEmpty(old)) lines.push(fieldLine("removed", field, old, words));
+    if (!isEmpty(value)) lines.push(fieldLine("added", field, value, words));
   }
   return lines;
 }
 
 /** 狀態會變時的那兩行。 */
-export function statusLines(before: string | null, after: string | undefined): AgentPreviewLine[] {
-  if (!after || after === before) return [];
-  return [
-    ...(before ? [{ change: "removed" as const, text: `status: ${before}` }] : []),
-    { change: "added" as const, text: `status: ${after}` },
-  ];
+export function statusLines(before: "draft" | "published" | null, after: string | undefined, locale: Locale): AgentPreviewLine[] {
+  if ((after !== "draft" && after !== "published") || after === before) return [];
+  const m = getMessages(locale);
+  const line = (change: "added" | "removed", status: "draft" | "published") =>
+    valueLine(change, m["extForm.admin.status"], m[`collection.filter.${status}`]);
+  return [...(before ? [line("removed", before)] : []), line("added", after)];
 }
 
-/** 收成一份預覽;畫不下或沒有改動就不給(卡片退回參數表)。 */
+/** 收成一份預覽。沒有改動就不給;畫不下的寫明還有幾行(全部的內容在參數裡)。 */
 export function changePreview(lines: readonly AgentPreviewLine[]): AgentPreview | undefined {
-  const changed = lines.some((line) => line.change === "added" || line.change === "removed");
-  return changed && lines.length <= AGENT_PREVIEW_MAX_LINES ? { kind: "changes", lines: [...lines] } : undefined;
+  if (!lines.some((line) => line.change === "added" || line.change === "removed")) return undefined;
+  if (lines.length <= AGENT_PREVIEW_MAX_LINES) return { kind: "changes", lines: [...lines] };
+  const shown = lines.slice(0, AGENT_PREVIEW_MAX_LINES - 1);
+  return { kind: "changes", lines: [...shown, { change: "more", count: lines.length - shown.length }] };
 }

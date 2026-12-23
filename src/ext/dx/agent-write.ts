@@ -3,9 +3,10 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import type { Locale } from "@/lib/i18n/index";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
+import { getLocale } from "@/lib/i18n/server";
 import { coerceExtraValues, readExtraValues, withCoercedExtra } from "@/lib/extra-fields";
 import { contents } from "@/lib/schema";
-import { defineAgentTool, readStringArg } from "../agent-tools";
+import { defineAgentTool } from "../agent-tools";
 import type { AgentTool, AgentToolCtx } from "../agent-tools";
 import type { AgentPreview, AgentPreviewLine } from "../agent-preview";
 import { AGENT_PREVIEW_MAX_LINES } from "../agent-preview";
@@ -21,12 +22,15 @@ import {
   headingLine,
   removedLinkWarnings,
   statusLines,
+  valueLine,
+  type PreviewWords,
   type WriteResult,
 } from "./agent-entry";
 import { EXTRA_KEY, contentDataSchema } from "./agent-field-schema";
 import { findAgentType, type AgentContentType } from "./agent-types";
 import { entryFromRow } from "./content-find";
 import { validateFieldSet } from "./content-provider";
+import { resolveRelations } from "./relation-resolve";
 import { dataFromMarkdown, linkOrigin, type DroppedLink } from "./richtext-fields";
 import { toTypeDef } from "./runtime";
 
@@ -113,13 +117,79 @@ export function updateProblem(type: AgentContentType, entry: ContentEntry, plan:
   }
 }
 
-/** 一筆修改的預覽:真的會變的欄位與狀態。 */
-export function updateLines(type: AgentContentType, entry: ContentEntry, plan: WritePlan): AgentPreviewLine[] {
-  const { status, ...fields } = plan.payload;
+/** 一次寫入最多查幾筆關聯的標題;超過的顯示 id。 */
+const PREVIEW_MAX_RELATIONS = 20;
+
+/** 會變的關聯欄位指到的那幾筆叫什麼名字:卡片上寫「麵包」,不寫一串 id。 */
+async function relationNames(
+  type: AgentContentType,
+  before: Record<string, unknown>,
+  incoming: Record<string, unknown>,
+): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  let left = PREVIEW_MAX_RELATIONS;
+  for (const field of type.ct.fields) {
+    if ((field.type !== "relation" && field.type !== "relations") || !field.to || !Object.hasOwn(incoming, field.key)) continue;
+    const ids = [before[field.key], incoming[field.key]].flat().filter((id): id is string => typeof id === "string" && id !== "");
+    const wanted = [...new Set(ids)].filter((id) => !names.has(id)).slice(0, left);
+    left -= wanted.length;
+    for (const { id, title } of await resolveRelations(field.to, wanted, { includeDrafts: true })) names.set(id, title);
+  }
+  return names;
+}
+
+/** 額外欄位(data.extra)攤開來,一格一行。 */
+function extraLines(type: AgentContentType, before: unknown, after: unknown): AgentPreviewLine[] {
+  const old = readExtraValues(before);
+  const next = readExtraValues(after);
+  return usableExtras(type).flatMap(({ key, label }) => {
+    if (JSON.stringify(old[key] ?? "") === JSON.stringify(next[key] ?? "")) return [];
+    return [
+      ...(old[key] === undefined ? [] : [valueLine("removed", label, String(old[key]))]),
+      ...(next[key] === undefined ? [] : [valueLine("added", label, String(next[key]))]),
+    ];
+  });
+}
+
+/** 一筆寫入的預覽:真的會變的欄位與狀態。`entry` 是 null = 新增,每個填了的欄位都是新的。 */
+export async function writeLines(
+  type: AgentContentType,
+  entry: Pick<ContentEntry, "status" | "data"> | null,
+  payload: Record<string, unknown>,
+): Promise<AgentPreviewLine[]> {
+  const before = entry?.data ?? {};
+  const { status, slug: _slug, ...rest } = payload;
+  // 有宣告欄位剛好叫 slug 的型別,那一格照樣是內容。
+  const data = type.ct.fields.some((f) => f.key === "slug") && _slug !== undefined ? { ...rest, slug: _slug } : rest;
+  const extras = usableExtras(type).length > 0 && Object.hasOwn(data, EXTRA_KEY);
+  const { [EXTRA_KEY]: extra, ...fields } = data;
+  const [locale, names] = await Promise.all([getLocale(), relationNames(type, before, data)]);
+  const words: PreviewWords = { locale, names };
   return [
-    ...fieldChangeLines(type.ct.fields, entry.data, fields),
-    ...statusLines(entry.status, typeof status === "string" ? status : undefined),
+    ...fieldChangeLines(type.ct.fields, before, extras ? fields : data, words),
+    ...(extras ? extraLines(type, before[EXTRA_KEY], extra) : []),
+    // 新增的預設就是草稿,不必寫。
+    ...statusLines(entry?.status ?? "draft", typeof status === "string" ? status : undefined, locale),
   ];
+}
+
+/** 這個動作一句話怎麼說(後台語言):「更新食譜」「發布食譜」。參數是模型送來的原樣,逐欄讀。 */
+export function updatePhrase(label: string, args: unknown, locale: Locale): string {
+  const { data, status } = (typeof args === "object" && args !== null ? args : {}) as { data?: unknown; status?: unknown };
+  const hasData = typeof data === "object" && data !== null && Object.keys(data).length > 0;
+  if (locale !== "zh-Hant") {
+    if (status === "published") return hasData ? `Update and publish ${label}` : `Publish ${label}`;
+    return status === "draft" && !hasData ? `Unpublish ${label}` : `Update ${label}`;
+  }
+  if (status === "published") return zhPhrase(hasData ? "更新並發布" : "發布", label);
+  return zhPhrase(status === "draft" && !hasData ? "改回草稿:" : "更新", label);
+}
+
+/** 動詞接型別名稱(後面可以再接字);名稱是英文時前後空一格。 */
+export function zhPhrase(verb: string, label: string, rest = ""): string {
+  const before = /^[\x21-\x7e]/.test(label) && !verb.endsWith(":") ? " " : "";
+  const after = rest && /[\x21-\x7e]$/.test(label) ? " " : "";
+  return `${verb}${before}${label}${after}${rest}`;
 }
 
 // ── core.content.update_many ────────────────────────────────────────────────
@@ -191,11 +261,13 @@ async function planMany(type: AgentContentType, args: UpdateManyArgs): Promise<P
   });
 }
 
-/** 每一筆一個標題、下面是它的改動。畫不下時每一筆收成一行。 */
-function manyPreview(type: AgentContentType, items: readonly PlannedItem[]): AgentPreview | undefined {
-  const parts = items.flatMap((item) =>
-    item.ok ? [{ title: entryTitle(type.ct, item.entry), lines: updateLines(type, item.entry, item.plan) }] : [],
-  );
+/** 每一筆一個標題、下面是它的改動。畫不下時每一筆收成一行。只有一筆時就是那一筆的改動。 */
+async function manyPreview(type: AgentContentType, items: readonly PlannedItem[]): Promise<AgentPreview | undefined> {
+  const parts: { title: string; lines: AgentPreviewLine[] }[] = [];
+  for (const item of items) {
+    if (item.ok) parts.push({ title: entryTitle(type.ct, item.entry), lines: await writeLines(type, item.entry, item.plan.payload) });
+  }
+  if (parts.length === 1) return changePreview(parts[0]!.lines);
   const full = parts.flatMap(({ title, lines }) => [
     headingLine(title),
     ...(lines.length > 0 ? lines : [{ change: "kept" as const, text: "—" }]),
@@ -234,10 +306,8 @@ export function updateManyTool(): AgentTool {
     summarize: (args, locale: Locale) => {
       const items = typeof args === "object" && args !== null ? (args as { items?: unknown }).items : undefined;
       const count = Array.isArray(items) ? items.length : 0;
-      const type = readStringArg(args, "type");
-      return locale === "zh-Hant"
-        ? `更新 ${count} 筆內容${type ? `(${type})` : ""}`
-        : `Update ${count} ${count === 1 ? "entry" : "entries"}${type ? ` (${type})` : ""}`;
+      // 型別的名字要查才有(subject);查不到時才輪到這一句。
+      return locale === "zh-Hant" ? `更新 ${count} 筆內容` : `Update ${count} ${count === 1 ? "entry" : "entries"}`;
     },
     risk: async (_ctx, args) => {
       const entries = await readEntries(args.type, args.items.map((item) => item.id));
@@ -248,8 +318,18 @@ export function updateManyTool(): AgentTool {
       const type = await editableType(args.type);
       const entries = await readEntries(args.type, args.items.map((item) => item.id));
       const subjects = [...entries.values()].map((entry) => entrySubject(type.ct, entry));
+      const locale = await getLocale();
+      const label = localizedTypeLabel(type, locale);
+      const [only] = args.items;
       return {
-        ...(subjects.length === 1 ? { title: subjects[0]!.title } : {}),
+        // 只有一筆時,讀起來就跟那個型別自己的 update 一樣。
+        summary:
+          args.items.length === 1
+            ? updatePhrase(label, only, locale)
+            : locale === "zh-Hant"
+              ? zhPhrase(`更新 ${args.items.length} 筆`, label)
+              : `Update ${args.items.length} × ${label}`,
+        ...(args.items.length === 1 && subjects[0] ? { title: subjects[0].title, entry: subjects[0].entry } : {}),
         versions: Object.assign({}, ...subjects.map((subject) => subject.versions)) as Record<string, number>,
       };
     },

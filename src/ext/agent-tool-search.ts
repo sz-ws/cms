@@ -99,6 +99,7 @@ export function toolSearchTool(list: () => readonly AgentTool[]): AgentTool {
   const NAME = "core.tools.find";
   return defineAgentTool({
     name: NAME,
+    label: { en: "Look for the right tool", "zh-Hant": "找合適的工具" },
     description:
       "Find tools by what they do. Describe the job in a few words, in English for the best match " +
       '(e.g. "ship an order", "upload image"). Returns matching tool names with whether they only read or make changes. ' +

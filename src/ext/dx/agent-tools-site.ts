@@ -6,10 +6,10 @@ import { contents } from "@/lib/schema";
 import { defineAgentTool, readStringArg } from "../agent-tools";
 import type { AgentTool, AgentToolCtx } from "../agent-tools";
 import type { ContentEntry } from "../capabilities";
-import { changePreview, entriesRisk, entryTitle, fieldChangeLines, headingLine, writeResult } from "./agent-entry";
+import { changePreview, entriesRisk, entryTitle, writeResult } from "./agent-entry";
 import { contentDataSchema } from "./agent-field-schema";
 import { listAgentTypes, type AgentContentType } from "./agent-types";
-import { contentProviderFor, editableType, updateProblem } from "./agent-write";
+import { contentProviderFor, editableType, updateProblem, writeLines } from "./agent-write";
 import { checkContent, collectRefs, type ContentProblemKind } from "./content-checks";
 import { entryFromRow } from "./content-find";
 import { isEmptyDoc, toDoc } from "./fields/richtext-schema";
@@ -260,6 +260,7 @@ async function translationFindings(
 function worklistTool(): AgentTool {
   return defineAgentTool({
     name: "core.site.worklist",
+    label: { en: "Check what needs attention", "zh-Hant": "檢查網站哪裡需要處理" },
     description:
       "What on this site needs attention, found by checking the saved content (no guessing): links to pages that don't exist or are still drafts, " +
       "pictures without alt text, relations to deleted entries, empty summaries and covers, drafts nobody has touched for " +
@@ -464,6 +465,7 @@ function translationTools(): AgentTool[] {
   return [
     defineAgentTool({
       name: "core.translation.list",
+      label: { en: "Look for missing translations", "zh-Hant": "找還沒翻譯的內容" },
       description:
         "Entries whose version in another language is missing or outdated, newest original first. " +
         'state "missing": there is no version in `to`; "outdated": text in the original changed after it was translated, or part was never translated (`changed` names the fields). ' +
@@ -474,6 +476,7 @@ function translationTools(): AgentTool[] {
     }),
     defineAgentTool({
       name: "core.translation.start",
+      label: { en: "Read a text to translate", "zh-Hant": "讀取要翻譯的內容" },
       description:
         "Get the text of one entry that still needs translating: everything the first time, later only the fields and rich text blocks whose original changed " +
         "(`current` is what the translation says now). Translate it yourself, then save it with core.translation.save. " +
@@ -495,10 +498,9 @@ function translationTools(): AgentTool[] {
       summarize: (args, locale) => {
         const to = readStringArg(args, "to");
         const language = Object.hasOwn(LANGUAGE, to) ? LANGUAGE[to as ContentLocale][locale] : to;
-        const id = readStringArg(args, "id");
         const markOnly = typeof args === "object" && args !== null && (args as { markOnly?: unknown }).markOnly === true;
-        if (locale === "zh-Hant") return markOnly ? `把${language}版標成已跟上原文(id: ${id})` : `儲存${language}翻譯草稿(原文 id: ${id})`;
-        return markOnly ? `Mark the ${language} version as up to date (id: ${id})` : `Save a ${language} translation as a draft (original id: ${id})`;
+        if (locale === "zh-Hant") return markOnly ? `把${language}版標成已跟上原文` : `儲存${language}翻譯草稿`;
+        return markOnly ? `Mark the ${language} version as up to date` : `Save a ${language} translation as a draft`;
       },
       risk: async (_ctx, args) => {
         if (args.markOnly) return "draft";
@@ -510,6 +512,7 @@ function translationTools(): AgentTool[] {
         const { source, sibling } = await loadPair(type, args.id, args.to);
         return {
           title: entryTitle(type.ct, source),
+          ...(sibling ? { entry: { type: args.type, id: sibling.id } } : {}),
           // 還沒有譯文時也要記:等核可的時候別人先建了一份,就不是原來那件事了。
           versions: { [`${args.id}:${args.to}`]: sibling ? sibling.updatedAt : 0 },
         };
@@ -525,10 +528,7 @@ function translationTools(): AgentTool[] {
       preview: async (_ctx, args) => {
         const { type, pair, plan } = await planSave(args);
         if (!plan) return undefined;
-        return changePreview([
-          headingLine(entryTitle(type.ct, pair.source)),
-          ...fieldChangeLines(type.ct.fields, pair.sibling?.data ?? {}, plan.payload),
-        ]);
+        return changePreview(await writeLines(type, pair.sibling, plan.payload));
       },
       run: (ctx, args) => saveTranslation(ctx, args),
     }),

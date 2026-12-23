@@ -95,7 +95,7 @@ const TABLES = [
   "CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL);",
   "CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, count INTEGER NOT NULL, window_start INTEGER NOT NULL);",
   "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);",
-  "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT, revision_id TEXT, previous_revision_id TEXT);",
+  "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT, revision_id TEXT, previous_revision_id TEXT, summary TEXT);",
   "CREATE TABLE IF NOT EXISTS contents (id TEXT PRIMARY KEY, type TEXT NOT NULL, locale TEXT NOT NULL DEFAULT 'en', translation_group TEXT NOT NULL DEFAULT '', slug TEXT, status TEXT NOT NULL DEFAULT 'draft', publish_at INTEGER, data TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);",
   "CREATE VIRTUAL TABLE IF NOT EXISTS content_fts USING fts5(content_id UNINDEXED, type_key UNINDEXED, locale UNINDEXED, title, body, tokenize = 'unicode61 remove_diacritics 2');",
   "CREATE TABLE IF NOT EXISTS declarative_extensions (id TEXT PRIMARY KEY, version TEXT NOT NULL, manifest TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, scripts_approval TEXT);",
@@ -582,6 +582,28 @@ describe("MCP over a view-only connection", () => {
     ]);
   });
 
+  it("a cut-off result says how to read the rest, with the tool names this connection uses", async () => {
+    const { tokens } = await connect("read");
+    const contentTypes = [{ name: "entry", label: "Entry", slugField: "title", fields: [{ key: "title", type: "text" }, { key: "note", type: "text" }, { key: "body", type: "richtext" }] }];
+    await d1()
+      .prepare("INSERT INTO declarative_extensions (id, version, manifest) VALUES ('journal', '1.0.0', ?1)")
+      .bind(JSON.stringify({ ...MANIFEST, id: "journal", name: "Journal", contentTypes }))
+      .run();
+    await d1()
+      .prepare(
+        "INSERT INTO contents (id, type, locale, translation_group, slug, status, data, created_at, updated_at) VALUES ('big', 'journal.entry', 'en', 'big', 'big', 'published', ?1, 1, 1)",
+      )
+      .bind(JSON.stringify({ title: "Big", note: "x".repeat(200_000) }))
+      .run();
+    const result = await rpcResult<CallResult>(tokens.access_token, "tools/call", {
+      name: "content-journal_entry-get",
+      arguments: { id: "big" },
+    });
+    const notice = result.content[0].text.slice(-400);
+    expect(notice).toContain("[truncated: showing");
+    expect(notice).toContain("call content-journal_entry-get with the same id and blocks: { from: 0 }");
+  });
+
   it("refuses a write tool: nothing is written and nothing is audited", async () => {
     const { tokens } = await connect("read");
     const result = await rpcResult<CallResult>(tokens.access_token, "tools/call", {
@@ -654,7 +676,7 @@ describe("MCP over a connection that may make changes", () => {
       arguments: { data: { title: "From the app" } },
     });
     expect(created.isError).toBeUndefined();
-    expect(created.content[0].text).toMatch(/^Done: /);
+    expect(created.content[0].text).toBe("Done: Create Gallery item · From the app");
     expect(await countRows("contents")).toBe(1);
 
     // 驗不過 schema:isError 結果,照樣記一列失敗的稽核(同 /execute)。

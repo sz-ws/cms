@@ -13,7 +13,8 @@ const BASE: AgentChangeItem = {
   toolName: "content.blog_post.edit_text",
   id: "c1",
   args: { id: "abc", field: "body", edits: [{ op: "insert", match: "參數裡的字" }] },
-  summary: "修改一筆「文章」的內文(id: abc;新增 1 處)",
+  summary: "修改文章的內文",
+  title: "緣起",
   risk: "live",
 };
 
@@ -26,6 +27,7 @@ const render = (
       I18nProvider,
       { locale: "zh-Hant", messages: getMessages("zh-Hant") },
       createElement(ProposalCard, {
+        userId: "u1",
         set: { id: "set-1", items },
         resolution: "pending",
         running: false,
@@ -104,9 +106,46 @@ describe("ProposalCard", () => {
     expect(html).not.toContain('role="checkbox"');
   });
 
-  it("過期的卡沒有按鈕", () => {
+  it("過期的卡沒有核可的按鈕", () => {
     const html = render([BASE], { resolution: "expired" });
     expect(html).toContain("已經過期");
-    expect(html).not.toContain("<button");
+    for (const label of ["確認執行", "不要執行"]) expect(html).not.toContain(label);
+  });
+
+  it("十項草稿 → 每項都看得到改了什麼;要看完整的有按鈕,也能一次全部展開", () => {
+    const items = Array.from({ length: 10 }, (_, i): AgentChangeItem => ({
+      ...BASE,
+      id: `c${i}`,
+      risk: "draft",
+      title: `第 ${i} 篇`,
+      preview: { kind: "changes", lines: [
+        { change: "removed", text: `舊的摘要 ${i}`, label: "摘要" },
+        { change: "added", text: `新的摘要 ${i}`, label: "摘要" },
+      ] },
+    }));
+    const html = render(items);
+    expect(html).toContain("全部展開");
+    expect(html.match(/看完整內容/g)).toHaveLength(10);
+    expect(html.match(/<del[^>]*>舊<\/del>/g)).toHaveLength(10);
+    expect(html.match(/<ins[^>]*>新<\/ins>/g)).toHaveLength(10);
+    // 平常看到的是做了什麼;tool 的正名跟參數一起,打開才有。
+    expect(html).not.toContain("edit_text");
+  });
+
+  it("訪客看得到的、要仔細核對的,一開始就是打開的", () => {
+    const item = (id: string, risk: AgentChangeItem["risk"]): AgentChangeItem => ({
+      ...BASE, id, risk, preview: { kind: "changes", lines: [{ change: "added", text: `內容 ${id}`, label: "摘要" }] },
+    });
+    const html = render([item("a", "draft"), item("b", "live"), item("c", "draft"), item("d", "sensitive")]);
+    expect(html.match(/aria-expanded="true"/g)).toHaveLength(2);
+    expect(html).toContain("edit_text");
+  });
+
+  it("預覽畫不下的行數寫得出來;同一個欄位的名字只寫一次", () => {
+    const html = render([{ ...BASE, preview: { kind: "changes", lines: [
+      { change: "removed", text: "舊", label: "摘要" }, { change: "added", text: "新", label: "摘要" }, { change: "more", count: 7 },
+    ] } }]);
+    expect(html).toContain("還有 7 段改動沒有列在這裡");
+    expect(html.match(/>摘要</g)).toHaveLength(1);
   });
 });

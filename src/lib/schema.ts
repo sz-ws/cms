@@ -425,6 +425,9 @@ export const agentAudit = sqliteTable(
     // 沒寫內容、或一次寫了不只一筆 = NULL。無 FK:稽核列比版本活得久。
     revisionId: text("revision_id"),
     previousRevisionId: text("previous_revision_id"),
+    // migrations/0031:這次做的是什麼,給人看的一句(「更新食譜 · 家常菜」)。記當下的說法:
+    // 之後改名或刪掉,紀錄還是當時那件事。之前的列是 NULL。
+    summary: text("summary"),
   },
   // 唯一的掃描路徑是「最近 N 列」。migration 的 SQL 建的是 `(at DESC)`;drizzle 的
   // index builder 型別在本版不接受欄位的排序方向,故此處只宣告欄位 —— 名稱與欄位

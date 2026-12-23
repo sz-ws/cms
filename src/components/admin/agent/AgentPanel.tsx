@@ -16,7 +16,7 @@ import { Composer } from "./Composer";
 import { DisplayCards } from "./DisplayCard";
 import { MessageBubble } from "./MessageBubble";
 import { PlanCard } from "./PlanCard";
-import { OpenLink, ProposalCard, UndoLink } from "./ProposalCard";
+import { OpenLink, ProposalCard, UndoLink, UnsavedNote } from "./ProposalCard";
 import { ToolCallsSection } from "./ToolCallsSection";
 import type { AgentToolSummary } from "./tools";
 import {
@@ -486,7 +486,7 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
                 // 草稿模式下它自己存的東西要看得見,不能只藏在摺疊區裡。
                 return (
                   <div key={entry.id} className="flex flex-col gap-2.5">
-                    <DraftsDone calls={entry.calls} />
+                    <DraftsDone calls={entry.calls} userId={userId} />
                     <DisplayCards
                       displays={entry.calls.flatMap((call) =>
                         call.display ? [call.display] : [],
@@ -502,6 +502,7 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
                 return (
                   <div key={entry.id} ref={entry.resolution === "pending" ? pendingCardRef : undefined}>
                     <ProposalCard
+                      userId={userId}
                       set={entry.set}
                       resolution={entry.resolution}
                       results={entry.results}
@@ -727,7 +728,7 @@ function StreamStatus({
   const reducedMotion = usePrefersReducedMotion();
   const label =
     status.kind === "tool"
-      ? t("agent.stream.usingTool", { name: status.name })
+      ? t("agent.stream.usingTool", { name: status.label ?? status.name })
       : step > 1
         ? t("agent.stream.thinkingStep", { step })
         : t("agent.stream.thinking");
@@ -747,14 +748,14 @@ function StreamStatus({
 }
 
 /** 草稿模式下已經自己存好的那幾筆:一筆一行,打得開。 */
-function DraftsDone({ calls }: { calls: readonly AgentToolCallLog[] }) {
+function DraftsDone({ calls, userId }: { calls: readonly AgentToolCallLog[]; userId: string }) {
   const t = useT();
   const drafts = calls.flatMap((call) => (call.changes ?? []).filter((change) => change.state === "done"));
   if (drafts.length === 0) return null;
   return (
     <ul className="flex flex-col gap-1.5">
       {drafts.map((draft, index) => (
-        <li key={index} className="flex items-start gap-2 text-[12.5px] leading-relaxed text-ink/60">
+        <li key={index} className="flex flex-wrap items-start gap-x-2 gap-y-1 text-[12.5px] leading-relaxed text-ink/60">
           <Check className="mt-1 size-3.5 shrink-0 text-emerald-700" aria-label={t("agent.draftDone")} />
           <span className="min-w-0 break-words">
             {draft.summary}
@@ -765,6 +766,7 @@ function DraftsDone({ calls }: { calls: readonly AgentToolCallLog[] }) {
               <OpenLink href={draft.adminUrl} />
             </span>
           )}
+          <UnsavedNote userId={userId} entry={draft.entry} text="agent.unsaved.saved" />
         </li>
       ))}
       {drafts.some((draft) => draft.undo) && (

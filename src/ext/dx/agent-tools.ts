@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { enabledManifests, manifestTypes, type AgentContentType } from "./agent-types";
-import { defineAgentTool, readStringArg } from "../agent-tools";
+import { defineAgentTool } from "../agent-tools";
 import type { AgentTool, AgentToolCtx } from "../agent-tools";
-import type { Locale } from "@/lib/i18n/index";
+import { getLocale } from "@/lib/i18n/server";
 import type { ContentEntry, ContentProvider } from "../capabilities";
 import { toTypeDef } from "./runtime";
 import type { DeclarativeContentType, DeclarativeField, DeclarativeManifest } from "./manifest";
@@ -22,6 +22,7 @@ import {
   entryTitle,
   readEntry,
   removedLinkWarnings,
+  richtextLines,
   writeResult,
   type WriteWarning,
 } from "./agent-entry";
@@ -30,9 +31,11 @@ import {
   localizedTypeLabel,
   planCreate,
   planUpdate,
-  updateLines,
+  updatePhrase,
   updateProblem,
   usableExtras,
+  writeLines,
+  zhPhrase,
 } from "./agent-write";
 import { FILTERS_MAX, FILTER_OPS, filterFields, findContent } from "./content-find";
 import { linkOrigin } from "./richtext-fields";
@@ -42,7 +45,6 @@ import { hasUnplaceableImage, isValidRichtextDoc, toDoc } from "./fields/richtex
 import {
   RICHTEXT_EDITS_MAX,
   applyRichtextEdits,
-  richtextChangePreview,
   richtextOutline,
   type RichtextEdit,
   type RichtextStep,
@@ -160,29 +162,6 @@ function typeLabel(ct: DeclarativeContentType): string {
   return resolveLocalizedString(ct.label, "en") ?? ct.name;
 }
 
-/**
- * update 摘要的括號段:`(id: abc;3 個欄位)`。
- *
- * id 或 data 任一缺席就整段省略 —— 摘要收到的是模型未經驗證的 input(見
- * AgentTool.summarize),半句「(id: ;0 個欄位)」比沒有括號更難讀,也更容易讓
- * admin 誤以為那是真的參數。
- */
-function updateTarget(args: unknown, locale: Locale): string {
-  const id = readStringArg(args, "id");
-  const data =
-    typeof args === "object" && args !== null
-      ? (args as { data?: unknown }).data
-      : undefined;
-  const fieldCount =
-    typeof data === "object" && data !== null && !Array.isArray(data)
-      ? Object.keys(data).length
-      : -1;
-  if (id.length === 0 || fieldCount < 0) return "";
-  return locale === "zh-Hant"
-    ? `(id: ${id};${fieldCount} 個欄位)`
-    : ` (id: ${id}; ${fieldCount} fields)`;
-}
-
 /** 這個型別(含 group / repeater / blocks 裡的子欄位)有沒有 media 或 gallery 欄位。 */
 function hasMediaField(ct: DeclarativeContentType): boolean {
   const isImage = (field: { type: string }) => field.type === "media" || field.type === "gallery";
@@ -296,27 +275,6 @@ async function plannedRichtext(
     : { ok: false, error: "blocks: not a valid rich text block. See the field description for the allowed nodes." };
 }
 
-/** edit_text 摘要的括號段:`(id: abc;新增 1 處、移除 1 處)`。讀的是未經驗證的 input。 */
-function editTextTarget(args: unknown, locale: Locale): string {
-  const id = readStringArg(args, "id");
-  const edits =
-    typeof args === "object" && args !== null && Array.isArray((args as { edits?: unknown }).edits)
-      ? ((args as { edits: unknown[] }).edits)
-      : [];
-  const count = (op: string) =>
-    edits.filter((e) => typeof e === "object" && e !== null && (e as { op?: unknown }).op === op).length;
-  const zh = locale === "zh-Hant";
-  const parts = [
-    [count("insert"), zh ? "新增" : "add"],
-    [count("replace"), zh ? "改寫" : "rewrite"],
-    [count("remove"), zh ? "移除" : "remove"],
-  ]
-    .filter(([n]) => (n as number) > 0)
-    .map(([n, verb]) => (zh ? `${verb} ${n} 處` : `${verb} ${n}`));
-  if (id.length === 0 || parts.length === 0) return "";
-  return zh ? `(id: ${id};${parts.join("、")})` : ` (id: ${id}; ${parts.join(", ")})`;
-}
-
 /**
  * 為單一 declarative content type 產生 agent tools。
  *
@@ -361,9 +319,15 @@ export function contentTypeAgentTools(
   const mediaNote = hasMediaField(ct) ? MEDIA_NOTE : "";
   const noun = isSubmission ? "submission" : "entry";
 
+  const toolLabel = (en: (label: string) => string, zh: (label: string) => string) => ({
+    en: en(localizedTypeLabel(type, "en")),
+    "zh-Hant": zh(localizedTypeLabel(type, "zh-Hant")),
+  });
+
   const readTools: AgentTool[] = [
     defineAgentTool({
       name: `content.${slug}.list`,
+      label: toolLabel((l) => `List ${l}`, (l) => zhPhrase("查看", l, "清單")),
       description:
         `List or find "${label}" (${def.type}) entries, newest first by default. ` +
         `Returns a summary per ${noun} (id, title, slug, status, locale, updatedAt) plus the total count; ` +
@@ -406,6 +370,7 @@ export function contentTypeAgentTools(
     }),
     defineAgentTool({
       name: `content.${slug}.get`,
+      label: toolLabel((l) => `Read ${l}`, (l) => zhPhrase("讀取", l)),
       description:
         `Read one "${label}" (${def.type}) ${noun} by id, including every field value. ` +
         (fieldKeys.length > 0 && ct.fields.some((f) => f.type === "richtext") ? READ_NOTE : "Give `fields` to read only some fields. ") +
@@ -441,18 +406,16 @@ export function contentTypeAgentTools(
     risk: "sensitive",
     subject: async (ctx, args) => entrySubject(ct, await (await providerFor(ctx)).get(def.type, args.id)),
     schema: z.object({ id: z.string().min(1) }).strict(),
-    summarize: (args, locale) => {
+    summarize: (_args, locale) => {
       const l = localizedTypeLabel(type, locale);
-      const id = readStringArg(args, "id");
-      if (locale === "zh-Hant") {
-        // 「無法復原」留在最後:確認卡只有一行,最重的那句話要在句尾被讀到。
-        return id
-          ? `永久刪除一筆「${l}」(id: ${id})—— 無法復原`
-          : `永久刪除一筆「${l}」—— 無法復原`;
-      }
-      return id
-        ? `Permanently delete one "${l}" entry (id: ${id}) — cannot be undone`
-        : `Permanently delete one "${l}" entry — cannot be undone`;
+      return locale === "zh-Hant" ? `${zhPhrase("永久刪除", l)}(無法復原)` : `Permanently delete ${l} (cannot be undone)`;
+    },
+    // 會不見的內容:按下去之前看得到是哪一篇。
+    preview: async (ctx, args) => {
+      const entry = await (await providerFor(ctx)).get(def.type, args.id);
+      if (!entry) return undefined;
+      const nothing = Object.fromEntries(ct.fields.filter((f) => entry.data[f.key] !== undefined).map((f) => [f.key, null]));
+      return changePreview(await writeLines(type, entry, nothing));
     },
     run: async (ctx, args) => {
       const provider = await providerFor(ctx);
@@ -476,6 +439,7 @@ export function contentTypeAgentTools(
       edits: z.array(richtextEditSchema).min(1).max(RICHTEXT_EDITS_MAX),
     })
     .strict();
+  const editedField = (key: string) => ct.fields.find((f) => f.key === key) ?? { key };
   const editTextTools: AgentTool[] =
     richtextKeys.length === 0
       ? []
@@ -495,10 +459,9 @@ export function contentTypeAgentTools(
             risk: async (ctx, args) => entriesRisk([await (await providerFor(ctx)).get(def.type, args.id)], false),
             subject: async (ctx, args) => entrySubject(ct, await (await providerFor(ctx)).get(def.type, args.id)),
             schema: editTextSchema,
-            summarize: (args, locale) => {
+            summarize: (_args, locale) => {
               const l = localizedTypeLabel(type, locale);
-              const target = editTextTarget(args, locale);
-              return locale === "zh-Hant" ? `修改一筆「${l}」的內文${target}` : `Edit the text of one "${l}" entry${target}`;
+              return locale === "zh-Hant" ? zhPhrase("修改", l, "的內文") : `Edit the text of ${l}`;
             },
             check: async (ctx, args) => {
               const planned = await plannedRichtext(await providerFor(ctx), def.type, args);
@@ -506,7 +469,7 @@ export function contentTypeAgentTools(
             },
             preview: async (ctx, args) => {
               const planned = await plannedRichtext(await providerFor(ctx), def.type, args);
-              return planned.ok ? richtextChangePreview(planned.steps) : undefined;
+              return planned.ok ? changePreview(richtextLines(editedField(args.field), planned.steps, await getLocale())) : undefined;
             },
             run: async (ctx, args) => {
               const provider = await providerFor(ctx);
@@ -553,9 +516,10 @@ export function contentTypeAgentTools(
       summarize: (_args, locale) => {
         const l = localizedTypeLabel(type, locale);
         return locale === "zh-Hant"
-          ? `建立一筆新的「${l}」`
-          : `Create a new "${l}" entry`;
+          ? zhPhrase("新增", l)
+          : `Create ${l}`;
       },
+      preview: async (_ctx, args) => changePreview(await writeLines(type, null, planCreate(type, args, await linkOrigin()).payload)),
       run: async (ctx, args) => {
         const provider = await providerFor(ctx);
         const plan = planCreate(type, args, await linkOrigin());
@@ -584,11 +548,7 @@ export function contentTypeAgentTools(
         })
         .strict(),
       summarize: (args, locale) => {
-        const l = localizedTypeLabel(type, locale);
-        const target = updateTarget(args, locale);
-        return locale === "zh-Hant"
-          ? `更新一筆「${l}」${target}`
-          : `Update one "${l}" entry${target}`;
+        return updatePhrase(localizedTypeLabel(type, locale), args, locale);
       },
       check: async (ctx, args) => {
         const entry = await (await providerFor(ctx)).get(def.type, args.id);
@@ -597,7 +557,7 @@ export function contentTypeAgentTools(
       },
       preview: async (ctx, args) => {
         const entry = await (await providerFor(ctx)).get(def.type, args.id);
-        return entry ? changePreview(updateLines(type, entry, planUpdate(type, entry, args, await linkOrigin()))) : undefined;
+        return entry ? changePreview(await writeLines(type, entry, planUpdate(type, entry, args, await linkOrigin()).payload)) : undefined;
       },
       run: async (ctx, args) => {
         const provider = await providerFor(ctx);
