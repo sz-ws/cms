@@ -223,6 +223,8 @@ export function mediaAgentTools(): AgentTool[] {
       kind: "write",
       // 只新增一個檔案,不動任何既有資料(外部 AI App 據此少一次警告,見 AgentTool.destructive)。
       destructive: false,
+      // 新檔案還沒有任何頁面用到,訪客看不到。
+      risk: "draft",
       schema: z
         .object({
           url: z.string().min(1).max(REMOTE_IMAGE_URL_MAX).optional(),

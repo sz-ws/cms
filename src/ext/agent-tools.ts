@@ -31,6 +31,14 @@ export interface AgentToolCtx {
 
 export type AgentToolKind = "read" | "write";
 
+/**
+ * 一次寫入的影響有多大:
+ *   - draft:訪客看不到,而且改得回來(建立草稿、改還沒發佈的內容)。
+ *   - live:訪客看得到(發佈、改已發佈的內容、一般設定)。
+ *   - sensitive:錢、刪除、權限、寄信、程式碼。write tool 沒有宣告 risk 時就當成這一種。
+ */
+export type AgentToolRisk = "draft" | "live" | "sensitive";
+
 export interface AgentTool {
   /** 全域唯一。慣例見 AGENT_TOOL_NAME_RE 與 spec §2 例子(content.<type>.list)。 */
   name: string;
@@ -46,6 +54,11 @@ export interface AgentTool {
    * read tool 忽略這個欄位。
    */
   destructive?: boolean;
+  /**
+   * 這一次寫入的影響(見 AgentToolRisk)。函式 = 執行的當下照站上現在的資料算,不看模型怎麼說;
+   * 收到的 args 未經驗證。省略 = sensitive。read tool 忽略這個欄位。
+   */
+  risk?: AgentToolRisk | ((ctx: AgentToolCtx, args: unknown) => Promise<AgentToolRisk>);
   /** args 驗證。Phase B 會轉成 JSON Schema 餵給 LLM。 */
   schema: z.ZodType;
   execute(ctx: AgentToolCtx, args: unknown): Promise<unknown>;
@@ -156,6 +169,8 @@ export function defineAgentTool<S extends z.ZodType>(def: {
   kind: AgentToolKind;
   /** 見 AgentTool.destructive。 */
   destructive?: boolean;
+  /** 見 AgentTool.risk。函式收到的是驗過 schema 的參數;schema 沒過就是 sensitive。 */
+  risk?: AgentToolRisk | ((ctx: AgentToolCtx, args: z.output<S>) => Promise<AgentToolRisk>);
   schema: S;
   run: (ctx: AgentToolCtx, args: z.output<S>) => Promise<unknown>;
   /**
@@ -174,6 +189,7 @@ export function defineAgentTool<S extends z.ZodType>(def: {
   /** 見 AgentTool.preview。收到的是驗過 schema 的參數;schema 沒過就沒有預覽。 */
   preview?: (ctx: AgentToolCtx, args: z.output<S>) => Promise<AgentPreview | undefined>;
 }): AgentTool {
+  const { risk } = def;
   const tool: AgentTool = {
     name: def.name,
     description: def.description,
@@ -183,6 +199,17 @@ export function defineAgentTool<S extends z.ZodType>(def: {
     // 回傳型別寫著 Promise,呼叫端就有權只用 .catch()/await 攔錯。
     execute: async (ctx, args) => def.run(ctx, def.schema.parse(args)),
     ...(def.destructive === undefined ? {} : { destructive: def.destructive }),
+    ...(risk === undefined
+      ? {}
+      : {
+          risk:
+            typeof risk === "string"
+              ? risk
+              : async (ctx: AgentToolCtx, args: unknown) => {
+                  const parsed = def.schema.safeParse(args);
+                  return parsed.success ? risk(ctx, parsed.data) : "sensitive";
+                },
+        }),
     ...(def.summarize ? { summarize: def.summarize } : {}),
     ...(def.display ? { display: def.display } : {}),
     ...(def.preview

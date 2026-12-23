@@ -363,8 +363,14 @@ describe("生成的 tools 端到端跑在真的 D1 上", () => {
       id,
       data: { views: 99 },
     });
+    // 寫入只回摘要,不把模型剛寫的整筆再送回去。
+    expect(updated).toEqual({
+      ok: true,
+      result: { id, slug: "concentric-radii", status: "published", updatedAt: expect.any(Number), adminUrl: null, warnings: [] },
+    });
     // 只送了 views,title 由 provider 的淺層合併保留下來。
-    expect(updated.ok === true && (updated.result as { data: Record<string, unknown> }).data).toMatchObject({
+    const reread = await invokeAgentTool(tools.get("content.blog_post.get")!, ctx, { id });
+    expect(reread.ok === true && (reread.result as { data: Record<string, unknown> }).data).toMatchObject({
       title: "Concentric radii",
       views: 99,
     });
@@ -388,8 +394,9 @@ describe("生成的 tools 端到端跑在真的 D1 上", () => {
     expect(created.ok === true && (created.result as { status: string }).status).toBe(
       "published",
     );
-    expect(created.ok === true && (created.result as { data: Record<string, unknown> }).data)
-      .toHaveProperty("status", "published");
+    const id = created.ok === true ? (created.result as { id: string }).id : "";
+    const got = await invokeAgentTool(tools.get("content.blog_post.get")!, makeCtx(), { id });
+    expect(got.ok === true && (got.result as { data: Record<string, unknown> }).data).toHaveProperty("status", "published");
   });
 
   it("delete 不存在的 id 明確失敗,不會回報成「已刪除」", async () => {
@@ -476,7 +483,7 @@ describe("edit_text:改內文的一部分", () => {
         ],
       },
     });
-    const got = await invokeAgentTool(tools.get("content.blog_post.get")!, ctx, { id });
+    const got = await invokeAgentTool(tools.get("content.blog_post.get")!, ctx, { id, format: "json" });
     const body = got.ok === true ? (got.result as { data: { title: string; body: { content: unknown[] } } }).data : null;
     expect(body?.title).toBe("CEO 講堂");
     expect(body?.body.content[2]).toEqual(para("第二段。"));
@@ -502,7 +509,7 @@ describe("edit_text:改內文的一部分", () => {
     ).toContain("/api/files/<media key>");
 
     expect(await edit.check!(ctx, { id, field: "body", edits: [{ op: "remove", index: 0 }] })).toBeNull();
-    const got = await invokeAgentTool(tools.get("content.blog_post.get")!, ctx, { id });
+    const got = await invokeAgentTool(tools.get("content.blog_post.get")!, ctx, { id, format: "json" });
     expect(got.ok === true && (got.result as { data: { body: { content: unknown[] } } }).data.body.content).toHaveLength(3);
   });
 
@@ -604,6 +611,7 @@ describe("listDeclarativeAgentTools", () => {
       "content.gallery_item.create",
       "content.gallery_item.delete",
       "content.gallery_item.update",
+      "core.content.update_many",
       "core.media.upload",
     ]);
   });

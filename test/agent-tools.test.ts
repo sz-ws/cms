@@ -241,7 +241,7 @@ describe("invokeAgentTool(schema 驗證與錯誤收斂)", () => {
 // -------------------------------------------------------------- core tools
 
 describe("core 內建 tools(spec §2 表格第一列)", () => {
-  it("九個 tool 齊備;只有媒體上傳是 write,而且標成不會蓋掉資料", () => {
+  it("清單齊備;寫入的只有這幾個,媒體上傳標成不會蓋掉資料", () => {
     const tools = coreAgentTools();
     // 1.33.0 加入三個統計 tool(core.stats.*),1.60.0 加入媒體庫兩個(core.media.*)。
     // 清單寫死是刻意的:core tool 是每個站台都存在的表面,多一個少一個都該在這裡被看見,
@@ -249,6 +249,7 @@ describe("core 內建 tools(spec §2 表格第一列)", () => {
     expect(tools.map((t) => t.name).sort()).toEqual([
       "core.content.get",
       "core.content.search",
+      "core.content.update_many",
       "core.extensions.list",
       "core.media.list",
       "core.media.upload",
@@ -258,8 +259,8 @@ describe("core 內建 tools(spec §2 表格第一列)", () => {
       "core.stats.storage",
     ]);
     const writes = tools.filter((t) => t.kind === "write");
-    expect(writes.map((t) => t.name)).toEqual(["core.media.upload"]);
-    expect(writes[0].destructive).toBe(false);
+    expect(writes.map((t) => t.name)).toEqual(["core.content.update_many", "core.media.upload"]);
+    expect(writes.find((t) => t.name === "core.media.upload")!.destructive).toBe(false);
   });
 
   it("core.content.search 找得到內容,並回傳可餵給 get 的 id/typeKey", async () => {
