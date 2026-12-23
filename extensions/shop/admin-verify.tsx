@@ -23,14 +23,14 @@ const ORDERS_TABLE = "ext_shop_orders";
 const PAGE_SIZE = 50;
 
 /** 網址上的頁碼 → 1..最後一頁(處理掉幾筆之後頁數變少,也不會停在空的一頁)。 */
-function currentPage(raw: string | undefined, total: number): { page: number; pages: number } {
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+export function currentPage(raw: string | undefined, total: number, size = PAGE_SIZE): { page: number; pages: number } {
+  const pages = Math.max(1, Math.ceil(total / size));
   const asked = /^\d{1,6}$/.test(raw ?? "") ? Number(raw) : 1;
   return { page: Math.min(Math.max(asked, 1), pages), pages };
 }
 
-/** 一頁裝得下就不畫。 */
-function QueuePager({ label, total, page, pages, href }: {
+/** 一頁裝得下就不畫。訂單頁也用這一個。 */
+export function QueuePager({ label, total, page, pages, href }: {
   label: string;
   total: number;
   page: number;

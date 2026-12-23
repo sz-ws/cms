@@ -9,10 +9,10 @@ import type { OrderStatus } from "./types";
 // 忙碌狀態為靜態文字(無 pulsing / 呼吸動效 —— 專案紅線)。
 
 const BTN =
-  "rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] px-2.5 py-1 text-[12px] font-medium shadow-[inset_0_0_0_1px_rgba(0,0,0,0.12)] " +
+  "rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] whitespace-nowrap px-2.5 py-1 text-[12px] font-medium shadow-[inset_0_0_0_1px_rgba(0,0,0,0.12)] " +
   "text-black/70 admin:text-ink/70 hover:bg-black/[0.04] admin:hover:bg-ink/[0.04] disabled:opacity-50";
 const BTN_PRIMARY =
-  "rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] bg-black admin:bg-ink px-2.5 py-1 text-[12px] font-medium text-white " +
+  "rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] bg-black admin:bg-ink whitespace-nowrap px-2.5 py-1 text-[12px] font-medium text-white " +
   "hover:bg-black/85 admin:hover:bg-ink/85 disabled:opacity-50";
 
 interface ActionDef {
@@ -28,7 +28,7 @@ const ERROR_TEXT: Record<string, string> = {
   illegal_state: "這筆訂單的狀態已經變了，請重新整理。",
   illegal_transition: "這筆訂單的狀態已經變了，請重新整理。",
   not_found: "找不到這筆訂單，請重新整理。",
-  not_available: "這筆訂單的匯款方式沒有啟用，請先啟用那個插件。",
+  not_available: "商店設定沒有選匯款方式，或那個插件沒有啟用。請先到設定選好，再回來處理。",
   settle_failed: "找不到這筆訂單的付款紀錄，沒有標記為已付款。",
   forbidden: "你的角色不能做這個動作。",
 };
@@ -153,7 +153,7 @@ export function OrderActions({
         </button>
       ))}
       {error ? (
-        <span role="alert" className="text-[11px] text-red-700">{error}</span>
+        <span role="alert" className="min-w-[9rem] text-[11px] text-red-700">{error}</span>
       ) : null}
     </span>
   );

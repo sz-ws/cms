@@ -126,8 +126,11 @@ export function CommerceOrdersTable({
   returned,
   metaLabels,
   packing = false,
+  emptyText = "尚無訂單。",
 }: {
   orders: CommerceOrder[];
+  /** 一筆都沒有時說的話(例如有篩選或搜尋時,不說「尚無訂單」)。 */
+  emptyText?: string;
   actionsEndpoint?: string;
   /** 匯款 providerId(ext.<id>.transferProvider)。命中的 pending_payment 列會多
    *  「標記已收款」—— 台灣無 open banking,admin 直接切換狀態是常態動線。可以是幾個(店家換過匯款方式)。 */
@@ -145,7 +148,7 @@ export function CommerceOrdersTable({
   packing?: boolean;
 }) {
   if (orders.length === 0) {
-    return <p className="text-[13px] text-black/45 admin:text-ink/45">尚無訂單。</p>;
+    return <p className="text-[13px] text-black/45 admin:text-ink/45">{emptyText}</p>;
   }
   const actionColumn = actionsEndpoint !== undefined || returnsPage !== undefined;
   return (
@@ -173,7 +176,7 @@ export function CommerceOrdersTable({
             >
               {packing ? <td className="py-2.5 pr-3"><OrderPackBox orderNo={o.orderNo} /></td> : null}
               <td className="py-2.5 pr-4 font-mono text-[12px]"><OrderOpenButton orderNo={o.orderNo} /></td>
-              <td className="py-2.5 pr-4 tabular-nums">
+              <td className="whitespace-nowrap py-2.5 pr-4 tabular-nums">
                 <MoneyText amount={o.amounts.total} />
               </td>
               <td className="py-2.5 pr-4">
@@ -190,8 +193,8 @@ export function CommerceOrdersTable({
                   {o.customerEmail}
                 </span>
               </td>
-              <td className="py-2.5 pr-4 font-mono text-[12px] text-black/50 admin:text-ink/50">
-                {o.paymentProvider}
+              <td className="whitespace-nowrap py-2.5 pr-4 text-[12px] text-black/50 admin:text-ink/50">
+                {paidByTransfer(transferProvider, o.paymentProvider) ? "匯款" : <span className="font-mono">{o.paymentProvider}</span>}
               </td>
               <td className="py-2.5 pr-4 tabular-nums text-[12px] text-black/50 admin:text-ink/50">
                 <DateTimeText at={o.createdAt} locale="zh-Hant" />
