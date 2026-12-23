@@ -171,6 +171,11 @@ export interface PublicRoute {
    * 站台對每一頁都要做的調整(標題後綴、分享圖、不收錄某些網址)走值的插槽 PublicMetadata(core-slots.ts)。
    */
   metadata?: (params: Record<string, string>) => Metadata | Promise<Metadata>;
+  /**
+   * 這一頁是同一個插件裡哪個內容型別(local name)的詳情頁。宣告式插件由 interpreter 填;有它,已發佈的項目
+   * 的分享圖(/api/og/<ext>/<type>/<slug>)才給沒登入的人。
+   */
+  detailOf?: string;
 }
 
 // core-v2 §2.2:code extension 可註冊替代 provider。

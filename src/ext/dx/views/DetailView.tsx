@@ -1,7 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { draftMode } from "next/headers";
 import Link from "next/link";
-import { eq } from "drizzle-orm";
 import { getContentProvider, toTypeDef } from "../runtime";
 import type { DeclarativeContentType, DeclarativeField } from "../manifest";
 import { displayValue, fieldLabel } from "./field-utils";
@@ -15,8 +14,7 @@ import { collectMediaKeys, loadMediaDims } from "./media-dims";
 import { MediaImage } from "@/components/ui/media-image";
 import { currentAddress } from "@/lib/forwarding-address";
 import { detailPath } from "../route-matcher";
-import { db } from "@/lib/db";
-import { users } from "@/lib/schema";
+import { publicAuthorName } from "../public-author";
 
 const STRUCTURAL_TYPES = new Set<DeclarativeField["type"]>([
   "group",
@@ -113,20 +111,8 @@ export async function DetailView({
     collectMediaKeys(contentType.fields, entry.data),
   );
 
-  // 公開頁清理:`author` 欄存的是內部 user id(如 "Ccjf9UDqD8OXASUmvP_0H"),對
-  // 訪客毫無意義且外洩內部識別碼。查 users 表換成可讀名字;查無該 user 時整欄
-  // 不渲染(寧可不顯示也不洩內部 ID)。單次直查(公開頁已走 tagged content cache,
-  // 這一小查詢可接受;不引入新的 cache 機制)。
-  const authorRaw = entry.data["author"];
-  let authorName: string | null = null;
-  if (typeof authorRaw === "string" && authorRaw.length > 0) {
-    const rows = await db()
-      .select({ name: users.name })
-      .from(users)
-      .where(eq(users.id, authorRaw))
-      .limit(1);
-    authorName = rows[0]?.name ?? null;
-  }
+  // author 只顯示解析出的使用者名稱,查不到就整欄不渲染(理由見 publicAuthorName)。
+  const authorName = await publicAuthorName(entry.data["author"]);
 
   return (
     <main className="mx-auto flex max-w-2xl flex-col gap-6 px-6 py-12">
