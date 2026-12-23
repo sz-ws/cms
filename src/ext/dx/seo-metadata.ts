@@ -139,10 +139,14 @@ function timestamp(value: unknown): number | null {
   return Number.isFinite(ms) && Math.abs(ms) <= 8.64e15 ? ms : null;
 }
 
+/** 這個型別放發佈日期的欄位,依優先順序。 */
+export function publishedDateKeys(ct: DeclarativeContentType): string[] {
+  return DATE_KEYS.filter((key) => ct.fields.some((f) => f.key === key && f.type === "date"));
+}
+
 /** 店家填的發佈日期;沒有這種欄位或沒填就是 null。 */
 export function publishedDate(ct: DeclarativeContentType, data: Record<string, unknown>): number | null {
-  for (const key of DATE_KEYS) {
-    if (!ct.fields.some((f) => f.key === key && f.type === "date")) continue;
+  for (const key of publishedDateKeys(ct)) {
     const at = timestamp(data[key]);
     if (at !== null) return at;
   }

@@ -1,11 +1,13 @@
-import { and, asc, desc, eq, gt, inArray, lt, or, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { contents } from "@/lib/schema";
 import { getSetting } from "@/lib/settings";
 import { parseManifest } from "./manifest";
 import { enabledCompatibleManifests } from "./enabled-manifests";
-import type { DeclarativeField } from "./manifest";
+import type { DeclarativeContentType } from "./manifest";
 import { displayValue, pickTitleField } from "./views/field-utils";
+import { publishedDateKeys } from "./seo-metadata";
+import { allowedPublicRoutes } from "./submission";
 import { detailPath } from "./route-matcher";
 import { SitemapPaths } from "../core-slots";
 import { isSitePath } from "../site-path";
@@ -21,8 +23,8 @@ import { isSitePath } from "../site-path";
 // 為何直查 `contents` 而不是走 CoreContentProvider.query():provider.query() 的
 // perPage 上限是 100(單一 content type 分頁用),sitemap 需要跨多個 content type 聚合，
 // 所以用 `type IN (...)` 的 keyset 掃描。sitemap 的每個 child page 直接讀同一份
-// snapshot，不會因為 crawler 請了第 N 個 child 就重做第 N 次 D1 掃描；RSS 的最近 50
-// 筆亦從這份已排序結果取。
+// snapshot，不會因為 crawler 請了第 N 個 child 就重做第 N 次 D1 掃描。RSS 的最近 50
+// 筆照發佈日期排(不是最後修改),另外查一次。
 
 const TTL_MS = 5 * 60 * 1000;
 /** sitemap 規格上限是 50,000 URLs / 50MB；10,000 留足 URL 與 XML 體積餘裕。 */
@@ -93,9 +95,13 @@ export interface SitemapPage {
 }
 
 export interface FeedItem {
+  id: string;
+  /** "<extId>.<typeName>" */
+  type: string;
   title: string;
   path: string;
-  pubDate: number; // epoch ms(publishAt ?? updatedAt)
+  /** epoch ms。發佈日期欄 → publishAt → 建立時間;改內容不會動它,讀者不會再收到一次。 */
+  pubDate: number;
 }
 
 export interface SeoSnapshot {
@@ -109,20 +115,20 @@ export interface SeoSnapshot {
   sitemapUrls: SitemapUrl[];
   sitemapPages: SitemapPage[];
   feedItems: FeedItem[];
+  /** 有詳情頁的型別("<extId>.<typeName>" → 宣告)。 */
+  detailTypes: ReadonlyMap<string, DeclarativeContentType>;
 }
 
 interface DetailRouteInfo {
   type: string; // "<extId>.<typeName>"
   base: string; // detail pattern with the trailing :slug segment dropped
-  titleField?: DeclarativeField;
+  contentType: DeclarativeContentType;
 }
 
 interface SitemapContentRow {
   id: string;
   type: string;
   slug: string | null;
-  data: string;
-  publishAt: number | null;
   updatedAt: number;
 }
 
@@ -162,7 +168,7 @@ async function buildRouteIndex(): Promise<{
       (manifest.contentTypes ?? []).map((ct) => [ct.name, ct] as const),
     );
 
-    for (const pr of manifest.publicRoutes ?? []) {
+    for (const pr of allowedPublicRoutes(manifest, manifest.publicRoutes ?? [])) {
       const { parts, hasParam } = splitPattern(pr.pattern);
       if (pr.view === "list") {
         if (!hasParam) listPaths.push(`/${parts.join("/")}`);
@@ -175,11 +181,58 @@ async function buildRouteIndex(): Promise<{
       detailRoutes.push({
         type: `${row.id}.${ct.name}`,
         base: `/${parts.join("/")}`,
-        titleField: pickTitleField(ct.fields, ct.slugField),
+        contentType: ct,
       });
     }
   }
   return { detailRoutes, listPaths };
+}
+
+/** 最新發佈的 FEED_MAX 筆。 */
+async function loadFeedItems(byType: ReadonlyMap<string, DetailRouteInfo>): Promise<FeedItem[]> {
+  if (byType.size === 0) return [];
+  // 每個型別的發佈日期欄不一樣,所以依 type 分支;不是數字的值(壞資料)當沒填。
+  const fallback = sql`coalesce(${contents.publishAt}, ${contents.createdAt})`;
+  const branches = [...byType.values()].flatMap(({ type, contentType }) => {
+    const keys = publishedDateKeys(contentType);
+    if (keys.length === 0) return [];
+    const stored = keys.map((key) => {
+      const path = `$.${key}`;
+      return sql`CASE WHEN json_type(${contents.data}, ${path}) IN ('integer', 'real') THEN json_extract(${contents.data}, ${path}) END`;
+    });
+    return [sql`WHEN ${type} THEN coalesce(${sql.join([...stored, fallback], sql`, `)})`];
+  });
+  const publishedAt = branches.length > 0
+    ? sql<number>`CASE ${contents.type} ${sql.join(branches, sql` `)} ELSE ${fallback} END`
+    : sql<number>`${fallback}`;
+  const rows = await db()
+    .select({ id: contents.id, type: contents.type, slug: contents.slug, data: contents.data, publishedAt: publishedAt.as("published_at") })
+    .from(contents)
+    .where(and(inArray(contents.type, [...byType.keys()]), eq(contents.status, "published")))
+    .orderBy(sql`published_at DESC`, asc(contents.id))
+    .limit(FEED_MAX);
+
+  const items = new Map<string, FeedItem>(); // 多語內容可共用網址,只留一筆
+  for (const row of rows) {
+    const info = byType.get(row.type);
+    if (!row.slug || !info) continue;
+    const path = detailPath(info.base, row.slug);
+    if (items.has(path)) continue;
+    const titleField = pickTitleField(info.contentType.fields, info.contentType.slugField);
+    const title = titleField ? displayValue(titleField, parseEntryData(row.data)[titleField.key]).trim() : "";
+    items.set(path, { id: row.id, type: row.type, title: title || row.slug, path, pubDate: row.publishedAt });
+  }
+  return [...items.values()];
+}
+
+/** 壞資料當空的:標題落回 slug。 */
+export function parseEntryData(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 async function computeSnapshot(): Promise<SeoSnapshot> {
@@ -198,7 +251,7 @@ async function computeSnapshot(): Promise<SeoSnapshot> {
   const types = [...byType.keys()];
 
   const sitemapUrls: SitemapUrl[] = [];
-  const feedItems: FeedItem[] = [];
+  const feedItems = rssEnabled ? await loadFeedItems(byType) : [];
   const sitemapPathSet = new Set<string>();
 
   // updated_at 相同在實務很常見，必須再以 id 打破平手；兩個欄位組成 cursor，才不會
@@ -223,8 +276,6 @@ async function computeSnapshot(): Promise<SeoSnapshot> {
           id: contents.id,
           type: contents.type,
           slug: contents.slug,
-          data: contents.data,
-          publishAt: contents.publishAt,
           updatedAt: contents.updatedAt,
         })
         .from(contents)
@@ -245,23 +296,6 @@ async function computeSnapshot(): Promise<SeoSnapshot> {
         if (!sitemapPathSet.has(path)) {
           sitemapPathSet.add(path);
           sitemapUrls.push({ path, lastModified: row.updatedAt });
-        }
-
-        if (feedItems.length < FEED_MAX) {
-          let data: Record<string, unknown> = {};
-          try {
-            const parsed = JSON.parse(row.data) as unknown;
-            if (parsed && typeof parsed === "object")
-              data = parsed as Record<string, unknown>;
-          } catch {
-            // 壞資料:title 落回 slug(下方 fallback)。
-          }
-          const title =
-            (info.titleField
-              ? displayValue(info.titleField, data[info.titleField.key])
-              : ""
-            ).trim() || row.slug;
-          feedItems.push({ title, path, pubDate: row.publishAt ?? row.updatedAt });
         }
       }
 
@@ -301,6 +335,7 @@ async function computeSnapshot(): Promise<SeoSnapshot> {
     sitemapUrls,
     sitemapPages,
     feedItems,
+    detailTypes: new Map(detailRoutes.map((r) => [r.type, r.contentType])),
   };
 }
 
