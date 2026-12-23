@@ -83,13 +83,15 @@ beforeAll(async () => {
     "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);",
     "CREATE TABLE IF NOT EXISTS declarative_extensions (id TEXT PRIMARY KEY, version TEXT NOT NULL, manifest TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, scripts_approval TEXT);",
     "CREATE TABLE IF NOT EXISTS content_revisions (id TEXT PRIMARY KEY, content_id TEXT NOT NULL, type TEXT NOT NULL, slug TEXT, status TEXT NOT NULL, publish_at INTEGER, data TEXT NOT NULL, actor_id TEXT, reason TEXT NOT NULL, created_at INTEGER NOT NULL);",
+    "CREATE UNIQUE INDEX IF NOT EXISTS contents_group_locale ON contents (translation_group, locale);",
+    "CREATE TABLE IF NOT EXISTS content_translations (content_id TEXT PRIMARY KEY NOT NULL REFERENCES contents(id) ON DELETE CASCADE, source_id TEXT NOT NULL, source_updated_at INTEGER NOT NULL, source_hashes TEXT NOT NULL, pending INTEGER DEFAULT 0 NOT NULL, updated_at INTEGER NOT NULL);",
   ]) await d1().exec(ddl);
 });
 
 let tools: Map<string, AgentTool>;
 
 beforeEach(async () => {
-  for (const table of ["contents", "content_fts", "settings", "declarative_extensions", "content_revisions"]) await d1().exec(`DELETE FROM ${table};`);
+  for (const table of ["content_translations", "contents", "content_fts", "settings", "declarative_extensions", "content_revisions"]) await d1().exec(`DELETE FROM ${table};`);
   media.clear();
   headCalls = 0;
   await d1()
@@ -415,5 +417,187 @@ describe("risk comes from the entry as it is now", () => {
 
   it("every write tool here declares one", () => {
     for (const tool of tools.values()) if (tool.kind === "write") expect(tool.risk, tool.name).toBeDefined();
+  });
+});
+
+describe("core.site.worklist", () => {
+  interface Work { items: { type: string; id: string; kind: string; field?: string; detail: string }[]; checked: number; nextCursor: string | null }
+  const work = (args: Record<string, unknown> = {}) => ok<Work>("core.site.worklist", args);
+  const recent = Date.now() - 1000;
+
+  it("lists what the saved content is missing, and never the messages people sent in", async () => {
+    await seed("bad", { title: "Bad", summary: "s", cover: "core/2026/10/plain.png", tags: ["gone"], body: doc({ type: "paragraph", content: [{ ...text("x"), marks: [{ type: "link", attrs: { href: "https://site.test/blog/nowhere" } }] }] }) }, { at: recent, status: "published" });
+    await seed("bare", { title: "Bare" }, { at: recent + 1 });
+    await seed("old", { title: "Old", summary: "s", cover: "core/2026/10/named.png" }, { at: 1000 });
+    await seed("m", { title: "private words", body: "[x](https://site.test/blog/nowhere)" }, { type: "blog.message", at: 1000 });
+    media.set("core/2026/10/plain.png", {});
+    media.set("core/2026/10/named.png", { alt: "ok" });
+    const res = await work();
+    expect(res.items.map((i) => [i.id, i.kind, i.field])).toEqual([
+      ["old", "stale_draft", undefined],
+      ["bad", "broken_link", "body"],
+      ["bad", "missing_alt", "cover"],
+      ["bad", "deleted_relation", "tags"],
+      ["bare", "empty_field", "summary"],
+      ["bare", "empty_field", "cover"],
+    ]);
+    expect(res.nextCursor).toBeNull();
+    expect(JSON.stringify(res)).not.toContain("private words");
+    expect((await work({ kinds: ["broken_link"], status: "draft" })).items).toEqual([]);
+    expect(await invokeAgentTool(tools.get("core.site.worklist")!, ctx, { type: "blog.message" })).toMatchObject({ ok: false, error: expect.stringContaining("messages") });
+  });
+
+  it("walks a big site a bounded piece at a time and reaches everything once", async () => {
+    for (let i = 0; i < 95; i++) await seed(`p${i}`, { title: `P${i}`, summary: i % 10 ? "s" : "", cover: `core/2026/10/c${i}.png` }, { at: recent - (i % 7) });
+    for (let i = 0; i < 95; i++) media.set(`core/2026/10/c${i}.png`, i % 9 ? { alt: "ok" } : {});
+    await seed("t", { title: "tag" }, { type: "blog.tag", at: recent });
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let calls = 0;
+    do {
+      headCalls = 0;
+      const res: Work = await work({ limit: 4, ...(cursor ? { cursor } : {}) });
+      expect(headCalls).toBeLessThanOrEqual(25);
+      seen.push(...res.items.map((i) => `${i.id} ${i.kind}`));
+      cursor = res.nextCursor;
+    } while (cursor && ++calls < 60);
+    expect(cursor).toBeNull();
+    const expected = Array.from({ length: 95 }, (_, i) => [...(i % 10 ? [] : [`p${i} empty_field`]), ...(i % 9 ? [] : [`p${i} missing_alt`])]).flat();
+    expect([...seen].sort()).toEqual(expected.sort());
+  });
+});
+
+describe("core.translation", () => {
+  type Saved = { id: string; slug: string; status: string; created: boolean; upToDate: boolean; remaining?: { fields: string[]; blocks: Record<string, number[]> }; alsoUpdated?: string[] };
+  type Started = { translation: { id: string } | null; upToDate: boolean; more: boolean; fields: { field: string; source: unknown; current?: unknown }[]; blocks: Record<string, { index: number; source: string; current?: string }[]>; replaceWhole?: string[] };
+  type Pairs = { items: { id: string; changed?: string[] }[]; nextCursor: string | null };
+  const to = "zh-Hant";
+  const para = (t: string) => ({ type: "paragraph", content: [text(t)] });
+  const ref = { type: "blog.post", id: "a", to };
+  const start = () => ok<Started>("core.translation.start", ref);
+  const save = (args: Record<string, unknown>) => ok<Saved>("core.translation.save", { ...ref, ...args });
+  const outdated = async () => (await ok<Pairs>("core.translation.list", { to, state: "outdated" })).items;
+  const bodyOf = async (id: string) => ((await provider.get("blog.post", id))!.data.body as { content: unknown[] }).content;
+  const edit = (data: Record<string, unknown>) => new Promise((r) => setTimeout(r, 2)).then(() => provider.update("blog.post", "a", data));
+
+  beforeEach(async () => {
+    await seed("t-en", { title: "Tag" }, { type: "blog.tag", group: "tg" });
+    await seed("t-zh", { title: "標籤" }, { type: "blog.tag", group: "tg", locale: to });
+    await seed("a", { title: "Hello", summary: "Short", views: 3, tags: ["t-en"], body: doc(para("One"), { type: "horizontalRule" }, para("Two")) }, { status: "published" });
+    await ok("content.blog_post.get", { id: "a" });
+    await provider.ensureType({ type: "blog.post", ...(await postType()) });
+  });
+  const postType = async () => {
+    const { toTypeDef } = await import("../src/ext/dx/runtime");
+    const { findAgentType } = await import("../src/ext/dx/agent-types");
+    return toTypeDef("blog", (await findAgentType("blog.post"))!.ct);
+  };
+
+  it("creates a linked draft, copies what isn't text, and says what is left", async () => {
+    expect((await ok<Pairs>("core.translation.list", { to, state: "missing" })).items.map((i) => i.id)).toEqual(["a"]);
+    const first = await start();
+    expect(first).toMatchObject({ translation: null, upToDate: false, more: false, blocks: { body: [{ index: 0, source: "One" }, { index: 2, source: "Two" }] } });
+    expect(first.fields.map((f) => f.field)).toEqual(["title", "summary"]);
+
+    const saved = await save({ data: { title: "你好" }, blocks: { body: [{ index: 0, markdown: "一" }] } });
+    expect(saved).toMatchObject({ created: true, status: "draft", slug: "你好", upToDate: false, remaining: { fields: ["summary"], blocks: { body: [2] } } });
+    const entry = (await provider.get("blog.post", saved.id))!;
+    expect(entry).toMatchObject({ locale: to, translationGroup: "a", status: "draft", data: { title: "你好", summary: "Short", views: 3, tags: ["t-zh"] } });
+    expect(await bodyOf(saved.id)).toEqual([para("一"), { type: "horizontalRule" }, para("Two")]);
+    expect((await ok<Pairs>("core.translation.list", { to, state: "missing" })).items).toEqual([]);
+    expect(await outdated()).toMatchObject([{ id: "a", changed: ["summary", "body"] }]);
+
+    expect(await start()).toMatchObject({ fields: [{ field: "summary", source: "Short" }], blocks: { body: [{ index: 2, source: "Two" }] } });
+    expect(await save({ data: { summary: "短" }, blocks: { body: [{ index: 2, markdown: "二" }] } })).toMatchObject({ created: false, upToDate: true, id: saved.id });
+    expect(await bodyOf(saved.id)).toEqual([para("一"), { type: "horizontalRule" }, para("二")]);
+    expect(await outdated()).toEqual([]);
+    expect(await start()).toMatchObject({ upToDate: true, fields: [], blocks: {} });
+    // 原文沒有被碰過。
+    expect((await provider.get("blog.post", "a"))).toMatchObject({ status: "published", data: { title: "Hello", tags: ["t-en"] } });
+  });
+
+  it("asks only for the paragraphs whose original changed, and keeps the rest", async () => {
+    const { id } = await save({ data: { title: "你好", summary: "短" }, blocks: { body: [{ index: 0, markdown: "一" }, { index: 2, markdown: "二" }] } });
+    // 沒改字的儲存不算過期。
+    await edit({ title: "Hello" });
+    expect(await outdated()).toEqual([]);
+    await edit({ views: 9, body: doc(para("Zero"), para("One"), { type: "horizontalRule" }, para("Two!")) });
+    expect(await outdated()).toMatchObject([{ id: "a", changed: ["body"] }]);
+    expect((await start()).blocks).toEqual({ body: [{ index: 0, source: "Zero" }, { index: 3, source: "Two!", current: "二" }] });
+    const saved = await save({ blocks: { body: [{ index: 0, markdown: "零" }, { index: 3, markdown: "二!" }] } });
+    expect(saved).toMatchObject({ upToDate: true, alsoUpdated: ["views"] });
+    expect(await bodyOf(id)).toEqual([para("零"), para("一"), { type: "horizontalRule" }, para("二!")]);
+    expect((await provider.get("blog.post", id))!.data.views).toBe(9);
+  });
+
+  it("never overwrites paragraphs a person rearranged", async () => {
+    const { id } = await save({ data: { title: "你好", summary: "短", body: "一\n\n---\n\n二" } });
+    await provider.update("blog.post", id, { body: doc(para("一與二")) });
+    expect(await outdated()).toEqual([]);
+    await edit({ body: doc(para("One"), { type: "horizontalRule" }, para("Two!")) });
+    expect(await start()).toMatchObject({ replaceWhole: ["body"], blocks: { body: [{ index: 2, source: "Two!" }] } });
+    const res = await invokeAgentTool(tools.get("core.translation.save")!, ctx, { ...ref, blocks: { body: [{ index: 2, markdown: "二!" }] } });
+    expect(res).toMatchObject({ ok: false, error: expect.stringContaining("all 3 blocks") });
+    // 只存別的欄位時內文不動,而且仍然列為過期。
+    await save({ data: { summary: "更短" } });
+    expect(await bodyOf(id)).toEqual([para("一與二")]);
+    expect(await outdated()).toMatchObject([{ changed: ["body"] }]);
+    await save({ data: { body: "一\n\n---\n\n二!" } });
+    expect(await outdated()).toEqual([]);
+  });
+
+  it("does not touch a published translation; markOnly records that it was brought up to date", async () => {
+    const { id } = await save({ data: { title: "你好", summary: "短", body: "一\n\n---\n\n二" } });
+    await provider.update("blog.post", id, { status: "published" });
+    await edit({ summary: "Shorter" });
+    const tool = tools.get("core.translation.save")!;
+    expect(await tool.check!(ctx, { ...ref, data: { summary: "更短" } })).toContain("markOnly");
+    expect(await invokeAgentTool(tool, ctx, { ...ref, data: { summary: "更短" } })).toMatchObject({ ok: false });
+    expect((await provider.get("blog.post", id))!.data.summary).toBe("短");
+    await save({ markOnly: true });
+    expect(await outdated()).toEqual([]);
+    expect((await provider.get("blog.post", id))!.data.summary).toBe("短");
+  });
+
+  it("keeps the slug apart from the original's, and knows a scheduled draft goes live", async () => {
+    const saved = await save({ data: { title: "A" } });
+    expect(saved.slug).toBe("a-zh");
+    const { risk, check } = tools.get("core.translation.save")!;
+    const args = { ...ref, data: { title: "嗨" } };
+    const riskOf = risk as (c: AgentToolCtx, a: unknown) => Promise<string>;
+    expect(await riskOf(ctx, args)).toBe("draft");
+    await provider.update("blog.post", saved.id, { publishAt: Date.now() + 1e6 });
+    expect(await riskOf(ctx, args)).toBe("live");
+    expect(await check!(ctx, { ...ref, id: saved.id, to: "en", data: { title: "x" } })).toContain("itself the translation");
+    expect(await check!(ctx, { ...ref, to: "en", data: { title: "x" } })).toContain("already in en");
+    expect(await check!(ctx, { ...ref, blocks: { body: [{ index: 0, markdown: "a\n\nb" }] } })).toContain("exactly one block");
+    expect(await check!(ctx, { ...ref, type: "blog.message", data: { title: "x" } })).toContain("sent in");
+    expect(await check!(ctx, args)).toBeNull();
+  });
+
+  it("the worklist shows an outdated translation, and a missing one only when asked", async () => {
+    const kinds = async (args = {}) => (await ok<{ items: { id: string; kind: string }[] }>("core.site.worklist", args)).items.filter((i) => i.kind.includes("translation"));
+    expect(await kinds()).toEqual([]);
+    expect(await kinds({ kinds: ["missing_translation"] })).toMatchObject([{ id: "a", kind: "missing_translation" }]);
+    await save({ data: { title: "你好" } });
+    expect(await kinds()).toMatchObject([{ id: "a", kind: "outdated_translation" }]);
+  });
+
+  it("hands out a long text in pieces that add up", async () => {
+    await provider.update("blog.post", "a", { body: doc(...Array.from({ length: 50 }, (_, i) => para(`Paragraph ${i} ${"x".repeat(200)}`))) });
+    let calls = 0;
+    for (let more = true; more && calls < 20; calls++) {
+      const part = await start();
+      expect(JSON.stringify(part).length).toBeLessThan(4_000);
+      more = part.more;
+      await save({
+        ...(part.fields.length > 0 ? { data: Object.fromEntries(part.fields.map((f) => [f.field, `譯 ${f.field}`])) } : {}),
+        ...(part.blocks.body ? { blocks: { body: part.blocks.body.map((b) => ({ index: b.index, markdown: `譯 ${b.index}` })) } } : {}),
+      });
+    }
+    expect(calls).toBeGreaterThan(2);
+    const { translation, upToDate } = await start();
+    expect(upToDate).toBe(true);
+    expect(await bodyOf(translation!.id)).toEqual(Array.from({ length: 50 }, (_, i) => para(`譯 ${i}`)));
   });
 });

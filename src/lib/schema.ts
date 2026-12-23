@@ -262,6 +262,20 @@ export const declarativeExtensions = sqliteTable("declarative_extensions", {
   scriptsApproval: text("scripts_approval"),
 });
 
+// migrations/0030:譯本跟著哪一份原文、翻的時候原文每一段的雜湊。用來回答「原文改了之後,譯本哪幾段
+// 過期了」。讀寫都在 src/ext/dx/translation.ts;手動建立的譯本沒有列。
+export const contentTranslations = sqliteTable("content_translations", {
+  contentId: text("content_id")
+    .primaryKey()
+    .references(() => contents.id, { onDelete: "cascade" }),
+  sourceId: text("source_id").notNull(),
+  sourceUpdatedAt: integer("source_updated_at").notNull(),
+  sourceHashes: text("source_hashes").notNull(), // JSON
+  /** 1 = 還有沒翻的欄位或段落。 */
+  pending: integer("pending").notNull().default(0),
+  updatedAt: integer("updated_at").notNull(),
+});
+
 // migrations/0027:宣告式插件被更新換掉之前的那一份(一個插件一列),後台「回到上一版」用。
 // 寫入與讀取都在 api/registry/install/route.ts;移除插件時一起刪。
 export const declarativePrevious = sqliteTable("declarative_previous", {

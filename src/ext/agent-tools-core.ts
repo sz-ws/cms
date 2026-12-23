@@ -24,6 +24,7 @@ import { mediaAgentTools } from "./agent-tools-media";
 import { READ_NOTE, readEntry } from "./dx/agent-entry";
 import { findAgentType } from "./dx/agent-types";
 import { blockRangeSchema } from "./dx/agent-tools";
+import { siteAgentTools } from "./dx/agent-tools-site";
 import { updateManyTool } from "./dx/agent-write";
 import type { ContentProvider } from "./capabilities";
 import type { ExtRuntime } from "./loader";
@@ -380,6 +381,7 @@ export function coreAgentTools(): AgentTool[] {
     }),
 
     updateManyTool(),
+    ...siteAgentTools(),
 
     defineAgentTool({
       name: "core.settings.get",

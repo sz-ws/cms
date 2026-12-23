@@ -157,7 +157,8 @@ export async function readEntries(typeKey: string, ids: readonly string[]): Prom
   return new Map(rows.map((row) => [row.id, entryFromRow(row)]));
 }
 
-async function editableType(typeKey: string): Promise<AgentContentType> {
+/** 工具可以改的型別;不是的話丟一句說得清楚的錯。 */
+export async function editableType(typeKey: string): Promise<AgentContentType> {
   const type = await findAgentType(typeKey);
   if (!type) throw new Error(`unknown content type "${typeKey}". Type keys look like "blog.post"; core.extensions.list shows them.`);
   if (type.isSubmission) throw new Error(`"${typeKey}" holds messages people sent in; they can't be changed`);
