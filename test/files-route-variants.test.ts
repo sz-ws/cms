@@ -10,7 +10,17 @@ const storageState = vi.hoisted(() => ({
   object: null as unknown,
 }));
 vi.mock("@/lib/storage", () => ({
-  getFile: async () => storageState.object,
+  getFile: async (_key: string, range?: { offset?: number; length?: number; suffix?: number }) => {
+    if (!range) return storageState.object;
+    const obj = storageState.object as { size: number; arrayBuffer(): Promise<ArrayBuffer> } | null;
+    if (!obj) return null;
+    // R2 的行為:起點超過檔尾就丟錯,size 一律是整份的大小。
+    if ((range.offset ?? 0) >= obj.size) throw new Error("get: The requested range is not satisfiable (10039)");
+    const bytes = await obj.arrayBuffer();
+    const start = range.suffix === undefined ? range.offset! : Math.max(0, obj.size - range.suffix);
+    const end = range.length === undefined ? obj.size : start + range.length;
+    return Object.create(obj, { body: { value: new Response(bytes.slice(start, end)).body } });
+  },
 }));
 
 const cfState = vi.hoisted(() => ({
@@ -31,6 +41,7 @@ function r2Object(contentType: string, bytes: ArrayBuffer = ORIGINAL) {
   return {
     httpMetadata: { contentType },
     httpEtag: '"src-etag"',
+    size: bytes.byteLength,
     get body() {
       return new Response(bytes.slice(0)).body;
     },
@@ -38,9 +49,9 @@ function r2Object(contentType: string, bytes: ArrayBuffer = ORIGINAL) {
   };
 }
 
-function call(key: string, query = ""): Promise<Response> {
+function call(key: string, query = "", headers: Record<string, string> = {}): Promise<Response> {
   const url = `https://cms.test/api/files/${key}${query}`;
-  return GET(new Request(url), { params: Promise.resolve({ key: key.split("/") }) });
+  return GET(new Request(url, { headers }), { params: Promise.resolve({ key: key.split("/") }) });
 }
 
 /** 會成功的 IMAGES binding 替身,記下收到的 transform / output 參數。 */
@@ -227,5 +238,75 @@ describe("non-transformable sources are passed through", () => {
     expect(res.headers.get("Content-Type")).toBe("application/octet-stream");
     expect(res.headers.get("Content-Disposition")).toBe("attachment");
     expect(res.headers.get("X-Image-Transform")).toBe("none");
+  });
+});
+
+// ORIGINAL 是 14 個 byte:"ORIGINAL-BYTES"。
+describe("range requests (video on an iPhone)", () => {
+  beforeEach(() => {
+    storageState.object = r2Object("video/mp4");
+  });
+
+  it.each([
+    ["bytes=0-1", "OR", "bytes 0-1/14"],
+    ["bytes=9-", "BYTES", "bytes 9-13/14"],
+    ["bytes=-5", "BYTES", "bytes 9-13/14"],
+    ["bytes=9-999", "BYTES", "bytes 9-13/14"],
+  ])("%s sends that part only", async (range, body, contentRange) => {
+    const res = await call(KEY, "", { range });
+    expect(res.status).toBe(206);
+    expect(res.headers.get("Content-Range")).toBe(contentRange);
+    expect(res.headers.get("Content-Length")).toBe(String(body.length));
+    expect(res.headers.get("Content-Type")).toBe("video/mp4");
+    expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(res.headers.get("Content-Security-Policy")).toBe("sandbox");
+    expect(await res.text()).toBe(body);
+  });
+
+  it("past the end is a 416; a missing file is still a 404", async () => {
+    const res = await call(KEY, "", { range: "bytes=14-" });
+    expect(res.status).toBe(416);
+    expect(res.headers.get("Content-Range")).toBe("bytes */14");
+    storageState.object = null;
+    expect((await call(KEY, "", { range: "bytes=0-1" })).status).toBe(404);
+  });
+
+  it("sends the whole file when the range is unreadable, is several ranges, or belongs to another version", async () => {
+    for (const range of ["bytes=5-2", "bytes=a-b", "bytes=-", "items=0-1", "bytes=0-1,3-4"]) {
+      const res = await call(KEY, "", { range });
+      expect(res.status, range).toBe(200);
+      expect(res.headers.get("Accept-Ranges")).toBe("bytes");
+      expect(await res.text()).toBe("ORIGINAL-BYTES");
+    }
+    expect((await call(KEY, "", { range: "bytes=0-1", "if-range": '"older"' })).status).toBe(200);
+    expect((await call(KEY, "", { range: "bytes=0-1", "if-range": '"src-etag"' })).status).toBe(206);
+  });
+
+  it("a file that is not on the list keeps downloading as an attachment", async () => {
+    storageState.object = r2Object("text/html");
+    const res = await call(KEY, "", { range: "bytes=0-1" });
+    expect(res.headers.get("Content-Type")).toBe("application/octet-stream");
+    expect(res.headers.get("Content-Disposition")).toBe("attachment");
+  });
+});
+
+describe("a copy the browser already has", () => {
+  it("is confirmed with a 304 and no body", async () => {
+    for (const tag of ['"src-etag"', 'W/"src-etag"', '"x", "src-etag"', "*"]) {
+      const res = await call(KEY, "", { "if-none-match": tag });
+      expect(res.status, tag).toBe(304);
+      expect(await res.text()).toBe("");
+    }
+    expect((await call(KEY, "", { "if-none-match": '"other"' })).status).toBe(200);
+  });
+
+  it("a resized image is not converted again", async () => {
+    const images = workingImages();
+    cfState.images = images.binding;
+    const etag = (await call(KEY, "?w=320")).headers.get("ETag")!;
+    images.calls.transform.length = 0;
+    expect((await call(KEY, "?w=320", { "if-none-match": etag })).status).toBe(304);
+    expect(images.calls.transform).toEqual([]);
+    expect((await call(KEY, "?w=640", { "if-none-match": etag })).status).toBe(200);
   });
 });

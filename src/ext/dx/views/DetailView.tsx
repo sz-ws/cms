@@ -1,8 +1,8 @@
 import { notFound, redirect } from "next/navigation";
 import { draftMode } from "next/headers";
 import Link from "next/link";
-import { eq } from "drizzle-orm";
-import { getContentProvider, toTypeDef } from "../runtime";
+import { toTypeDef } from "../runtime";
+import { publicEntryBySlug } from "../public-entry";
 import type { DeclarativeContentType, DeclarativeField } from "../manifest";
 import { displayValue, fieldLabel } from "./field-utils";
 import { renderRichtext } from "./richtext-render";
@@ -11,12 +11,12 @@ import { getLocale } from "@/lib/i18n/server";
 import { getSiteTimeZone } from "@/lib/datetime-server";
 import { resolveRelations, type ResolvedRelation } from "../relation-resolve";
 import { isMediaKey } from "../media-key";
-import { collectMediaKeys, collectUnnamedImageKeys, loadMediaDims } from "./media-dims";
-import { MediaImage } from "@/components/ui/media-image";
+import { collectMediaKeys, loadMediaDims } from "./media-dims";
+import { LEAD_IMAGE, MediaImage } from "@/components/ui/media-image";
 import { currentAddress } from "@/lib/forwarding-address";
+import { siteOrigins } from "@/lib/site-origins";
 import { detailPath } from "../route-matcher";
-import { db } from "@/lib/db";
-import { users } from "@/lib/schema";
+import { publicAuthorName } from "../public-author";
 
 const STRUCTURAL_TYPES = new Set<DeclarativeField["type"]>([
   "group",
@@ -55,6 +55,20 @@ export async function forwardOrNotFound(
   notFound();
 }
 
+/**
+ * 主圖是哪一欄:第一個有圖的 media / gallery 欄,而且排在內文前面(排在後面的不在第一個畫面裡,
+ * 先載它只會拖慢別的)。沒有就是 null。
+ */
+function leadImageField(fields: readonly DeclarativeField[], data: Record<string, unknown>): string | null {
+  for (const f of fields) {
+    const value = data[f.key];
+    if (f.type === "media" && isMediaKey(String(value))) return f.key;
+    if (f.type === "gallery" && Array.isArray(value) && value.some((key) => isMediaKey(String(key)))) return f.key;
+    if (f.type === "richtext" && renderRichtext(value) !== null) return null;
+  }
+  return null;
+}
+
 /** 從 data 值取出 relation/relations 的 id 陣列(單一 → [id],多 → ids)。 */
 function relationIds(field: DeclarativeField, value: unknown): string[] {
   if (field.type === "relation") {
@@ -82,7 +96,7 @@ export async function DetailView({
   // 草稿也照樣顯示。存起來的那一次渲染裡 draftMode() 一律是關的(Next 在靜態渲染裡給的是空的
   // draft mode,不算讀請求),所以不會把草稿存給訪客。
   const preview = (await draftMode()).isEnabled;
-  const entry = await (await getContentProvider()).getBySlug(def.type, slug);
+  const entry = await publicEntryBySlug(def.type, slug);
   if (!entry || (!preview && entry.status !== "published")) {
     return forwardOrNotFound(def.type, slug, detailBase);
   }
@@ -107,29 +121,16 @@ export async function DetailView({
     }),
   );
 
-  // 圖片原生尺寸與替代文字:一次收齊本頁所有 media key(頂層 + 巢狀),平行問 R2 metadata,
+  // 圖片原生尺寸與替代文字:一次收齊本頁所有 media key(頂層、巢狀、內文裡的圖),平行問 R2 metadata,
   // 讓 <img> 寫得出 width/height(免 CLS)與媒體庫的 alt。查不到的 key 就只是少了那些屬性。
-  const mediaDims = await loadMediaDims([
-    ...new Set([
-      ...collectMediaKeys(contentType.fields, entry.data),
-      ...collectUnnamedImageKeys(contentType.fields, entry.data),
-    ]),
+  const [mediaDims, origins] = await Promise.all([
+    loadMediaDims(collectMediaKeys(contentType.fields, entry.data)),
+    siteOrigins(),
   ]);
+  const leadKey = leadImageField(contentType.fields, entry.data);
 
-  // 公開頁清理:`author` 欄存的是內部 user id(如 "Ccjf9UDqD8OXASUmvP_0H"),對
-  // 訪客毫無意義且外洩內部識別碼。查 users 表換成可讀名字;查無該 user 時整欄
-  // 不渲染(寧可不顯示也不洩內部 ID)。單次直查(公開頁已走 tagged content cache,
-  // 這一小查詢可接受;不引入新的 cache 機制)。
-  const authorRaw = entry.data["author"];
-  let authorName: string | null = null;
-  if (typeof authorRaw === "string" && authorRaw.length > 0) {
-    const rows = await db()
-      .select({ name: users.name })
-      .from(users)
-      .where(eq(users.id, authorRaw))
-      .limit(1);
-    authorName = rows[0]?.name ?? null;
-  }
+  // author 只顯示解析出的使用者名稱,查不到就整欄不渲染(理由見 publicAuthorName)。
+  const authorName = await publicAuthorName(entry.data["author"]);
 
   return (
     <main className="mx-auto flex max-w-2xl flex-col gap-6 px-6 py-12">
@@ -173,7 +174,7 @@ export async function DetailView({
                   // C.5b §3: safe React-element render of Tiptap JSON (no
                   // dangerouslySetInnerHTML). prose spacing via child styles.
                   <div className="richtext-content flex flex-col gap-3 [&_a]:text-indigo-600 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-gray-200 [&_blockquote]:pl-4 [&_blockquote]:text-gray-600 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:text-lg [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6">
-                    {renderRichtext(value, mediaDims)}
+                    {renderRichtext(value, { dims: mediaDims, origins })}
                   </div>
                 ) : f.type === "media" ? (
                   // Phase E §2: render-time allowlist guard mirroring
@@ -191,6 +192,7 @@ export async function DetailView({
                       width={mediaDims.get(String(value))?.width}
                       height={mediaDims.get(String(value))?.height}
                       className="max-w-full rounded"
+                      {...(f.key === leadKey ? LEAD_IMAGE : {})}
                     />
                   ) : null
                 ) : f.type === "gallery" ? (
@@ -208,6 +210,7 @@ export async function DetailView({
                           width={mediaDims.get(key)?.width}
                           height={mediaDims.get(key)?.height}
                           className="max-w-full rounded"
+                          {...(f.key === leadKey && index === 0 ? LEAD_IMAGE : {})}
                         />
                       ))}
                   </span>
@@ -234,7 +237,7 @@ export async function DetailView({
                   </span>
                 ) : STRUCTURAL_TYPES.has(f.type) ? (
                   // Tier 2 v1.2: group/repeater/blocks → readable nested render.
-                  renderStructural(f, value, locale, mediaDims)
+                  renderStructural(f, value, locale, mediaDims, origins)
                 ) : (
                   displayValue(f, value, timeZone)
                 )}

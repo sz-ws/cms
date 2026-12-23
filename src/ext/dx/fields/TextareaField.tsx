@@ -1,7 +1,7 @@
 "use client";
 
 import { Textarea } from "@/components/ui/textarea";
-import type { FieldComponentProps } from "./types";
+import { fieldAria, type FieldComponentProps } from "./types";
 
 // textarea field:styled base atom(shadcn Textarea)。目前也是 richtext 的 v1
 // fallback(見 RichtextField.tsx 的 TODO)。
@@ -20,7 +20,7 @@ export function TextareaField({
       value={value ?? ""}
       rows={rows}
       disabled={disabled}
-      aria-invalid={Boolean(error)}
+      {...fieldAria(field, error)}
       onChange={(e) => onChange(e.target.value)}
     />
   );

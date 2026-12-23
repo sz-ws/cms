@@ -14,6 +14,7 @@ import { FIELD_COMPONENTS } from "../fields";
 import { getFieldComponent } from "../fields";
 import type { ErasedFieldComponentProps } from "../fields";
 import { SlugField } from "../fields/SlugField";
+import { fieldErrorId, type InputKind } from "../fields/types";
 import { toFieldValue, buildFieldValue, buildUpdateValues } from "../fields/field-values";
 import { sameFieldValues } from "./form-dirty";
 import { PublishScheduleControl } from "./PublishScheduleControl";
@@ -150,6 +151,22 @@ function publicRenderableFields(fields: DeclarativeField[]): DeclarativeField[] 
   );
 }
 
+// 公開表單的手機鍵盤與自動填入,照欄位 key 的最後一個字猜(email、contactPhone、company_website)。
+// 猜錯只是鍵盤不同:表單是 noValidate,值照樣送得出去。
+const INPUT_KIND: Record<string, InputKind> = {
+  email: "email",
+  phone: "tel",
+  tel: "tel",
+  mobile: "tel",
+  website: "url",
+};
+
+export function inputKindOf(field: DeclarativeField): InputKind | undefined {
+  if (field.type !== "text" || field.multiline) return undefined;
+  const words = field.key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().split(/[_-]/);
+  return INPUT_KIND[words.at(-1)!] ?? (field.key === "name" ? "name" : undefined);
+}
+
 // ---- stepped public forms (1.7.0) ----
 // Mirrors InstallPromptsDialog's chunkPrompts/stepComplete approach (see
 // src/app/(admin)/admin/extensions/InstallPromptsDialog.tsx): ≥4 fields → chunks
@@ -258,8 +275,10 @@ function FormViewInner(props: FormViewProps) {
   // 1.7.0: stepped public forms. Declared unconditionally (admin mode / non-stepped
   // public forms just never advance past step 0) so hook order stays stable.
   const [stepIndex, setStepIndex] = useState(0);
-  const publicFormRef = useRef<HTMLFormElement | null>(null);
   const firstErrorRef = useRef<HTMLDivElement | null>(null);
+  const successRef = useRef<HTMLHeadingElement | null>(null);
+  const stepRef = useRef<HTMLParagraphElement | null>(null);
+  const [movedStep, setMovedStep] = useState(0); // 使用者換過幾次步驟;0 = 還沒動,不搶焦點
   const readyRef = useRef(false);
 
   useEffect(() => {
@@ -482,6 +501,12 @@ function FormViewInner(props: FormViewProps) {
     setFieldErrors({});
     if (hasUnreadableNumber()) return;
     if (!isPublic) return editing.submit();
+    // 公開表單:沒填的一次全部標出來(server 一次只回報一個欄位)。
+    const missing = missingFields(fields);
+    if (Object.keys(missing).length > 0) {
+      showFieldErrors(missing);
+      return;
+    }
     setPending(true);
     try {
       const res = await fetch(`/api/ext/${props.extId}/${props.typeName}`, {
@@ -499,19 +524,9 @@ function FormViewInner(props: FormViewProps) {
         fields?: Record<string, string>;
       } | null;
       if (body?.error === "validation") {
-        const errorFields = body.fields ?? {};
-        setFieldErrors(errorFields);
-        if (isMultiStep) {
-          // The errored field may live on an earlier, currently-hidden step —
-          // jump there so its ref/inline message are actually visible (otherwise
-          // firstErrorRef has nothing mounted to scroll to).
-          const erroredKey = fields.find((f) => errorFields[f.key])?.key;
-          const stepIdx = erroredKey
-            ? fieldSteps.findIndex((step) => step.some((f) => f.key === erroredKey))
-            : -1;
-          if (stepIdx >= 0) goToStep(stepIdx);
-        }
-        setError(m["extForm.error.fixHighlighted"]);
+        showFieldErrors(
+          Object.fromEntries(Object.entries(body.fields ?? {}).map(([key, code]) => [key, fieldErrorText(code)])),
+        );
       } else if (res.status === 403) {
         setError(m["extForm.error.crossOrigin"]);
       } else if (res.status === 429) {
@@ -533,13 +548,47 @@ function FormViewInner(props: FormViewProps) {
   useEffect(() => {
     if (Object.keys(fieldErrors).length === 0) return;
     firstErrorRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
-    const input = firstErrorRef.current?.querySelector<HTMLElement>(
-      "input, textarea, select, [contenteditable], button",
-    );
+    // 先找標成錯的那個控制項:數字欄位的第一個 button 是「減一」,不是欄位本身。
+    const input =
+      firstErrorRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
+      firstErrorRef.current?.querySelector<HTMLElement>(
+        "input, textarea, select, [contenteditable], button",
+      );
     input?.focus();
   }, [fieldErrors]);
 
+  // 送出成功整張表單換成感謝畫面、換步驟時按鈕也可能換掉:焦點不接手就會掉回 <body>,報讀軟體什麼都不唸。
+  useEffect(() => {
+    if (submitState === "success") successRef.current?.focus();
+  }, [submitState]);
+  useEffect(() => {
+    if (movedStep > 0) stepRef.current?.focus();
+  }, [movedStep]);
+
   const firstErrorKey = fields.find((f) => fieldErrors[f.key])?.key;
+
+  /** server 回的是代碼(content-provider.ts 的 fail());訪客不該看到英文代碼,後台保留細節。 */
+  function fieldErrorText(code: string): string {
+    if (code === "required") return m["extForm.public.requiredField"];
+    return isPublic ? m["extForm.error.invalidValue"] : code;
+  }
+
+  function missingFields(list: DeclarativeField[]): Record<string, string> {
+    return Object.fromEntries(
+      list
+        .filter((f) => f.required && !isFieldFilled(f, values))
+        .map((f) => [f.key, m["extForm.public.requiredField"]]),
+    );
+  }
+
+  /** 標出這些欄位;有錯的欄位在前面(沒畫出來)的步驟就先跳回去,焦點才有地方去。 */
+  function showFieldErrors(errors: Record<string, string>) {
+    setFieldErrors(errors);
+    setError(m["extForm.error.fixHighlighted"]);
+    if (!isMultiStep) return;
+    const step = fieldSteps.findIndex((group) => group.some((f) => errors[f.key]));
+    if (step >= 0) goToStep(step);
+  }
 
   // 1.7.0: stepped public forms (publicRoute `stepped`, see interpret.tsx). <4
   // fields or not stepped → chunkFields returns a single chunk, so isMultiStep
@@ -557,19 +606,11 @@ function FormViewInner(props: FormViewProps) {
   /** Advance a step only once its required fields are filled (UX pre-check —
    * server still re-validates on final submit). Blocks "next" otherwise. */
   function handleNextStep() {
-    const missing = currentStepFields.filter(
-      (f) => f.required && !isFieldFilled(f, values),
-    );
-    if (missing.length > 0) {
-      setFieldErrors((prev) => {
-        const next = { ...prev };
-        for (const f of missing)
-          next[f.key] = m["extForm.public.requiredField"];
-        return next;
-      });
-      return;
-    }
+    const missing = missingFields(currentStepFields);
+    setFieldErrors(missing);
+    if (Object.keys(missing).length > 0) return;
     goToStep(stepIndex + 1);
+    setMovedStep((n) => n + 1);
   }
 
   if (isPublic && submitState === "success") {
@@ -579,10 +620,15 @@ function FormViewInner(props: FormViewProps) {
           className={`rounded-[20px] admin:rounded-[calc(20px*var(--admin-radius-scale,1))] bg-white/55 admin:bg-surface/55 p-1.5 backdrop-blur-md ${PUBLIC_SHELL_SHADOW}`}
         >
           <div className={`rounded-[14px] admin:rounded-[calc(14px*var(--admin-radius-scale,1))] bg-white admin:bg-surface px-6 py-6 ${PUBLIC_CARD_SHADOW}`}>
-            <h1 className="text-[17px] font-semibold tracking-[-0.01em] text-black/90 admin:text-ink/90">
+            <h1
+              ref={successRef}
+              tabIndex={-1}
+              aria-describedby={`${props.typeName}-sent`}
+              className="text-[17px] font-semibold tracking-[-0.01em] text-black/90 admin:text-ink/90 outline-none"
+            >
               {props.title}
             </h1>
-            <p className="mt-2 text-[14px] leading-relaxed text-black/70 admin:text-ink/70">
+            <p id={`${props.typeName}-sent`} className="mt-2 text-[14px] leading-relaxed text-black/70 admin:text-ink/70">
               {props.successMessage ?? m["extForm.public.successDefault"]}
             </p>
           </div>
@@ -602,7 +648,7 @@ function FormViewInner(props: FormViewProps) {
               <h1 className="text-[17px] font-semibold tracking-[-0.01em] text-black/90 admin:text-ink/90">
                 {props.title}
               </h1>
-              <p className="mt-0.5 text-[13px] text-black/45 admin:text-ink/45">
+              <p ref={stepRef} tabIndex={-1} className="mt-0.5 text-[13px] text-black/60 admin:text-ink/60 outline-none">
                 {isMultiStep
                   ? format(m["extForm.public.stepOfTotal"], {
                       current: stepIndex + 1,
@@ -614,7 +660,6 @@ function FormViewInner(props: FormViewProps) {
             </div>
 
             <form
-              ref={publicFormRef}
               onSubmit={onSubmit}
               className="flex flex-col gap-4 px-6 pb-6"
               noValidate
@@ -677,6 +722,7 @@ function FormViewInner(props: FormViewProps) {
                     onChange={(v) => setField(f.key, v)}
                     disabled={pending}
                     error={fieldErrors[f.key]}
+                    inputKind={inputKindOf(f)}
                     sourceValue={
                       props.slugField
                         ? (values[props.slugField] as string | undefined)
@@ -684,10 +730,15 @@ function FormViewInner(props: FormViewProps) {
                     }
                   />
                   {f.type === "boolean" && (
-                    <span className="sr-only">{fieldLabel(f, props.locale)}</span>
+                    <Label
+                      htmlFor={`field-${f.key}`}
+                      className="text-[13px] font-medium text-black/55 admin:text-ink/55"
+                    >
+                      {fieldLabel(f, props.locale)}
+                    </Label>
                   )}
                   {fieldErrors[f.key] && (
-                    <p className="rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] border border-red-600/15 bg-red-50 px-2.5 py-1.5 text-[13px] normal-case text-red-700">
+                    <p id={fieldErrorId(f.key)} className="rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] border border-red-600/15 bg-red-50 px-2.5 py-1.5 text-[13px] normal-case text-red-700">
                       {fieldErrors[f.key]}
                     </p>
                   )}
@@ -695,7 +746,7 @@ function FormViewInner(props: FormViewProps) {
               ))}
 
               {error && (
-                <p className="rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] border border-red-600/15 bg-red-50 px-3 py-2 text-[13px] text-red-700">
+                <p role="alert" className="rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] border border-red-600/15 bg-red-50 px-3 py-2 text-[13px] text-red-700">
                   {error}
                 </p>
               )}
@@ -713,8 +764,7 @@ function FormViewInner(props: FormViewProps) {
                 )}
                 {isMultiStep && !isLastStep ? (
                   <button
-                    type="button"
-                    onClick={handleNextStep}
+                    type="submit" // onSubmit 在最後一步之前只換步驟;Enter 也走這條
                     disabled={pending}
                     // 1.8.0:accent token tint(fallback 為現行黑色);radius 亦可被 token 覆寫。
                     style={{
@@ -728,16 +778,14 @@ function FormViewInner(props: FormViewProps) {
                 ) : (
                   // 送出鈕改用 vendored StatusButton(1.7.0),映射既有 pending/error 狀態;
                   // success 會整個 unmount 到上面的成功畫面,所以這裡不需要對映 "success"。
-                  // StatusButton 本身固定 type="button",靠 requestSubmit() 觸發原本的
-                  // <form onSubmit> 流程(而非重複一份提交邏輯)。
                   <StatusButton
+                    type="submit"
                     status={pending ? "loading" : error ? "error" : "idle"}
                     label={
                       pending
                         ? m["extForm.public.submitting"]
                         : (props.submitLabel ?? m["extForm.public.submit"])
                     }
-                    onClick={() => publicFormRef.current?.requestSubmit()}
                     // 1.8.0:accent token tint(fallback 為現行黑色實心)。
                     style={{ background: "var(--ext-accent, #000)" }}
                   />
@@ -881,6 +929,7 @@ interface FieldControlProps {
    * currently valid. Rendered by the field component itself (aria-invalid /
    * data-invalid) — FormView also renders the message below the control. */
   error?: string;
+  inputKind?: InputKind;
   /** Live value of the content type's slugField source (only used by
    * SlugField); undefined when this field isn't "slug" or no slugField is
    * configured on the content type. */
@@ -893,6 +942,7 @@ function FieldControl({
   onChange,
   disabled,
   error,
+  inputKind,
   sourceValue,
 }: FieldControlProps) {
   if (field.type === "slug") {
@@ -933,6 +983,7 @@ function FieldControl({
       onChange={onChange}
       disabled={disabled}
       error={error}
+      inputKind={inputKind}
     />
   );
 }
@@ -1007,7 +1058,7 @@ function renderAdminFields(args: RenderAdminFieldsArgs) {
           <span className="sr-only">{fieldLabel(f, props.locale)}</span>
         )}
         {fieldErrors[f.key] && (
-          <p className="rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] border border-red-600/15 bg-red-50 px-2.5 py-1.5 text-[13px] normal-case text-red-700">
+          <p id={fieldErrorId(f.key)} className="rounded-[8px] admin:rounded-[calc(8px*var(--admin-radius-scale,1))] border border-red-600/15 bg-red-50 px-2.5 py-1.5 text-[13px] normal-case text-red-700">
             {fieldErrors[f.key]}
           </p>
         )}

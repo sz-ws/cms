@@ -172,11 +172,18 @@ export interface PublicRoute {
   component: ComponentType<{ params: Record<string, string> }>;
   /**
    * 2.x:這一頁的 metadata(title、description、canonical、robots、Open Graph…),跟頁面一起算、一起存。
-   * 拿到的 params 跟 component 一樣。不寫 = 這一頁不加任何 metadata(只有根 layout 的站名與描述)。
+   * 拿到的 params 跟 component 一樣。不寫 = 這一頁不加任何 metadata(只有根 layout 的站名與描述)。宣告式插件的頁面都有(dx/public-seo.tsx)。
    * 跟 component 同一個規矩:不讀 cookies()、headers()、searchParams;丟錯的話這一次是 500、不存。
    * 站台對每一頁都要做的調整(標題後綴、分享圖、不收錄某些網址)走值的插槽 PublicMetadata(core-slots.ts)。
    */
   metadata?: (params: Record<string, string>) => Metadata | Promise<Metadata>;
+  /** metadata 的標題後面要接站名(「標題 | 站名」)。PublicMetadata 的步驟改過標題就不接。宣告式插件的頁面都要。 */
+  siteTitle?: boolean;
+  /**
+   * 這一頁是同一個插件裡哪個內容型別(local name)的詳情頁。宣告式插件由 interpreter 填;有它,已發佈的項目
+   * 的分享圖(/api/og/<ext>/<type>/<slug>)才給沒登入的人。
+   */
+  detailOf?: string;
 }
 
 // core-v2 §2.2:code extension 可註冊替代 provider。
@@ -708,6 +715,8 @@ const publicRouteSchema = lazySchema(() => z.object({
   match: fn(),
   component: fn(),
   metadata: fn().optional(),
+  siteTitle: z.boolean().optional(),
+  detailOf: z.string().optional(),
 }));
 
 // spec-extension-jobs.md:job id 規則比 extension id 寬(允許單字元)。

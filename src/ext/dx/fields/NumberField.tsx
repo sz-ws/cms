@@ -1,11 +1,10 @@
 "use client";
 
-import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useExtT } from "../ext-locale";
-import type { FieldComponentProps } from "./types";
+import { fieldAria, type FieldComponentProps } from "./types";
 
 // number field:stepper input,honour min/max/step from field def when present.
 // manifest v1 schema 目前沒有 min/max/step —— 這裡用 `as` 讀取可選屬性,manifest
@@ -31,7 +30,6 @@ export function NumberField({
   error,
   disabled,
 }: FieldComponentProps<number | undefined>) {
-  const inputId = useId();
   const t = useExtT();
   const def = field as unknown as NumberFieldDef;
   const step = def.step ?? 1;
@@ -64,8 +62,7 @@ export function NumberField({
         max={def.max}
         step={step}
         disabled={disabled}
-        aria-invalid={Boolean(error)}
-        aria-describedby={error ? `${inputId}-error` : undefined}
+        {...fieldAria(field, error)}
         onChange={(e) => {
           const s = e.target.value;
           if (s === "") {

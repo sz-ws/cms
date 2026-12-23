@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import type { DeclarativeField } from "../manifest";
+import type { InputKind } from "./types";
 import { TextField } from "./TextField";
 import { TextareaField } from "./TextareaField";
 import { TextFullscreenEditor } from "./TextFullscreenEditor";
@@ -43,6 +44,7 @@ export interface ErasedFieldComponentProps {
   field: DeclarativeField;
   error?: string;
   disabled?: boolean;
+  inputKind?: InputKind;
 }
 
 /**

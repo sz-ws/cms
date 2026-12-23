@@ -992,6 +992,7 @@ export const en = {
   "extForm.public.submit": "Submit",
   "extForm.public.submitting": "Submitting…",
   "extForm.public.requiredField": "This field is required.",
+  "extForm.error.invalidValue": "This value can't be used here.",
   "extForm.error.fixHighlighted": "Fix the highlighted fields.",
   "extForm.error.crossOrigin": "Cross-origin submissions are not allowed here.",
   "extForm.error.tooManyRequests": "Too many submissions. Please try again later.",
@@ -1064,6 +1065,11 @@ export const en = {
   "blogEditor.close": "Close",
   // Public list page (views/ListView.tsx).
   "publicList.empty": "Nothing published yet.",
+  "publicList.position": "Page {page} of {total}",
+  "publicList.pageTitle": "{title} (page {page})",
+  "publicList.pages": "Pages",
+  "publicList.previous": "Previous",
+  "publicList.next": "Next",
 
   // Publish scheduling on a draft (views/PublishScheduleControl.tsx).
   "publishSchedule.trigger": "Schedule…",

@@ -19,6 +19,8 @@ interface StatusButtonProps {
   /** Current label text — caller owns the wording per state (it morphs on change). */
   label: string;
   onClick?: () => void;
+  /** submit = 表單的送出鈕(Enter 與手機鍵盤的「前往」靠它送出)。 */
+  type?: "button" | "submit";
   disabled?: boolean;
   size?: "sm" | "md" | "lg";
   /** solid = black primary; soft = subtle ink (e.g. the "Update" affordance). */
@@ -41,6 +43,7 @@ export function StatusButton({
   status,
   label,
   onClick,
+  type = "button",
   disabled = false,
   size = "md",
   variant = "solid",
@@ -56,7 +59,7 @@ export function StatusButton({
 
   return (
     <button
-      type="button"
+      type={type}
       onClick={onClick}
       disabled={isDisabled}
       aria-busy={isBusy}
