@@ -18,7 +18,8 @@
 --   pending  已經放上確認卡
 --   approved / rejected  人決定了
 --   running  領走了,正在執行
---   done / failed / stale  結果(stale = 核可之後風險變高了,沒有執行)
+--   done / failed / stale  結果(stale = 卡片發出之後那一筆變了,沒有執行)
+-- agent_changes.basis:卡片發出時那幾筆的版本與預覽的雜湊,執行前拿來比對。
 --
 -- 兩張表都是暫存:超過 7 天的列在下一次有人開始新的執行時刪掉。長期紀錄在 agent_audit。
 -- user_id 無 FK,理由同 0016。
@@ -48,6 +49,7 @@ CREATE TABLE `agent_changes` (
 	`tool` text NOT NULL,
 	`args` text NOT NULL,
 	`risk` text NOT NULL,
+	`basis` text,
 	`state` text NOT NULL,
 	`decided_at` integer,
 	`reason` text,

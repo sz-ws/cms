@@ -170,7 +170,7 @@ function ExtensionSheetBody({
             </button>
             )}
           </div>
-          {ext.issue && <RuntimeIssue issue={ext.issue} />}
+          {ext.issue && <RuntimeIssue issue={ext.issue} canRollBack={Boolean(ext.previousVersion)} />}
           {ext.needs && ext.needs.length > 0 && <MissingRequirements needs={ext.needs} />}
         </div>
 
@@ -260,7 +260,13 @@ function ExtensionSheetBody({
   );
 }
 
-function RuntimeIssue({ issue }: { issue: NonNullable<ExtensionRow["issue"]> }) {
+function RuntimeIssue({
+  issue,
+  canRollBack,
+}: {
+  issue: NonNullable<ExtensionRow["issue"]>;
+  canRollBack: boolean;
+}) {
   const t = useT();
   const message =
     issue.kind === "core-api-incompatible"
@@ -272,7 +278,9 @@ function RuntimeIssue({ issue }: { issue: NonNullable<ExtensionRow["issue"]> }) 
         ? t("extensions.unavailable.missingCoreApi")
         : issue.kind === "migration-failed"
           ? t("extensions.unavailable.migration")
-          : t("extensions.unavailable.load");
+          : issue.kind === "manifest-invalid"
+            ? t(canRollBack ? "extensions.unavailable.manifestRollback" : "extensions.unavailable.manifest")
+            : t("extensions.unavailable.load");
 
   return (
     <div
@@ -283,6 +291,9 @@ function RuntimeIssue({ issue }: { issue: NonNullable<ExtensionRow["issue"]> }) 
       <span className="flex flex-col gap-0.5">
         <span className="font-medium">{t("extensions.sheet.runtimeIssue")}</span>
         <span className="text-red-700/80">{message}</span>
+        {issue.kind === "manifest-invalid" && (
+          <code className="mt-1 font-mono text-[11.5px] text-red-700/70 [overflow-wrap:anywhere]">{issue.error}</code>
+        )}
       </span>
     </div>
   );

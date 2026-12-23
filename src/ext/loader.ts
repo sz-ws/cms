@@ -42,6 +42,8 @@ export type ExtensionRuntimeIssue =
       coreVersion: string;
     }
   | { kind: "missing-core-api" }
+  /** 存著的 manifest 讀不懂或通不過驗證;error 是哪裡不對(parseManifest 的訊息)。 */
+  | { kind: "manifest-invalid"; error: string }
   | { kind: "migration-failed" }
   | { kind: "load-failed" };
 
@@ -307,7 +309,7 @@ export const getExtRuntime = cache(async (): Promise<ExtRuntime> => {
 
     // --- declarative extensions(core-v2 §3.3:runtime list = code ∪ interpreted)---
     // ID 與 code 撞 → 跳過 declarative 並 log(§3.3)。無效 manifest 列 → interpret 回 invalid,
-    // 亦跳過並 log(§5:絕不 crash loader)。code registry id 一律優先。
+    // 記成 manifest-invalid 讓後台看得到,同樣跳過(§5:絕不 crash loader)。code registry id 一律優先。
     const codeIds = new Set(registry.map((e) => e.id));
     const dxRows: DeclarativeRuntimeRow[] = coldDeclaratives
       ? coldDeclaratives.filter((row) => row.enabled === 1)
@@ -357,7 +359,10 @@ export const getExtRuntime = cache(async (): Promise<ExtRuntime> => {
         enabled: row.enabled,
         scriptsApproval: row.scriptsApproval,
       });
-      if (interpreted.status === "invalid") continue; // interpret 已 log
+      if (interpreted.status === "invalid") {
+        unavailable.set(row.id, { kind: "manifest-invalid", error: interpreted.error }); // interpret 已 log
+        continue;
+      }
       if (interpreted.status === "incompatible") {
         const issue: ExtensionRuntimeIssue = {
           kind: "core-api-incompatible",

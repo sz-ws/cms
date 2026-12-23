@@ -87,7 +87,7 @@ export interface DeclarativeRow {
 export type ManifestInterpretation =
   | { status: "ready"; extension: Extension }
   | { status: "incompatible"; coreApi: string }
-  | { status: "invalid" };
+  | { status: "invalid"; error: string };
 
 /** local content type name → def(供 view/route 查找)。 */
 function typeByName(
@@ -329,6 +329,8 @@ function buildPublicRoutes(
         surfaceIds.publicDetail(contentType),
         DetailView,
       );
+      // 舊網址轉址用:這一條路由自己的前綴。`:slug` 不在最後一段的 pattern 組不出網址,就不轉。
+      const detailBase = /^(.*)\/:slug$/.exec(pr.pattern)?.[1];
       routes.push({
         match: (segments) => matchSegments(template, segments),
         component: ({ params }) => (
@@ -337,6 +339,7 @@ function buildPublicRoutes(
               extId={extId}
               contentType={ct}
               slug={params.slug ?? ""}
+              detailBase={detailBase !== undefined && !detailBase.includes(":") ? detailBase : undefined}
             />
           </ExtThemeScope>
         ),
@@ -409,12 +412,12 @@ export function interpretManifest(row: DeclarativeRow): ManifestInterpretation {
     json = JSON.parse(row.manifest);
   } catch {
     console.error(`[dx:interpret] ext=${row.id} manifest not valid JSON`);
-    return { status: "invalid" };
+    return { status: "invalid", error: "manifest is not valid JSON" };
   }
   const parsed = parseManifest(json);
   if (!parsed.ok || !parsed.manifest) {
     console.error(`[dx:interpret] ext=${row.id} invalid manifest: ${parsed.error}`);
-    return { status: "invalid" };
+    return { status: "invalid", error: parsed.error ?? "unknown error" };
   }
   const manifest = parsed.manifest;
   if (!isManifestCompatible(manifest)) {
@@ -449,6 +452,8 @@ export function interpretManifest(row: DeclarativeRow): ManifestInterpretation {
       dashboardCards: manifest.dashboardCards,
       // 1.57.0:後台預設風格直接透傳(設定 → 風格的選項;admin-theme.ts pluginAdminPresets)。
       appearances: manifest.appearances,
+      // 教 AI 助理怎麼做的事,直接透傳(agent-skills.ts)。
+      agentSkills: manifest.agentSkills,
       // B(docs/spec-declarative-notify-schedule.md):manifest.schedule[] → jobs,
       // 騎在 ext-jobs 引擎上(src/lib/jobs.ts 既有 reconcile/claim/執行,零引擎改動)。
       jobs: buildScheduleJobs(manifest.id, manifest, types),

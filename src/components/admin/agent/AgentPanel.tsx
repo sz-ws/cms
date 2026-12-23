@@ -16,7 +16,7 @@ import { Composer } from "./Composer";
 import { DisplayCards } from "./DisplayCard";
 import { MessageBubble } from "./MessageBubble";
 import { PlanCard } from "./PlanCard";
-import { OpenLink, ProposalCard } from "./ProposalCard";
+import { OpenLink, ProposalCard, UndoLink } from "./ProposalCard";
 import { ToolCallsSection } from "./ToolCallsSection";
 import type { AgentToolSummary } from "./tools";
 import {
@@ -145,6 +145,9 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
   const [transport, setTransport] = useState<TransportError | null>(null);
   const [streaming, setStreaming] = useState<StreamingState | null>(null);
   const [stopping, setStopping] = useState(false);
+  const logRef = useRef<HTMLDivElement>(null);
+  /** 等核可的那一張卡;沒有時是 null。 */
+  const pendingCardRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   /** 進行中的那一次 /chat。開新對話、重新送出、unmount 都要中止它 —— 不中止的話
    *  一個離開了的畫面仍在 server 上跑 8 步的 loop。 */
@@ -206,11 +209,14 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
     statusRef.current?.({ hasContent, busy: working });
   }, [hasContent, working]);
 
-  // 新內容進來就捲到底。串流中把 behavior 換成 auto:smooth 的動畫時間長於兩個
+  // 新內容進來就捲到底;核可卡比畫面高時停在卡片開頭,第一項才看得到。串流中把 behavior 換成 auto:smooth 的動畫時間長於兩個
   // token 的間隔,連續呼叫會互相打斷,結果是捲不到底。
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({
-      block: "end",
+    const card = pendingCardRef.current;
+    const view = logRef.current;
+    const tall = card !== null && view !== null && card.offsetHeight > view.clientHeight;
+    (tall ? card : bottomRef.current)?.scrollIntoView({
+      block: tall ? "start" : "end",
       behavior: streaming ? "auto" : "smooth",
     });
   }, [state.entries.length, busy, streaming]);
@@ -444,6 +450,7 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
       {/* 對話區不包卡:訊息直接坐在紙上,浮起來的是使用者的話與確認卡。
           role="log" + aria-live:新回覆對讀螢幕的人也要被念出來,而不是只有捲動。 */}
       <div
+        ref={logRef}
         role="log"
         aria-live="polite"
         aria-relevant="additions"
@@ -492,14 +499,15 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
                 );
               case "changes":
                 return (
-                  <ProposalCard
-                    key={entry.id}
-                    set={entry.set}
-                    resolution={entry.resolution}
-                    results={entry.results}
-                    running={executing && entry.resolution === "pending"}
-                    onDecide={(decision) => void onDecide(decision)}
-                  />
+                  <div key={entry.id} ref={entry.resolution === "pending" ? pendingCardRef : undefined}>
+                    <ProposalCard
+                      set={entry.set}
+                      resolution={entry.resolution}
+                      results={entry.results}
+                      running={executing && entry.resolution === "pending"}
+                      onDecide={(decision) => void onDecide(decision)}
+                    />
+                  </div>
                 );
               case "ask":
                 return (
@@ -740,14 +748,17 @@ function StreamStatus({
 /** 草稿模式下已經自己存好的那幾筆:一筆一行,打得開。 */
 function DraftsDone({ calls }: { calls: readonly AgentToolCallLog[] }) {
   const t = useT();
-  const drafts = calls.flatMap((call) => (call.change?.state === "done" ? [call.change] : []));
+  const drafts = calls.flatMap((call) => (call.changes ?? []).filter((change) => change.state === "done"));
   if (drafts.length === 0) return null;
   return (
     <ul className="flex flex-col gap-1.5">
       {drafts.map((draft, index) => (
         <li key={index} className="flex items-start gap-2 text-[12.5px] leading-relaxed text-ink/60">
           <Check className="mt-1 size-3.5 shrink-0 text-emerald-700" aria-label={t("agent.draftDone")} />
-          <span className="min-w-0 break-words">{draft.summary}</span>
+          <span className="min-w-0 break-words">
+            {draft.summary}
+            {draft.title && <span className="text-ink/85"> · {draft.title}</span>}
+          </span>
           {draft.adminUrl && (
             <span className="mt-px shrink-0">
               <OpenLink href={draft.adminUrl} />
@@ -755,6 +766,11 @@ function DraftsDone({ calls }: { calls: readonly AgentToolCallLog[] }) {
           )}
         </li>
       ))}
+      {drafts.some((draft) => draft.undo) && (
+        <li className="pl-6">
+          <UndoLink />
+        </li>
+      )}
     </ul>
   );
 }

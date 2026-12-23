@@ -21,6 +21,11 @@ import type { AgentDisplay } from "./agent-display";
 import { defineAgentTool } from "./agent-tools";
 import type { AgentTool } from "./agent-tools";
 import { mediaAgentTools } from "./agent-tools-media";
+import { READ_NOTE, readEntry } from "./dx/agent-entry";
+import { findAgentType } from "./dx/agent-types";
+import { blockRangeSchema } from "./dx/agent-tools";
+import { siteAgentTools } from "./dx/agent-tools-site";
+import { updateManyTool } from "./dx/agent-write";
 import type { ContentProvider } from "./capabilities";
 import type { ExtRuntime } from "./loader";
 
@@ -354,19 +359,29 @@ export function coreAgentTools(): AgentTool[] {
       name: "core.content.get",
       description:
         "Read one content entry by its type key and id, including every field value. " +
-        'The type key is "<extensionId>.<typeName>", e.g. "gallery.item". Returns null when there is no such entry.',
+        'The type key is "<extensionId>.<typeName>", e.g. "gallery.item". Returns null when there is no such entry. ' +
+        READ_NOTE,
       kind: "read",
       schema: z
         .object({
           type: z.string().regex(TYPE_KEY_RE, "expected <extId>.<typeName>"),
           id: z.string().min(1),
+          fields: z.array(z.string().min(1)).min(1).max(50).optional(),
+          format: z.enum(["markdown", "json"]).optional(),
+          blocks: blockRangeSchema.optional(),
         })
         .strict(),
       run: async (ctx, args) => {
         const provider = ctx.services.providers.get<ContentProvider>("content");
-        return provider.get(args.type, args.id);
+        const [entry, type] = await Promise.all([provider.get(args.type, args.id), findAgentType(args.type).catch(() => null)]);
+        if (!entry) return null;
+        // 編進網站的插件自己的型別沒有欄位表:不知道哪個欄位是 richtext,原樣回。
+        return readEntry(type?.ct ?? { name: args.type, fields: [] }, entry, type ? args : { ...args, format: "json" });
       },
     }),
+
+    updateManyTool(),
+    ...siteAgentTools(),
 
     defineAgentTool({
       name: "core.settings.get",

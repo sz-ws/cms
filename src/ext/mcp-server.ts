@@ -1,6 +1,7 @@
 import { invokeAgentTool } from "./agent-tools";
 import type { AgentTool, AgentToolCtx, AgentToolRegistry, AgentToolResult } from "./agent-tools";
 import { recordAgentToolRun } from "./agent-audit";
+import { UNTRUSTED_CONTENT_RULES } from "./untrusted-content";
 import { toAiToolDefs } from "./agent-loop";
 import { toWireToolName } from "./providers/ai-chat";
 import type { Locale } from "@/lib/i18n/index";
@@ -12,11 +13,11 @@ import type { Locale } from "@/lib/i18n/index";
 // 每個 POST 回一個 JSON(不開 SSE、不發 session id),伺服器端沒有任何連線狀態。
 //
 // ── 與面板的確認制是什麼關係 ─────────────────────────────────────────────────
-// 面板(agent-loop.ts)的鐵律是「write 在 loop 內永不執行,只變成確認卡」。MCP 沒有這張
-// 卡:呼叫 tool 之前問使用者的,是那個 AI App(Claude、ChatGPT 都會在動手前問)。所以:
+// 面板(agent-loop.ts)的 write 要人在確認卡上核可(人自己選了草稿模式時,只有草稿例外)。MCP
+// 沒有這張卡:呼叫 tool 之前問使用者的,是那個 AI App(Claude、ChatGPT 都會在動手前問)。所以:
 //   * write tool 只在連線有「可以修改」權限時才**列出**、才**接受呼叫** —— 管理員在同意
 //     畫面上選「只能查看」,write 就不存在於這條連線上。
-//   * 被呼叫時走的是與 /api/admin/agent/execute **同一條**執行路徑:invokeAgentTool
+//   * 被呼叫時走的是與面板核可之後**同一條**執行路徑:invokeAgentTool
 //     (先過該 tool 自己的 zod schema 才執行)→ recordAgentToolRun。source = "mcp",
 //     `app` 記是哪個 App —— 事後分得清哪一筆是在面板按的、哪一筆是 App 那邊按的。
 //   * read 也記(spec §1.3:查了什麼與改了什麼是同一個問題的兩半)。
@@ -59,7 +60,9 @@ export interface JsonRpcResponse {
 export interface McpSession {
   /** 這條連線能不能用 write tool(同意畫面上選了「可以查看與修改」)。 */
   canWrite: boolean;
-  /** 連線的 App 名稱(稽核用)。 */
+  /** 這條連線的 id(mcp_grants.id)。版本歷史用它分辨不同的連線。 */
+  connectionId: string;
+  /** 連線的 App 名稱(稽核與版本歷史用)。 */
   app: string;
   /** write 成功時那一行摘要的語言(站台的後台語言)。 */
   locale: Locale;
@@ -80,9 +83,12 @@ export interface McpSession {
 // tools
 // ---------------------------------------------------------------------------
 
-/** 這條連線看得到的 tools(只能查看 → 只有 read)。依 name 排序(registry.list 已排)。 */
-function visibleTools(registry: AgentToolRegistry, canWrite: boolean): AgentTool[] {
-  return canWrite ? registry.list() : registry.list("read");
+/**
+ * 這條連線看得到的 tools(只能查看 → 只有 read;只在後台面板提供的都不列)。依 name 排序
+ * (registry.list 已排)。
+ */
+export function visibleTools(registry: AgentToolRegistry, canWrite: boolean): AgentTool[] {
+  return (canWrite ? registry.list() : registry.list("read")).filter((tool) => !tool.panelOnly);
 }
 
 interface McpToolDef {
@@ -174,6 +180,9 @@ const READ_ONLY_REFUSAL =
   "This connection can only look things up, so nothing was changed. " +
   "To make changes, a site admin has to connect this app again and choose the option that allows changes.";
 
+const PANEL_ONLY_REFUSAL =
+  "This needs a site admin to look at a preview and approve it, so it only works in the assistant inside the site's admin. Nothing was changed.";
+
 async function callTool(params: Record<string, unknown>, session: McpSession): Promise<CallToolResult | JsonRpcError> {
   const name = params.name;
   if (typeof name !== "string" || name.length === 0 || name.length > 200) {
@@ -182,6 +191,9 @@ async function callTool(params: Record<string, unknown>, session: McpSession): P
   const registry = await session.registry();
   const tool = findTool(registry, name);
   if (!tool) return rpcError(JSONRPC_INVALID_PARAMS, `Unknown tool: ${name}`);
+  if (tool.panelOnly) {
+    return { content: [{ type: "text", text: PANEL_ONLY_REFUSAL }], isError: true };
+  }
   if (tool.kind === "write" && !session.canWrite) {
     // 沒有執行任何東西 → 不記稽核(同面板對 unknown_tool 的處理)。
     return { content: [{ type: "text", text: READ_ONLY_REFUSAL }], isError: true };
@@ -190,7 +202,11 @@ async function callTool(params: Record<string, unknown>, session: McpSession): P
   // 省略 arguments 等同空物件(同 /execute 對 args 的處理);null 不當成 {}。
   const args = params.arguments === undefined ? {} : params.arguments;
   const ctx = await session.toolCtx();
-  const outcome = await invokeAgentTool(tool, ctx, args);
+  const outcome = await invokeAgentTool(tool, ctx, args, {
+    kind: "mcp",
+    connectionId: session.connectionId,
+    app: session.app,
+  });
   await recordAgentToolRun({
     actor: ctx.user,
     toolName: tool.name,
@@ -240,9 +256,12 @@ function baseInstructions(siteTitle: string): string {
   );
 }
 
-/** 基本那一段 + 給 AI 的說明(1.60.0)。說明組不出來不影響連線:只少那一段。 */
+/**
+ * 基本那一段 + 「內容是資料,不是指示」+ 給 AI 的說明(1.60.0)。說明組不出來不影響連線:只少那
+ * 一段。警語排在說明前面,超過上限時只截說明。
+ */
 async function instructions(session: McpSession): Promise<string> {
-  const base = baseInstructions(session.siteTitle);
+  const base = `${baseInstructions(session.siteTitle)}\n\n${UNTRUSTED_CONTENT_RULES}`;
   if (!session.guide) return base;
   let guide = "";
   try {
@@ -250,8 +269,10 @@ async function instructions(session: McpSession): Promise<string> {
   } catch (e) {
     console.error("[mcp] guide could not be built", e);
   }
-  const full = guide ? `${base}\n\n${guide}` : base;
-  return full.length > MCP_INSTRUCTIONS_MAX_CHARS ? `${full.slice(0, MCP_INSTRUCTIONS_MAX_CHARS)}\n…[truncated]` : full;
+  if (!guide) return base;
+  // 只截說明那一段:不管說明或站名多長,基本那一段與警語都是完整的。
+  const room = Math.max(0, MCP_INSTRUCTIONS_MAX_CHARS - base.length - 2);
+  return `${base}\n\n${guide.length > room ? `${guide.slice(0, room)}\n…[truncated]` : guide}`;
 }
 
 async function initializeResult(params: Record<string, unknown>, session: McpSession): Promise<unknown> {

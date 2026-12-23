@@ -1,4 +1,6 @@
 import type { DeclarativeField, DeclarativeLeafField } from "../manifest";
+import { isBlankRichtext } from "./richtext-blank";
+import { sameFieldValues } from "../views/form-dirty";
 
 // Tier 2 v1.2: shared value normalisation for a SINGLE field, extracted from
 // FormView so the structural components (GroupField / RepeaterField /
@@ -111,7 +113,7 @@ export function buildFieldValue(field: DeclarativeField, raw: unknown): unknown 
       return raw === undefined ? undefined : raw;
     case "richtext":
       // Tiptap JSON doc (or legacy string) straight through; skip empty.
-      return raw === undefined || raw === null || raw === "" ? undefined : raw;
+      return raw === undefined || raw === null || raw === "" || isBlankRichtext(raw) ? undefined : raw;
     case "relation":
       // 08 §1: single entry id string. Empty = unset.
       return typeof raw === "string" && raw !== "" ? raw : undefined;
@@ -161,6 +163,30 @@ export function buildFieldValue(field: DeclarativeField, raw: unknown): unknown 
       return s === "" ? undefined : s;
     }
   }
+}
+
+/**
+ * The declared-field part of a save for an EXISTING entry. The update API merges
+ * (a key that is left out keeps its stored value), so a field the person emptied
+ * is sent as an explicit `null`, which the server treats as "remove this key".
+ *
+ * Only fields emptied since `loaded` (the editor values the form started from)
+ * get the `null`. A field that looked empty from the start stays out of the body:
+ * the stored value may be one this form cannot show (a number saved as text, a
+ * block type that no longer exists), and saving another field must not delete it.
+ */
+export function buildUpdateValues(
+  fields: readonly DeclarativeField[],
+  values: Record<string, unknown>,
+  loaded: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const f of fields) {
+    const built = buildFieldValue(f, values[f.key]);
+    if (built !== undefined) out[f.key] = built;
+    else if (!sameFieldValues({ v: values[f.key] }, { v: loaded[f.key] })) out[f.key] = null;
+  }
+  return out;
 }
 
 /**

@@ -543,6 +543,12 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   return granted ? { ...session.user, role: "admin" } : session.user;
 }
 
+/** 這個請求帶的 session 在 D1 的 id;沒帶 cookie → null(不驗它還有沒有效)。 */
+export async function currentSessionId(): Promise<string | null> {
+  const raw = (await cookies()).get(SESSION_COOKIE)?.value;
+  return raw ? hashToken(raw) : null;
+}
+
 /** 刪 D1 列 + 清 cookie(04 §2)。 */
 export async function destroySession(): Promise<void> {
   const store = await cookies();

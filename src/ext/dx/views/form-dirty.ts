@@ -1,3 +1,5 @@
+import { isBlankRichtext } from "../fields/richtext-blank";
+
 // Pure value-comparison helpers for FormView's unsaved-changes (dirty) guard.
 //
 // Why this exists: FormView decides "dirty" by comparing the current field
@@ -18,15 +20,6 @@
 // Sentinel for "no meaningful value" — undefined, null, "", NaN, empty doc,
 // empty array/object all collapse to this so absence and emptiness compare equal.
 const EMPTY = Symbol("empty");
-
-/** True when `v` is a Tiptap doc whose content is empty (mirrors
- * richtext-schema.isEmptyDoc, kept local so this stays a dependency-free pure
- * module the vitest workers pool can import without pulling in Tiptap). */
-function isEmptyTiptapDoc(v: Record<string, unknown>): boolean {
-  if (v.type !== "doc") return false;
-  const content = v.content;
-  return !Array.isArray(content) || content.length === 0;
-}
 
 /**
  * Canonicalise a single value for dirty comparison. Empties (undefined/null/
@@ -50,7 +43,7 @@ export function normalizeValue(value: unknown): unknown {
 
   if (typeof value === "object") {
     const obj = value as Record<string, unknown>;
-    if (isEmptyTiptapDoc(obj)) return EMPTY;
+    if (isBlankRichtext(obj)) return EMPTY;
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(obj)) {
       const n = normalizeValue(obj[key]);

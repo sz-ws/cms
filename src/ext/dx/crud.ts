@@ -1,6 +1,7 @@
 import type { ApiRoute } from "../types";
 import type { ContentEntry, ContentProvider } from "../capabilities";
-import { ContentValidationError } from "./content-provider";
+import { ContentConflictError, ContentValidationError } from "./content-provider";
+import { conflictResponse, readExpectedVersion } from "./edit-conflict-server";
 import { toTypeDef } from "./runtime";
 import type { DeclarativeContentType } from "./manifest";
 import { displayValue, pickTitleField } from "./views/field-utils";
@@ -52,7 +53,7 @@ async function protectPublicCreate(
 //   POST   /api/ext/<id>/<type>          create
 //   GET    /api/ext/<id>/<type>/options  08 §2:relation picker 用的搜尋端點(?q=&limit=)
 //   GET    /api/ext/<id>/<type>/:id      get one
-//   PUT    /api/ext/<id>/<type>/:id      update
+//   PUT    /api/ext/<id>/<type>/:id      update(帶 x-entry-version 就先比對版本,見 edit-conflict.ts)
 //   DELETE /api/ext/<id>/<type>/:id      delete
 //   GET    /api/ext/<id>/<type>/:id/revisions              版本列表(不含快照本體)
 //   GET    /api/ext/<id>/<type>/:id/revisions/:revId       單筆版本(含 JSON 快照)
@@ -360,6 +361,8 @@ export function buildCrudRoutes(
       path: `${typeName}/:id`,
       handler: async (req, params, ctx) => {
         try {
+          const expectedUpdatedAt = readExpectedVersion(req);
+          if (expectedUpdatedAt instanceof Response) return expectedUpdatedAt;
           const body = await readJson(req);
           if (body instanceof Response) return body;
           const p = await provider(ctx, def);
@@ -371,9 +374,13 @@ export function buildCrudRoutes(
             def.type,
             params.id,
             await shapeExtra(def.type, body),
+            { expectedUpdatedAt },
           );
           return Response.json({ entry });
         } catch (e) {
+          if (e instanceof ContentConflictError) {
+            return conflictResponse(ctx.services.providers.get<ContentProvider>("content"), def.type, params.id);
+          }
           return errResponse(e);
         }
       },
@@ -419,23 +426,27 @@ export function buildCrudRoutes(
     {
       // 還原。權限與一般編輯相同(dispatch 的 requireAuth 預設 editor 以上)——
       // 能編輯這筆內容的人本來就能手動改回去,還原只是把它變成一次點擊。
+      // ?onlyIfLatest=<版本 id>:復原某一次寫入(助理的活動紀錄用)。那一版之後有人改過 → 409
+      // changed_since,什麼都不動。
       method: "POST",
       path: `${typeName}/:id/revisions/:revId/restore`,
-      handler: async (_req, params, ctx) => {
+      handler: async (req, params, ctx) => {
         try {
           const p = await provider(ctx, def);
           const existing = await p.get(def.type, params.id);
           if (!existing)
             return Response.json({ error: "not_found" }, { status: 404 });
+          const onlyIfLatest = new URL(req.url).searchParams.get("onlyIfLatest") ?? undefined;
           const result = await restoreRevision(params.id, params.revId, {
             actorId: ctx.user.id,
+            onlyIfLatest,
           });
           return Response.json({ restored: result });
         } catch (e) {
           if (e instanceof RevisionRestoreError) {
             return Response.json(
               { error: e.code },
-              { status: e.code === "not_found" ? 404 : 400 },
+              { status: e.code === "not_found" ? 404 : e.code === "changed_since" ? 409 : 400 },
             );
           }
           return errResponse(e);

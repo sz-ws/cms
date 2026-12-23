@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AgentTool } from "./agent-tools";
 
-// loop 自己提供的四個工具(不在 registry、不碰站上資料)的參數形狀與給模型的說明。
+// loop 自己提供的三個工具(不在 registry、不碰站上資料)的參數形狀與給模型的說明。
 // 與 agent-ask.ts / agent-code.ts 同一個位置:這裡是資料契約,「叫了之後發生什麼」在
 // agent-loop.ts。
 
@@ -55,10 +55,6 @@ export const moreArgsSchema = z
   })
   .strict();
 
-export const findArgsSchema = z
-  .object({ query: z.string().trim().min(1).max(200) })
-  .strict();
-
 /** tool 名去掉最後一段動詞:content.blog_post.get → content.blog_post。 */
 export function toolGroup(name: string): string {
   return name.slice(0, name.lastIndexOf("."));
@@ -66,41 +62,11 @@ export function toolGroup(name: string): string {
 
 const FIND_GROUPS_MAX_CHARS = 3_000;
 
-/** 說明裡直接列出有哪些群組:模型不必先猜關鍵字才知道站上有什麼。 */
-export function findDescription(tools: readonly AgentTool[]): string {
+/** 接在 core.tools.find 說明後面的那一段:直接列出有哪些群組,模型不必先猜關鍵字才知道站上有什麼。 */
+export function shelvedNote(tools: readonly AgentTool[]): string {
   const counts = new Map<string, number>();
   for (const tool of tools) counts.set(toolGroup(tool.name), (counts.get(toolGroup(tool.name)) ?? 0) + 1);
   const groups = [...counts].map(([group, count]) => `${group} (${count})`).join(", ");
   const listed = groups.length > FIND_GROUPS_MAX_CHARS ? `${groups.slice(0, FIND_GROUPS_MAX_CHARS)}…` : groups;
-  return (
-    "This site has more tools than fit in your list. Find the ones you need by group name or keyword; " +
-    "the matches are added to your tool list and you can call them from your next step on. " +
-    `Tool groups not in your list: ${listed}.`
-  );
-}
-
-const FIND_MAX_RESULTS = 12;
-
-/** 關鍵字比對:群組或名字對上的排前面,其次是說明。中文不斷詞,所以整段比之外也比相鄰兩字。 */
-export function findTools(tools: readonly AgentTool[], query: string): AgentTool[] {
-  const words = query.toLowerCase().split(/[\s,./_-]+/).filter(Boolean);
-  const terms = words.flatMap((word) =>
-    /^[\x00-\x7f]+$/.test(word) || word.length <= 2
-      ? [word]
-      : [word, ...Array.from({ length: word.length - 1 }, (_, i) => word.slice(i, i + 2))],
-  );
-  return tools
-    .map((tool, index) => {
-      const name = tool.name.toLowerCase();
-      const description = tool.description.toLowerCase();
-      const score = terms.reduce(
-        (sum, term) => sum + (name.includes(term) ? 3 : 0) + (description.includes(term) ? 1 : 0),
-        0,
-      );
-      return { tool, index, score };
-    })
-    .filter((hit) => hit.score > 0)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .slice(0, FIND_MAX_RESULTS)
-    .map((hit) => hit.tool);
+  return ` Not every tool is in your list. The ones you find are added to it and can be called from your next step on. Tool groups not in your list: ${listed}.`;
 }

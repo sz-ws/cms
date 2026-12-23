@@ -10,7 +10,11 @@ import {
   type OrderAmounts,
   type OrderLine,
   type OrderStatus,
+  type PaymentIssue,
+  type PaymentIssueKind,
 } from "./types";
+import { promoEligible, promoGiveBack } from "./promo-use";
+import { batchSql } from "./sql-batch";
 
 /**
  * 本檔所有函式只需要 db —— 收窄依賴讓三類呼叫端共用:API handler 傳
@@ -37,6 +41,10 @@ export type CommerceDb = Pick<CoreServices, "db">;
 //   meta TEXT                           -- 1.63.0:結帳欄位的值,JSON { "<providerId>.<key>": 值 }(0006)
 //   managed_by TEXT                     -- 1.63.0:接手這筆訂單的插件 id,NULL = core 自己的(0007,
 //                                          partial index WHERE managed_by IS NOT NULL;見 order-manager.ts)
+//   request_id TEXT UNIQUE, request_hash TEXT   -- 結帳那次送出的編號與內容指紋(0008;見 order-request.ts)
+//   promo_returned_at INTEGER           -- 取消時還回優惠碼用量的時間(0008)
+//   payment_issue TEXT                  -- types.ts PaymentIssueKind,NULL = 沒有等著處理的事(0008)
+//   payment_issue_log TEXT              -- JSON 陣列:對不上的付款與處理紀錄(0008;見 payment-issues.ts)
 //   note TEXT
 //   created_at / updated_at INTEGER NOT NULL
 //
@@ -52,8 +60,8 @@ function assertTable(table: string): void {
   }
 }
 
-/** 1.63.0 core 會寫的欄位(shop migration 0005–0006)。訂單表都有了之後,這個 isolate 不再問。 */
-const NEWER_COLUMNS = ["transfer_payer", "meta"] as const;
+/** 1.63.0 起 core 會寫的欄位(shop migration 0005–0008)。訂單表都有了之後,這個 isolate 不再問。 */
+const NEWER_COLUMNS = ["transfer_payer", "meta", "managed_by", "request_id", "payment_issue_log"] as const;
 const knownColumns = new Map<string, ReadonlySet<string>>();
 
 /**
@@ -70,7 +78,7 @@ export async function orderColumns(deps: CommerceDb, table: string): Promise<Rea
   return names;
 }
 
-interface OrderRow {
+export interface OrderRow {
   order_no: string;
   status: string;
   lines: string;
@@ -92,6 +100,9 @@ interface OrderRow {
   transfer_payer?: string | null;
   /** 1.63.0(migration 0006):結帳欄位的值(JSON)。 */
   meta?: string | null;
+  /** migration 0008。 */
+  payment_issue?: string | null;
+  payment_issue_log?: string | null;
   note: string | null;
   created_at: number;
   updated_at: number;
@@ -113,7 +124,31 @@ export function parseOrderMeta(raw: string | null | undefined): Record<string, s
   }
 }
 
-function rowToOrder(row: OrderRow): CommerceOrder {
+const PAYMENT_ISSUES: readonly string[] = ["cancelled", "duplicate", "unsettled"] satisfies PaymentIssueKind[];
+
+/** 還沒收到錢的狀態。 */
+const UNPAID: readonly string[] = ["pending_payment", "awaiting_verify"] satisfies OrderStatus[];
+
+/** payment_issue 欄 → 等著處理的事。unsettled 在訂單後來付款成立之後就不是問題了(同 payment-issues.ts 的 openIssue)。 */
+function rowIssue(row: OrderRow): PaymentIssue | null {
+  const kind = row.payment_issue;
+  if (!kind || !PAYMENT_ISSUES.includes(kind)) return null;
+  if (kind === "unsettled" && !UNPAID.includes(row.status) && row.status !== "cancelled") return null;
+  let log: unknown = [];
+  try {
+    log = JSON.parse(row.payment_issue_log ?? "[]");
+  } catch {
+    // 紀錄壞掉時,有事要處理這件事還是要看得到。
+  }
+  const payments = (Array.isArray(log) ? log : []).flatMap((entry: Record<string, unknown> | null) =>
+    entry?.kind === "payment"
+      ? [{ providerId: String(entry.providerId ?? ""), tradeNo: typeof entry.tradeNo === "string" ? entry.tradeNo : null, at: Number(entry.at) || 0 }]
+      : [],
+  );
+  return { kind: kind as PaymentIssueKind, payments };
+}
+
+export function rowToOrder(row: OrderRow): CommerceOrder {
   let lines: OrderLine[] = [];
   try {
     const parsed: unknown = JSON.parse(row.lines);
@@ -144,6 +179,7 @@ function rowToOrder(row: OrderRow): CommerceOrder {
     transferLast5: row.transfer_last5,
     transferReportedAt: row.transfer_reported_at,
     meta: parseOrderMeta(row.meta),
+    paymentIssue: rowIssue(row),
     note: row.note,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -170,6 +206,39 @@ export interface CreateOrderInput {
   meta?: Readonly<Record<string, string>>;
 }
 
+/** 要寫的欄位名與值(兩邊同一個順序)。meta 只在表上有那一欄時才寫。 */
+async function orderFields(deps: CommerceDb, table: string, input: CreateOrderInput): Promise<[string, SQL][]> {
+  const now = Date.now();
+  let meta = input.meta && Object.keys(input.meta).length > 0 ? JSON.stringify(input.meta) : null;
+  if (meta && !(await orderColumns(deps, table)).has("meta")) {
+    console.warn(`[commerce-kit] ${table} has no meta column yet (apply the update); order ${input.orderNo} is saved without its checkout fields`);
+    meta = null;
+  }
+  return [
+    ["order_no", sql`${input.orderNo}`],
+    ["status", sql`'pending_payment'`],
+    ["lines", sql`${JSON.stringify(input.lines)}`],
+    ["subtotal", sql`${input.amounts.subtotal}`],
+    ["discount", sql`${input.amounts.discount}`],
+    ["shipping", sql`${input.amounts.shipping}`],
+    ["total", sql`${input.amounts.total}`],
+    ["payment_provider", sql`${input.paymentProvider}`],
+    ["customer_name", sql`${input.customerName}`],
+    ["customer_email", sql`${input.customerEmail}`],
+    ["customer_phone", sql`${input.customerPhone ?? null}`],
+    ["ship_address", sql`${input.shipAddress ?? null}`],
+    ["region", sql`${input.region ?? null}`],
+    ["shipping_method", sql`${input.shippingMethod ?? null}`],
+    ["promo_code", sql`${input.promoCode ?? null}`],
+    ["created_at", sql`${now}`],
+    ["updated_at", sql`${now}`],
+    ...(meta ? [["meta", sql`${meta}`] satisfies [string, SQL]] : []),
+  ];
+}
+
+const names = (fields: readonly [string, SQL][]) => sql.raw(fields.map(([name]) => name).join(", "));
+const values = (fields: readonly [string, SQL][]) => sql.join(fields.map(([, value]) => value), sql`, `);
+
 /** 建立訂單(status = pending_payment)。orderNo 撞號會 throw(PK)。 */
 export async function createOrder(
   deps: CommerceDb,
@@ -177,28 +246,47 @@ export async function createOrder(
   input: CreateOrderInput,
 ): Promise<void> {
   assertTable(table);
-  const now = Date.now();
-  let meta = input.meta && Object.keys(input.meta).length > 0 ? JSON.stringify(input.meta) : null;
-  if (meta && !(await orderColumns(deps, table)).has("meta")) {
-    console.warn(`[commerce-kit] ${table} has no meta column yet (apply the update); order ${input.orderNo} is saved without its checkout fields`);
-    meta = null;
-  }
-  const metaColumn = meta ? sql.raw(", meta") : sql.raw("");
-  const metaValue = meta ? sql`, ${meta}` : sql.raw("");
-  await deps.db.run(sql`
-    INSERT INTO ${sql.raw(table)}
-      (order_no, status, lines, subtotal, discount, shipping, total,
-       payment_provider, customer_name, customer_email, customer_phone,
-       ship_address, region, shipping_method, promo_code, created_at, updated_at${metaColumn})
-    VALUES
-      (${input.orderNo}, 'pending_payment', ${JSON.stringify(input.lines)},
-       ${input.amounts.subtotal}, ${input.amounts.discount},
-       ${input.amounts.shipping}, ${input.amounts.total},
-       ${input.paymentProvider}, ${input.customerName}, ${input.customerEmail},
-       ${input.customerPhone ?? null}, ${input.shipAddress ?? null},
-       ${input.region ?? null}, ${input.shippingMethod ?? null},
-       ${input.promoCode ?? null}, ${now}, ${now}${metaValue})
-  `);
+  const fields = await orderFields(deps, table, input);
+  await deps.db.run(sql`INSERT INTO ${sql.raw(table)} (${names(fields)}) VALUES (${values(fields)})`);
+}
+
+export interface PlaceOrderClaims {
+  /** 結帳那次送出的編號與內容指紋;同一個編號只會有一筆訂單(唯一索引)。表要有 request_id 欄。 */
+  request?: { id: string; hash: string } | null;
+  /** 要佔用的優惠碼用量:資格照樣檢查,而且折扣內容還是試算時的那一份(訂單金額是照它算的)。 */
+  promo?: { table: string; code: string; subtotal: number; type: string; value: number } | null;
+}
+
+/**
+ * 建立訂單,連同它佔用的優惠碼用量,同一個 batch:兩個都成立,或都沒發生。回 false = 沒有成立:這個請求編號
+ * 已經有訂單了,或優惠碼剛被用完、改掉(呼叫端各查一次就知道是哪一種)。
+ */
+export async function placeOrder(
+  deps: CommerceDb,
+  table: string,
+  input: CreateOrderInput,
+  { request, promo }: PlaceOrderClaims,
+): Promise<boolean> {
+  assertTable(table);
+  const fields = await orderFields(deps, table, input);
+  if (request) fields.push(["request_id", sql`${request.id}`], ["request_hash", sql`${request.hash}`]);
+  const orders = sql.raw(table);
+  const insert = sql`
+    INSERT INTO ${orders} (${names(fields)})
+    SELECT ${values(fields)}
+    WHERE ${promo ? promoEligible(promo) : sql`1 = 1`}
+    ${request ? sql`ON CONFLICT(request_id) DO NOTHING` : sql.raw("")}
+    RETURNING order_no
+  `;
+  if (!promo) return (await deps.db.all(insert)).length > 0;
+  const [placed] = await batchSql(deps, [
+    insert,
+    sql`
+      UPDATE ${sql.raw(promo.table)} SET used = used + 1, updated_at = ${Date.now()}
+      WHERE code = ${promo.code} AND EXISTS (SELECT 1 FROM ${orders} WHERE order_no = ${input.orderNo})
+    `,
+  ]);
+  return placed.length > 0;
 }
 
 export async function getOrder(
@@ -235,26 +323,52 @@ function bindPlaceholders(fragment: string, args: readonly (string | number)[]):
   return sql.join(chunks, sql.raw(""));
 }
 
+export interface OrderListOptions {
+  status?: OrderStatus;
+  /** 收款的 payment providerId。 */
+  provider?: string;
+  search?: RecordSearch;
+  /** 只要這幾張(出貨單),最多 90 張。 */
+  orderNos?: readonly string[];
+}
+
 export async function listOrders(
   deps: CommerceDb,
   table: string,
-  opts: { status?: OrderStatus; limit?: number; search?: RecordSearch } = {},
+  opts: OrderListOptions & { limit?: number; offset?: number } = {},
 ): Promise<CommerceOrder[]> {
   assertTable(table);
+  // orderNos:只要這幾張(出貨單)。空的 = 一張都不要,不是全部。一次最多 90 張(D1 一句最多 100 個參數)。
+  if (opts.orderNos && opts.orderNos.length === 0) return [];
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
-  // 1.40.0:加上搜尋(名字/電話/Email/訂單編號 + 期間,規則在 ext/record-search.ts)。
-  const search = recordSearchClauses(ORDER_SEARCH_FIELDS, opts.search ?? {});
-  const clauses = [...(opts.status ? ["status = ?"] : []), ...search.clauses];
-  const args = [...(opts.status ? [opts.status] : []), ...search.args];
-  const where = clauses.length
-    ? sql`WHERE ${bindPlaceholders(clauses.join(" AND "), args)}`
-    : sql.raw("");
+  const offset = Math.max(opts.offset ?? 0, 0);
   const rows = await deps.db.all<OrderRow>(sql`
     SELECT * FROM ${sql.raw(table)}
-    ${where}
-    ORDER BY created_at DESC LIMIT ${limit}
+    ${orderListWhere(opts)}
+    ORDER BY created_at DESC, order_no DESC LIMIT ${limit} OFFSET ${offset}
   `);
   return rows.map(rowToOrder);
+}
+
+/** 符合條件的訂單有幾筆(分頁用;條件同 listOrders)。 */
+export async function countOrders(deps: CommerceDb, table: string, opts: OrderListOptions = {}): Promise<number> {
+  assertTable(table);
+  const row = await deps.db.get<{ n: number }>(sql`SELECT COUNT(*) AS n FROM ${sql.raw(table)} ${orderListWhere(opts)}`);
+  return row?.n ?? 0;
+}
+
+function orderListWhere(opts: OrderListOptions): SQL {
+  // 1.40.0:加上搜尋(名字/電話/Email/訂單編號 + 期間,規則在 ext/record-search.ts)。
+  const search = recordSearchClauses(ORDER_SEARCH_FIELDS, opts.search ?? {});
+  const own: [string, string][] = [
+    ...(opts.status ? [["status = ?", opts.status] satisfies [string, string]] : []),
+    ...(opts.provider !== undefined ? [["payment_provider = ?", opts.provider] satisfies [string, string]] : []),
+  ];
+  const orderNos = opts.orderNos?.slice(0, 90);
+  const only = !orderNos ? [] : orderNos.length === 0 ? ["1 = 0"] : [`order_no IN (${orderNos.map(() => "?").join(", ")})`];
+  const clauses = [...own.map(([clause]) => clause), ...only, ...search.clauses];
+  const args = [...own.map(([, arg]) => arg), ...(orderNos ?? []), ...search.args];
+  return clauses.length ? sql`WHERE ${bindPlaceholders(clauses.join(" AND "), args)}` : sql.raw("");
 }
 
 /** 各狀態訂單數(admin 佇列 badge 用)。表未建好 → 空物件,別讓整頁炸掉。 */
@@ -294,6 +408,11 @@ export interface TransitionExtras {
   note?: string;
 }
 
+export interface TransitionOptions {
+  /** 優惠碼表:取消訂單時,它佔的那一次用量在同一個 batch 還回去。沒給 = 不動優惠碼。 */
+  promoTable?: string;
+}
+
 /** 匯款回報要寫的欄位。只寫給了的:沒有匯款人姓名的回報不碰 transfer_payer(舊表沒有這一欄)。 */
 function reportAssignments(extras: TransitionExtras): SQL[] {
   const reference =
@@ -314,6 +433,9 @@ function reportAssignments(extras: TransitionExtras): SQL[] {
  *
  * 1.63.0:訂單管理插件接手的訂單交給它(OrderManager.transition);插件停用時丟 OrderManagedError
  * (core 不碰別人的訂單)。
+ *
+ * 取消(options.promoTable 有給):還回優惠碼用量的那一句排在前面、條件和取消同一組來源狀態,兩句同一個 batch ——
+ * 兩個同時的取消只有先到的看得到「還沒取消」,所以剛好還一次。
  */
 export async function transitionOrder(
   deps: CommerceDb,
@@ -321,6 +443,7 @@ export async function transitionOrder(
   orderNo: string,
   to: OrderStatus,
   extras: TransitionExtras = {},
+  options: TransitionOptions = {},
 ): Promise<boolean> {
   assertTable(table);
   const owner = await resolveOrderOwner(deps, table, orderNo);
@@ -332,23 +455,31 @@ export async function transitionOrder(
     sources.map((s) => sql`${s}`),
     sql`, `,
   );
+  const now = Date.now();
+  const promoTable = to === "cancelled" ? options.promoTable : undefined;
+  const marksReturn = promoTable !== undefined && (await orderColumns(deps, table)).has("promo_returned_at");
   const assignments = sql.join(
     [
       sql`status = ${to}`,
       ...reportAssignments(extras),
+      ...(marksReturn ? [sql`promo_returned_at = CASE WHEN promo_code IS NOT NULL THEN ${now} END`] : []),
       sql`note = CASE
         WHEN ${extras.note ?? null} IS NULL THEN note
         ELSE COALESCE(note || char(10), '') || ${extras.note ?? null}
       END`,
-      sql`updated_at = ${Date.now()}`,
+      sql`updated_at = ${now}`,
     ],
     sql`, `,
   );
-  const rows = await deps.db.all<{ orderNo: string }>(sql`
+  const where = sql`order_no = ${orderNo} AND status IN (${sourceList})`;
+  const update = sql`
     UPDATE ${sql.raw(table)} SET ${assignments}
-    WHERE order_no = ${orderNo} AND status IN (${sourceList})
-    RETURNING order_no AS orderNo
-  `);
+    WHERE ${where}
+    RETURNING order_no
+  `;
+  const rows = promoTable
+    ? (await batchSql(deps, [promoGiveBack(promoTable, table, where, now), update]))[1]
+    : await deps.db.all(update);
   if (rows.length === 0) return false;
   // 2.0:訂單狀態一變,公開頁可能跟著變 —— 宣告式 script 的「最近成交」feed(publicFeeds)、賣出的件數。
   // 訂單表是 kit 定義的表,預設帶著 visitorFacing 記號(./visitor-facing.ts)。轉移是狀態機唯一的寫入口,
@@ -409,24 +540,117 @@ export async function setOrderNote(
   `);
 }
 
+export interface PaymentEvent {
+  providerId: string;
+  orderNo: string;
+  tradeNo: string | null;
+  /** payment:repeated:先前讓付款列變成 paid 的那一筆。 */
+  firstTradeNo: string | null;
+}
+
+/** payment:succeeded / payment:repeated 的 payload;沒有 orderNo = 和訂單無關,null。 */
+export function paymentEvent(payload: unknown): PaymentEvent | null {
+  if (payload === null || typeof payload !== "object") return null;
+  const raw = payload as Record<string, unknown>;
+  const text = (value: unknown) => (typeof value === "string" && value ? value : null);
+  const orderNo = text(raw.orderNo);
+  if (!orderNo) return null;
+  return { providerId: text(raw.providerId) ?? "", orderNo, tradeNo: text(raw.tradeNo), firstTradeNo: text(raw.firstTradeNo) };
+}
+
+/** 讓付款列變成 paid 的那一筆付款在紀錄裡的 key;之後的每一筆用自己的交易序號。 */
+const FIRST_PAYMENT = "first";
+
+/**
+ * 記下一筆和訂單對不上的付款,回傳有沒有記(同一筆只記一次:通知會重送)。單一條件式 UPDATE:`when` 是訂單要
+ * 符合的狀態。不動 status,也不動 updated_at(出貨後幾天內可以退貨是看它)。note 只寫在 core 自己的訂單上。
+ */
+export async function recordPaymentIssue(
+  deps: CommerceDb,
+  table: string,
+  issue: { orderNo: string; kind: PaymentIssueKind; providerId: string; tradeNo: string | null; duplicate?: boolean; note?: string; when: SQL },
+): Promise<boolean> {
+  assertTable(table);
+  if (!(await orderColumns(deps, table)).has("payment_issue_log")) {
+    console.error(`[commerce-kit] ${table} has no payment_issue column yet (apply the update); order ${issue.orderNo} received a payment it cannot take (${issue.kind}, ${issue.providerId}, trade ${issue.tradeNo ?? "?"})`);
+    return false;
+  }
+  const key = issue.duplicate && issue.tradeNo ? `trade:${issue.tradeNo}` : FIRST_PAYMENT;
+  const entry = JSON.stringify({ kind: "payment", key, providerId: issue.providerId, tradeNo: issue.tradeNo, at: Date.now() });
+  const rows = await deps.db.all<{ orderNo: string }>(sql`
+    UPDATE ${sql.raw(table)} SET
+      payment_issue = CASE WHEN payment_issue IS NULL OR payment_issue = 'unsettled' THEN ${issue.kind} ELSE payment_issue END,
+      payment_issue_log = json_insert(COALESCE(payment_issue_log, '[]'), '$[#]', json(${entry})),
+      note = CASE
+        WHEN ${issue.note ?? null} IS NULL OR managed_by IS NOT NULL THEN note
+        ELSE COALESCE(note || char(10), '') || ${issue.note ?? null}
+      END
+    WHERE order_no = ${issue.orderNo} AND (${issue.when})
+      AND NOT EXISTS (
+        SELECT 1 FROM json_each(COALESCE(payment_issue_log, '[]')) AS seen
+        WHERE json_extract(seen.value, '$.key') = ${key}
+      )
+    RETURNING order_no AS orderNo
+  `);
+  return rows.length > 0;
+}
+
+/** 附註裡指名一筆付款:「newebpay，交易序號 123」。 */
+export function paymentLabel(payment: { providerId: string; tradeNo: string | null }): string {
+  return payment.tradeNo ? `${payment.providerId}，交易序號 ${payment.tradeNo}` : payment.providerId;
+}
+
 /**
  * payment:succeeded 的統一監聽器 —— extension 在 hooks 綁定
  * `(payload) => markOrderPaid(services…, payload)`。刷卡回呼與匯款核帳都走這裡
  * (payment-kit settle.ts 統一帶 orderNo);查無此單 = 不是本商店的付款
  * (如 admin 測試付款),靜默略過。
+ *
+ * 訂單不能收這筆錢時不會安靜:已取消的訂單維持已取消,記成 payment_issue 讓店家處理;接手的插件停用了,
+ * 記成 unsettled 之後照樣丟 OrderManagedError。
  */
 export async function markOrderPaid(
   deps: CommerceDb,
   table: string,
   payload: unknown,
 ): Promise<void> {
-  const orderNo =
-    payload !== null &&
-    typeof payload === "object" &&
-    "orderNo" in payload &&
-    typeof (payload as { orderNo: unknown }).orderNo === "string"
-      ? (payload as { orderNo: string }).orderNo
-      : null;
-  if (!orderNo) return;
-  await transitionOrder(deps, table, orderNo, "paid");
+  const event = paymentEvent(payload);
+  if (!event) return;
+  await settleOrder(deps, table, event);
+}
+
+/** 一筆付款 → 訂單改成已付款,或記下為什麼不行。可以重複執行。note 是真的改了狀態時的附註。 */
+export async function settleOrder(
+  deps: CommerceDb,
+  table: string,
+  event: Pick<PaymentEvent, "providerId" | "orderNo" | "tradeNo">,
+  note?: string,
+): Promise<void> {
+  let moved: boolean;
+  try {
+    moved = await transitionOrder(deps, table, event.orderNo, "paid", note ? { note } : {});
+  } catch (error) {
+    if (error instanceof OrderManagedError) {
+      await recordPaymentIssue(deps, table, {
+        ...event,
+        kind: "unsettled",
+        when: sql`status IN ('pending_payment', 'awaiting_verify', 'cancelled')`,
+      });
+    }
+    throw error;
+  }
+  if (moved) return;
+  const received = `訂單取消後收到付款（${paymentLabel(event)}）`;
+  if (!(await orderColumns(deps, table)).has("payment_issue_log")) {
+    // 還沒按「套用更新」的表:至少寫在附註上(同一句只寫一次)。
+    const order = await getOrder(deps, table, event.orderNo);
+    if (order?.status === "cancelled" && !order.note?.includes(received)) await setOrderNote(deps, table, event.orderNo, received);
+    return;
+  }
+  await recordPaymentIssue(deps, table, {
+    ...event,
+    kind: "cancelled",
+    note: received,
+    when: sql`status = 'cancelled' AND managed_by IS NULL`,
+  });
 }

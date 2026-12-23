@@ -5,6 +5,7 @@ import type {
   DeclarativeLeafField,
 } from "./manifest";
 import { GALLERY_MAX, isMediaKey } from "./media-key";
+import { hasMarkdownTable, markdownToRichtext } from "./fields/richtext-markdown";
 import { hasUnplaceableImage } from "./fields/richtext-schema";
 import type { ExtraFieldDef } from "@/lib/extra-fields";
 
@@ -17,18 +18,19 @@ export const MEDIA_KEY_HINT =
   "or listed by core.media.list. Not a URL. An empty string removes the image.";
 
 /**
- * 1.69.1:richtext 欄位給模型看的說明。沒有它,模型只知道「字串或物件」:圖片的 src 用猜的
- * (猜成 media key,存得進去、前台不畫),也不知道 update 是整份取代。
+ * richtext 欄位給模型看的說明。沒有它,模型不知道圖片的 src 怎麼寫,也不知道 update 是整份取代。
+ * 字串當 Markdown 讀(fields/richtext-markdown.ts);Tiptap 文件照收(現有的 MCP 用戶端)。
  */
 export const RICHTEXT_HINT =
-  "Rich text. Plain text works (a blank line starts a new paragraph). For headings, lists, links or images send a " +
-  "Tiptap JSON document: { type: \"doc\", content: [nodes] }. Block nodes: paragraph, heading (attrs.level 2 or 3), " +
-  "bulletList / orderedList of listItem, blockquote, codeBlock, horizontalRule, image. Inline: text (marks: bold, " +
-  "italic, strike, code, link with attrs.href) and hardBreak. An image is its own block between paragraphs: " +
-  "{ type: \"image\", attrs: { src: \"/api/files/<media key>\", alt: \"what the picture shows\" } }, with the " +
-  "`key` from core.media.list or core.media.upload. The value replaces the whole field: when changing existing " +
-  "text, send every block again, not only the new ones. To change only some blocks of a top-level rich text " +
-  "field, use the entry's edit_text tool instead.";
+  "Rich text, written in Markdown: ## and ### headings, **bold**, *italic*, ~~strike~~, `code`, lists, > quotes, " +
+  "``` code blocks, --- and [links](https://…). A blank line starts a new paragraph. A picture goes on its own line: " +
+  "![what the picture shows](/api/files/<media key>), with the `key` from core.media.list or core.media.upload. " +
+  "HTML is dropped and tables are not supported. (A Tiptap JSON document is accepted too.) " +
+  "The value replaces the whole field: when changing existing text, send all of it, not only the new part. " +
+  "To change only some blocks of a top-level rich text field, use the entry's edit_text tool instead.";
+
+/** richtext 沒有表格:收下來只會變成一段豎線。 */
+export const RICHTEXT_TABLE_HINT = "Tables are not supported in rich text. Use a list, or headings with short paragraphs.";
 
 /** 圖片的 src 認不出來時退回給模型的訊息。 */
 export const RICHTEXT_IMAGE_HINT =
@@ -59,6 +61,12 @@ export const GALLERY_KEYS_HINT =
 // 來的欄位名會安靜地被寫進文件、或安靜地消失,兩種都不會有人發現。所以這裡一律
 // .strict() —— 打錯欄位名就當場退回並點名,這正是確認制想要的可見度。
 
+/** Markdown 字串裡編輯器放不進去的東西:回一句怎麼改,沒有就是 null。 */
+export function checkRichtextString(markdown: string): string | null {
+  if (hasMarkdownTable(markdown)) return RICHTEXT_TABLE_HINT;
+  return markdown.includes("![") && hasUnplaceableImage(markdownToRichtext(markdown).doc) ? RICHTEXT_IMAGE_HINT : null;
+}
+
 /** leaf 欄位 → 線上型別。刻意寬鬆:凡 provider 收得下的形狀,這裡都收得下。 */
 function leafSchema(field: DeclarativeLeafField): z.ZodType {
   switch (field.type) {
@@ -66,12 +74,16 @@ function leafSchema(field: DeclarativeLeafField): z.ZodType {
     case "slug":
       return z.string();
     case "richtext":
-      // provider 收 Tiptap JSON 文件物件,並向後相容純字串(寫入時升級為單段文件)。
+      // provider 收 Tiptap JSON 文件物件;字串由工具先當 Markdown 轉成文件(richtext-fields.ts)。
       // 比 provider 嚴的第二處(1.69.1):圖片的 src 認不出來就退回。provider 收得下(人在
       // 編輯器貼的外站圖片),但那張圖不會被畫出來;模型不會看前台,只能在這裡得到回饋。
       return z
         .union([z.string(), z.record(z.string(), z.unknown())])
-        .refine((v) => typeof v === "string" || !hasUnplaceableImage(v), { message: RICHTEXT_IMAGE_HINT })
+        .superRefine((v, ctx) => {
+          const problem =
+            typeof v === "string" ? checkRichtextString(v) : hasUnplaceableImage(v) ? RICHTEXT_IMAGE_HINT : null;
+          if (problem) ctx.addIssue({ code: "custom", message: problem });
+        })
         .describe(RICHTEXT_HINT);
     case "media":
       // storage key 字串。1.60.0 起在這裡就用 provider 的**同一支** isMediaKey 驗(不是複製

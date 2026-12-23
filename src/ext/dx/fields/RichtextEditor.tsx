@@ -34,6 +34,8 @@ export default function RichtextEditor({
 }: RichtextEditorProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 還在等 debounce 的那一份。 */
+  const pendingDoc = useRef<JSONContent | null>(null);
   // Keep the latest onChange without re-creating the editor (updated in effect,
   // never during render).
   const onChangeRef = useRef(onChange);
@@ -41,10 +43,23 @@ export default function RichtextEditor({
     onChangeRef.current = onChange;
   }, [onChange]);
 
-  const emit = useCallback((doc: JSONContent) => {
+  /** 等著送出的馬上送。打完字立刻按儲存時,按下去的那一刻編輯器先失焦,最後一句就趕得上。 */
+  const flush = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => onChangeRef.current(doc), DEBOUNCE_MS);
+    timer.current = null;
+    const doc = pendingDoc.current;
+    pendingDoc.current = null;
+    if (doc) onChangeRef.current(doc);
   }, []);
+
+  const emit = useCallback(
+    (doc: JSONContent) => {
+      if (timer.current) clearTimeout(timer.current);
+      pendingDoc.current = doc;
+      timer.current = setTimeout(flush, DEBOUNCE_MS);
+    },
+    [flush],
+  );
 
   const editor = useEditor({
     // Next.js SSR guard (Tiptap requirement): render only on the client.
@@ -61,6 +76,7 @@ export default function RichtextEditor({
       },
     },
     onUpdate: ({ editor: ed }) => emit(ed.getJSON()),
+    onBlur: flush,
   });
 
   useEffect(() => {

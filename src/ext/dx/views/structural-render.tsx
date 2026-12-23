@@ -29,7 +29,7 @@ function renderLeaf(
   if (field.type === "richtext") {
     return (
       <div className="richtext-content flex flex-col gap-2 [&_a]:text-indigo-600 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-gray-200 [&_blockquote]:pl-4 [&_blockquote]:text-gray-600 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:text-base [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6">
-        {renderRichtext(value)}
+        {renderRichtext(value, dims)}
       </div>
     );
   }
@@ -45,7 +45,7 @@ function renderLeaf(
     return (
       <MediaImage
         mediaKey={key}
-        alt=""
+        alt={d?.alt ?? ""}
         maxWidth={640}
         sizes="(max-width: 672px) 100vw, 640px"
         width={d?.width}
@@ -66,7 +66,7 @@ function renderLeaf(
             <MediaImage
               key={`${key}-${index}`}
               mediaKey={key}
-              alt=""
+              alt={d?.alt ?? ""}
               maxWidth={640}
               sizes="(max-width: 672px) 100vw, 640px"
               width={d?.width}

@@ -50,13 +50,13 @@ export interface BoundedText {
  *
  * 標注是重點,不是禮貌:模型看不到自己收到的是半份資料時,會把「列表只有三筆」當成事實。
  * 標注裡寫的下一步必須**真的能用**:`more` 是讀得到下一段的那個呼叫的 id;沒有的話(結果
- * 不是 read tool 來的)就不提。
+ * 不是 read tool 來的)就不提。`hint` 是工具自己說的更好的讀法(AgentTool.moreHint)。
  */
-export function boundedResult(raw: string, remaining: number, more?: { id: string; from?: number }): BoundedText {
+export function boundedResult(raw: string, remaining: number, more?: { id: string; from?: number; hint?: string }): BoundedText {
   const from = more?.from ?? 0;
   const rest = raw.slice(from);
   const next = (at: number): string =>
-    more ? ` To read on, call core.results.more with ${JSON.stringify({ id: more.id, from: at })}.` : "";
+    more ? ` To read on, call core.results.more with ${JSON.stringify({ id: more.id, from: at })}.${more.hint ? ` ${more.hint}` : ""}` : "";
   if (remaining <= 0) {
     return {
       content: `[omitted: no room left for tool results in this step; ${rest.length} characters were not shown.${next(from)}]`,

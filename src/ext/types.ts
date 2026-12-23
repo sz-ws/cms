@@ -6,6 +6,7 @@ import type { CoreServices } from "./services";
 import type { Capability } from "./capabilities";
 import { AGENT_TOOL_NAME_RE } from "./agent-tools";
 import type { AgentTool } from "./agent-tools";
+import { agentSkillsSchema, type AgentSkill } from "./agent-skills";
 import type {
   DeclarativeContentType,
   DeclarativeDashboardCard,
@@ -72,6 +73,11 @@ export interface SettingFieldBase {
    * 用的值標 false)。見 src/lib/visitor-facing.ts。
    */
   visitorFacing?: boolean;
+  /**
+   * AI 助理可以提案改這個設定(core.settings.update),管理者看過改前改後、核准才寫入。沒標 = 不行。
+   * 不要標會動到錢、登入、權限或程式碼的設定;secret 欄位不能標。
+   */
+  agentEditable?: boolean;
   /** 1.44.0:另一個設定是某個值時才顯示;key 寫同一個 extension 的設定 key。 */
   showWhen?: { key: string; equals: string | boolean };
 }
@@ -404,7 +410,8 @@ export interface Extension {
    * `shop.orders.verify` 去冒名另一個 extension 的動作。
    *
    * `kind:"write"` 是確認制的載體(spec §1.2),不是分類標籤:任何會寫入的動作都
-   * 必須標 write,否則它會在 agent loop 內被直接執行而不經人工確認。
+   * 必須標 write,否則它會在 agent loop 內被直接執行而不經人工確認。`risk` 說明它有多重
+   * (見 AgentTool.risk),沒寫就當最重的。
    */
   agentTools?: AgentTool[];
   // ── 1.60.0:agentGuide ──────────────────────────────────────────────────────
@@ -418,6 +425,12 @@ export interface Extension {
    */
   agentGuide?: LocalizedString;
   // ── end agentGuide ─────────────────────────────────────────────────────────
+  /**
+   * 這個插件教 AI 助理怎麼做的事(src/ext/agent-skills.ts)。助理平常只看到標題與「什麼時候用」,
+   * 要做那件事時才讀步驟,所以步驟可以寫得比 agentGuide 細。最多 AGENT_SKILLS_MAX 個。技能是文字,
+   * 不給權限:步驟裡提到的工具照樣要存在、照樣要核可。舊的 core 會安靜地忽略這個欄位。
+   */
+  agentSkills?: AgentSkill[];
   /**
    * 1.40.0:紀錄的狀態組(名稱與色調),全站識別 `<extId>:<id>`。後台用 <StatusBadge>
    * 畫;站台用 filter:statusSets 改名或補描述;每一筆可另掛描述(record-status.ts)。
@@ -597,6 +610,7 @@ const settingSchema = lazySchema(() => z
     required: z.boolean().optional(),
     secret: z.boolean().optional(),
     visitorFacing: z.boolean().optional(),
+    agentEditable: z.boolean().optional(),
     type: z.enum(["text", "textarea", "number", "boolean", "select", "color"]),
     unit: z.enum(["minutes"]).optional(),
     options: z
@@ -653,6 +667,9 @@ const settingSchema = lazySchema(() => z
         message: "swatches are only valid for color settings",
         path: ["swatches"],
       });
+    }
+    if (setting.secret && setting.agentEditable) {
+      ctx.addIssue({ code: "custom", message: "a secret setting cannot be agentEditable", path: ["agentEditable"] });
     }
     if (setting.secret && setting.default !== "") {
       ctx.addIssue({
@@ -733,6 +750,10 @@ const agentToolSchema = lazySchema(() => z.object({
   // schema 是「extension 宣告的 agentTools 長什麼樣」的單一來源,一個沒寫在這裡
   // 的欄位等於沒有人保證它的型別(寫成字串也照樣通過)。
   summarize: fn().optional(),
+  panelOnly: z.boolean().optional(),
+  subject: fn().optional(),
+  split: fn().optional(),
+  moreHint: z.string().optional(),
   // 1.33.0:結果的卡片式呈現(AgentTool.display)。同 summarize 只驗「是 function」
   // —— 它的回傳值另有一道守門(agent-loop 對每次呼叫的產物跑 agentDisplaySchema),
   // 而那道守門才是真正決定畫不畫的地方。這裡只確保宣告的欄位不是一個字串。
@@ -797,6 +818,7 @@ const manifestSchema = lazySchema(() => z
     layer: z.enum(["agency", "site"]).optional(),
     agentTools: z.array(agentToolSchema()).optional(),
     agentGuide: agentGuideSchema().optional(), // 1.60.0
+    agentSkills: agentSkillsSchema().optional(),
     statusSets: z.array(statusSetSchema()).max(10).optional(),
     publicFeeds: z
       .record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9-]{0,40}$/, "invalid feed name"), fn())
@@ -994,7 +1016,12 @@ export type HookName =
   // 1.28.0 起 payload 增帶 orderNo(payment-kit 的結算路徑統一填入;第三方
   // provider 不填仍合法)—— 消費端(commerce)靠它把付款對回自己的訂單,
   // 不必解讀各 gateway 形狀不一的 event。
-  | "payment:succeeded" // (payload: { providerId; orderNo?; event: unknown })
+  // tradeNo 是金流的交易序號(payment-kit 的結算路徑有就帶)。
+  | "payment:succeeded" // (payload: { providerId; orderNo?; tradeNo?; event: unknown })
+  // 付款列已經是 paid,又收到一次成功的通知(Notify 與 Return 都會來,所以很常見)。payment:succeeded 每筆
+  // 付款只觸發一次、不重來;這一個讓消費端補上那一次沒做成的事,並看得到第二筆交易(tradeNo 和 firstTradeNo
+  // 不同 = 同一張訂單付了兩次)。handler 必須可以重複執行。
+  | "payment:repeated" // (payload: { providerId; orderNo; tradeNo?; firstTradeNo?; event: unknown })
   | "extraction:completed" // (payload: { providerId; event: unknown })
   // 1.56.0:每一次成功登入之後(session 與 cookie 都已建好)。payload 是 SignedInEvent
   // (src/lib/signed-in.ts):{ userId; method; provider?; emailVerified }。

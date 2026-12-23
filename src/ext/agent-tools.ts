@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { SessionUser } from "@/lib/auth";
 import type { Locale } from "@/lib/i18n/index";
+import { runAsAgentWrite, type AgentWriteScope, type CapturedRevision, type WriteOrigin } from "@/lib/write-origin";
 import type { AgentDisplay } from "./agent-display";
 import type { AgentPreview } from "./agent-preview";
 import type { CoreServices } from "./services";
@@ -50,6 +51,14 @@ export function isRiskier(a: AgentToolRisk, b: AgentToolRisk): boolean {
   return RISK_ORDER[a] > RISK_ORDER[b];
 }
 
+/** 一次 write 呼叫要動的是什麼(AgentTool.subject)。 */
+export interface AgentToolSubject {
+  /** 給人認的名字,例:文章標題。確認卡用它分辨「更新一筆文章」是哪一篇。 */
+  title?: string;
+  /** 會被改到的每一筆 → 它現在的版本(例:id → updatedAt)。新增的不用列。 */
+  versions?: Record<string, string | number>;
+}
+
 export interface AgentTool {
   /** 全域唯一。慣例見 AGENT_TOOL_NAME_RE 與 spec §2 例子(content.<type>.list)。 */
   name: string;
@@ -71,6 +80,26 @@ export interface AgentTool {
    * 不認得的值,一樣當 `sensitive`。read tool 忽略這個欄位。
    */
   risk?: AgentToolRisk | ((ctx: AgentToolCtx, args: unknown) => Promise<AgentToolRisk>);
+  /**
+   * 只在後台面板提供,AI 連線(MCP)不列出、也不接受呼叫。面板上不論哪一種工作方式、風險
+   * 怎麼寫,都一定先出確認卡,給人看完預覽才執行;AI 連線的 write 是叫了就做。預覽是必要的那些動作(裝一個區塊、改設定)標 true。
+   */
+  panelOnly?: boolean;
+  /**
+   * 這次呼叫要動的是哪幾筆、各是什麼版本(write tool 用)。**只讀、不寫**。
+   *
+   * 確認卡發出時記下版本,按下核可、真的執行之前再問一次:中間被別人改過就不執行,並告訴
+   * 助理重讀 —— 不然等了十分鐘才核可的那一張,會安靜地蓋掉這十分鐘裡的修改。沒有它的 tool
+   * 不做這個檢查。
+   */
+  subject?(ctx: AgentToolCtx, args: unknown): Promise<AgentToolSubject>;
+  /**
+   * 一次呼叫改很多筆的 write:拆成一筆一次的參數(同一個 tool 再叫一次的參數)。面板因此能
+   * 逐筆預覽、逐筆取消勾選,而且每一筆各有稽核列與版本,可以單獨復原。省略 = 不拆。
+   */
+  split?(args: unknown): unknown[];
+  /** 結果太長被截斷時,多告訴模型一種更好的讀法(read tool 用),例:只讀內文的某一段。 */
+  moreHint?: string;
   /** args 驗證。Phase B 會轉成 JSON Schema 餵給 LLM。 */
   schema: z.ZodType;
   execute(ctx: AgentToolCtx, args: unknown): Promise<unknown>;
@@ -80,8 +109,8 @@ export interface AgentTool {
    * 為什麼要有這個方法:description 是寫給 LLM 看的英文,而確認卡那一行是 admin
    * **按下「確認執行」之前唯一讀到的字**。對一個繁中後台來說,那一行不該是英文。
    *
-   * 收到的 args 是 **LLM 的原始 input,未經 schema 驗證** —— write 在 loop 內永不
-   * 執行;agent-loop.ts 收下變更前會先過一次 schema,但傳進來的仍是模型送的原樣。
+   * 收到的 args 是 **LLM 送來的原樣** —— agent-loop.ts 收下變更前會先過一次
+   * schema,但傳進來的不是 schema 整理過的那一份。
    * 實作必須逐欄防禦性讀取(readStringArg 之類),任何欄位缺失都要生得出一句合理的
    * 話,而且**絕不 throw**:摘要炸掉會讓 admin 面前那張卡失去它唯一的說明。
    * 真的 throw 或回空字串時,loop 會退回推導版摘要 —— 但那是保險絲,不是設計。
@@ -181,8 +210,16 @@ export function defineAgentTool<S extends z.ZodType>(def: {
   kind: AgentToolKind;
   /** 見 AgentTool.destructive。 */
   destructive?: boolean;
-  /** 見 AgentTool.risk。函式版收到的是驗過 schema 的參數(resolveToolRisk 先 parse)。 */
-  risk?: AgentTool["risk"];
+  /** 見 AgentTool.risk。函式收到的是驗過 schema 的參數;schema 沒過就是 sensitive。 */
+  risk?: AgentToolRisk | ((ctx: AgentToolCtx, args: z.output<S>) => Promise<AgentToolRisk>);
+  /** 見 AgentTool.panelOnly。 */
+  panelOnly?: boolean;
+  /** 見 AgentTool.subject。收到的是驗過 schema 的參數。 */
+  subject?: (ctx: AgentToolCtx, args: z.output<S>) => Promise<AgentToolSubject>;
+  /** 見 AgentTool.split。收到的是驗過 schema 的參數。 */
+  split?: (args: z.output<S>) => z.input<S>[];
+  /** 見 AgentTool.moreHint。 */
+  moreHint?: string;
   schema: S;
   run: (ctx: AgentToolCtx, args: z.output<S>) => Promise<unknown>;
   /**
@@ -201,6 +238,7 @@ export function defineAgentTool<S extends z.ZodType>(def: {
   /** 見 AgentTool.preview。收到的是驗過 schema 的參數;schema 沒過就沒有預覽。 */
   preview?: (ctx: AgentToolCtx, args: z.output<S>) => Promise<AgentPreview | undefined>;
 }): AgentTool {
+  const { risk } = def;
   const tool: AgentTool = {
     name: def.name,
     description: def.description,
@@ -210,7 +248,30 @@ export function defineAgentTool<S extends z.ZodType>(def: {
     // 回傳型別寫著 Promise,呼叫端就有權只用 .catch()/await 攔錯。
     execute: async (ctx, args) => def.run(ctx, def.schema.parse(args)),
     ...(def.destructive === undefined ? {} : { destructive: def.destructive }),
-    ...(def.risk === undefined ? {} : { risk: def.risk }),
+    ...(risk === undefined
+      ? {}
+      : {
+          risk:
+            typeof risk === "string"
+              ? risk
+              : async (ctx: AgentToolCtx, args: unknown) => {
+                  const parsed = def.schema.safeParse(args);
+                  return parsed.success ? risk(ctx, parsed.data) : "sensitive";
+                },
+        }),
+    ...(def.panelOnly ? { panelOnly: true } : {}),
+    ...(def.moreHint ? { moreHint: def.moreHint } : {}),
+    ...(def.subject
+      ? { subject: async (ctx: AgentToolCtx, args: unknown) => def.subject!(ctx, def.schema.parse(args)) }
+      : {}),
+    ...(def.split
+      ? {
+          split: (args: unknown) => {
+            const parsed = def.schema.safeParse(args);
+            return parsed.success ? def.split!(parsed.data) : [args];
+          },
+        }
+      : {}),
     ...(def.summarize ? { summarize: def.summarize } : {}),
     ...(def.display ? { display: def.display } : {}),
     ...(def.preview
@@ -296,10 +357,10 @@ export async function resolveToolRisk(
   if (declared === undefined) return "sensitive";
   let risk: unknown = declared;
   if (typeof declared === "function") {
-    const parsed = tool.schema.safeParse(args);
-    if (!parsed.success) return "sensitive";
     try {
-      risk = await declared(ctx, parsed.data);
+      // defineAgentTool 的判定函式自己會先過 schema;手寫的 tool 不一定,所以這裡先擋。
+      if (!tool.schema.safeParse(args).success) return "sensitive";
+      risk = await declared(ctx, args);
     } catch (e) {
       console.error(`[agent-tools] "${tool.name}".risk failed`, e);
       return "sensitive";
@@ -310,7 +371,11 @@ export async function resolveToolRisk(
 
 /** invokeAgentTool 的結果。永不 throw,同 AiGenerateResult 哲學。 */
 export type AgentToolResult =
-  | { ok: true; result: unknown }
+  /**
+   * revision:這次執行寫出的內容版本(稽核列記下它,復原用)。沒寫內容就沒有;一次寫了不只
+   * 一筆也沒有 —— 只復原其中一筆會讓人以為整件事都退回去了。
+   */
+  | { ok: true; result: unknown; revision?: CapturedRevision }
   | { ok: false; error: string; issues?: string[] };
 
 function summarizeError(e: unknown): string {
@@ -328,6 +393,9 @@ function summarizeError(e: unknown): string {
  * 把它定在這裡,兩個端點(/chat 的 read 與 /execute 的 write)就不可能各記各的。
  * 錯誤字串截 200 字,與 ai:generate 的上游錯誤摘要慣例一致。
  *
+ * `origin`:誰在用這個 tool。省略 = 後台助理;/api/mcp 傳連線。執行期間寫的內容,版本歷史
+ * 都記在這個來源與 ctx.user 頭上(src/lib/write-origin.ts)。
+ *
  * 注意:本函式**不**檢查 kind 與 risk —— 「這個 write 現在可不可以執行」是呼叫端的責任
  * (agent-loop.ts 的 runWrite 與 agent-runs.ts 的 executeChangeSet),而且要在叫到這裡之前就決定。
  */
@@ -335,6 +403,7 @@ export async function invokeAgentTool(
   tool: AgentTool,
   ctx: AgentToolCtx,
   args: unknown,
+  origin: WriteOrigin = { kind: "assistant" },
 ): Promise<AgentToolResult> {
   const parsed = tool.schema.safeParse(args);
   if (!parsed.success) {
@@ -347,7 +416,11 @@ export async function invokeAgentTool(
     };
   }
   try {
-    return { ok: true, result: await tool.execute(ctx, parsed.data) };
+    const scope: AgentWriteScope = { origin, actorId: ctx.user.id, revisions: [] };
+    const result = await runAsAgentWrite(scope, () => tool.execute(ctx, parsed.data));
+    return scope.revisions.length === 1
+      ? { ok: true, result, revision: scope.revisions[0] }
+      : { ok: true, result };
   } catch (e) {
     console.error(`[agent-tools] "${tool.name}" failed`, e);
     return { ok: false, error: summarizeError(e) };

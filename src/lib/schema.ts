@@ -241,8 +241,17 @@ export const contentRevisions = sqliteTable(
       enum: ["create", "update", "restore"],
     }).notNull(),
     createdAt: integer("created_at").notNull(),
+    // migrations/0028:誰寫的(人 / 後台助理 / AI 連線)。NULL = 不知道(0028 之前的版本,
+    // 或沒有登入者的寫入)。originId 是 mcp_grants.id(刻意無 FK),originApp 是當時 App 的名字。
+    origin: text("origin", { enum: ["person", "assistant", "mcp"] }),
+    originId: text("origin_id"),
+    originApp: text("origin_app"),
   },
-  (t) => [index("content_revisions_content").on(t.contentId, t.createdAt)],
+  (t) => [
+    index("content_revisions_content").on(t.contentId, t.createdAt),
+    // migrations/0028:舊網址查詢(lib/forwarding-address.ts)。
+    index("content_revisions_type_slug").on(t.type, t.slug, t.createdAt),
+  ],
 );
 
 // core-v2 §3.2:declarative extension —— 儲存於 D1 的驗證後 manifest,request 時由 core 解讀。
@@ -260,6 +269,20 @@ export const declarativeExtensions = sqliteTable("declarative_extensions", {
   // 1.48.0(migrations/0020):manifest.scripts 的核准紀錄 JSON {hash, by, at}。
   // NULL = 沒核准或已停用;hash 與目前 manifest.scripts 對不上也不執行(ext/dx/scripts.ts)。
   scriptsApproval: text("scripts_approval"),
+});
+
+// migrations/0030:譯本跟著哪一份原文、翻的時候原文每一段的雜湊。用來回答「原文改了之後,譯本哪幾段
+// 過期了」。讀寫都在 src/ext/dx/translation.ts;手動建立的譯本沒有列。
+export const contentTranslations = sqliteTable("content_translations", {
+  contentId: text("content_id")
+    .primaryKey()
+    .references(() => contents.id, { onDelete: "cascade" }),
+  sourceId: text("source_id").notNull(),
+  sourceUpdatedAt: integer("source_updated_at").notNull(),
+  sourceHashes: text("source_hashes").notNull(), // JSON
+  /** 1 = 還有沒翻的欄位或段落。 */
+  pending: integer("pending").notNull().default(0),
+  updatedAt: integer("updated_at").notNull(),
 });
 
 // migrations/0027:宣告式插件被更新換掉之前的那一份(一個插件一列),後台「回到上一版」用。
@@ -398,6 +421,10 @@ export const agentAudit = sqliteTable(
     // migrations/0025:source = "mcp" 時那個 App 的名字(反正規化,連線撤銷後仍讀得懂);
     // 其餘來源為 NULL。
     app: text("app"),
+    // migrations/0028:這次執行寫出的版本,與它之前的那一版(復原 = 還原成那一版)。
+    // 沒寫內容、或一次寫了不只一筆 = NULL。無 FK:稽核列比版本活得久。
+    revisionId: text("revision_id"),
+    previousRevisionId: text("previous_revision_id"),
   },
   // 唯一的掃描路徑是「最近 N 列」。migration 的 SQL 建的是 `(at DESC)`;drizzle 的
   // index builder 型別在本版不接受欄位的排序方向,故此處只宣告欄位 —— 名稱與欄位
@@ -479,6 +506,8 @@ export const agentChanges = sqliteTable(
     // 完整的參數,不截斷:執行的就是這一份。
     args: text("args").notNull(),
     risk: text("risk", { enum: ["draft", "live", "sensitive"] }).notNull(),
+    // 卡片發出時看到的版本(agent-runs.ts 的 ChangeBasis);staged 時為 NULL。
+    basis: text("basis"),
     state: text("state", {
       enum: ["staged", "pending", "approved", "rejected", "running", "done", "failed", "stale"],
     }).notNull(),

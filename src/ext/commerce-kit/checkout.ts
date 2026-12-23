@@ -7,14 +7,17 @@ import type {
   ContentProvider,
   PaymentProvider,
 } from "../capabilities";
-import { createOrder } from "./orders";
+import { placeOrder } from "./orders";
 import {
-  normalizePromoCode,
-  quotePromo,
-  redeemPromo,
-  restorePromoUse,
-  promoDiscount,
-} from "./promo";
+  discardOrder,
+  findRequest,
+  holdForPayment,
+  requestHash,
+  supportsRequests,
+  type CheckoutRequestClaim,
+} from "./order-request";
+import { reconcilePayment } from "./payment-issues";
+import { normalizePromoCode, quotePromo, type PromoQuote } from "./promo";
 import { computeShippingOptions, type ShippingConfig } from "./shipping";
 import type { OrderAmounts, OrderLine } from "./types";
 import {
@@ -33,12 +36,18 @@ import {
 
 // commerce-kit:公開結帳協調器(POST /api/ext/<extId>/checkout,ApiRoute.public)。
 // 職責鏈:rate limit → 驗 body → 讀 catalog 重新計價(**永不信 client 價格**)→
-// 結帳欄位(1.63.0)→ 解析付款方式 → provider.createCheckout → 建訂單列 → 回 { orderNo, session }。
+// 結帳欄位(1.63.0)→ 解析付款方式 → 建訂單列(連同優惠碼用量)→ provider.createCheckout → 回 { orderNo, session }。
 //
-// 順序刻意是「先 payment session、後 commerce 訂單」:provider.createCheckout
-// 成功時已寫入自己的 pending 付款列,若反過來先建訂單而 provider 失敗,會留下
-// 一筆永遠付不了的 pending_payment 訂單。gateway 回呼不可能先於瀏覽器拿到
-// session,所以這個順序沒有 race。
+// 順序是「先 commerce 訂單、後 payment session」:訂單列上唯一的 request_id 是這次送出的名額,先寫下它,同一次
+// 送出的第二個請求(連線逾時重送、連按兩下)才會回到這筆訂單,而不是再開一次付款。付款開不了時(先問
+// provider.checkReady,再看 createCheckout 的回覆)把剛成立的訂單刪掉、還回優惠碼,不留付不了的訂單;中途
+// Worker 停掉留下的那一筆,客人重送時會替它開付款。
+//
+// 重送(同一個 requestId)的規則:
+//   內容不同             → 409 request_used,不透露那筆訂單的任何事(可能是別人的)
+//   還在等付款           → 同一筆訂單,新的一份付款 session
+//   已經付過(含取消後才付) → 409 order_already_paid,帶訂單編號
+//   取消了、退款了        → 409 order_closed(結帳頁換一個編號再送一次,就是新的訂單)
 
 const MAX_ITEMS = 50;
 
@@ -71,8 +80,8 @@ const bodySchema = lazySchema(() => z
     /** 1.63.0:插件宣告的結帳欄位(`<providerId>.<key>` → 值,見 checkout-fields.ts)。 */
     fields: checkoutFieldsBodySchema.optional(),
     /**
-     * 1.63.0:結帳頁每次送出帶的請求編號。接手訂單的插件用它讓重送不重複建單;core 的結帳不用它,
-     * 收下是為了結帳頁不管誰接手都送同一種 body。
+     * 1.63.0:結帳頁每次送出帶的請求編號:同一份內容重送用同一個,內容改了換一個。同一個編號只成立一筆
+     * 訂單(檔頭)。沒帶、或訂單表還沒有 request_id 欄:每次送出都是新的一筆。
      */
     requestId: z.string().uuid().optional(),
   })
@@ -98,6 +107,19 @@ function randomBase36(length: number): string {
 function defaultOrderNo(): string {
   const time = Date.now().toString(36).toUpperCase();
   return `SO${time}${randomBase36(8)}`;
+}
+
+/** 一次送出的內容,排成固定的順序(requestHash 用):同樣的東西重送,指紋一樣。 */
+function contentOf(body: z.infer<ReturnType<typeof bodySchema>>, qtyById: ReadonlyMap<string, number>): unknown {
+  const sorted = <T>(entries: Iterable<[string, T]>) => [...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return [
+    sorted(qtyById),
+    body.name, body.email, body.phone ?? "", body.address ?? "",
+    body.region ?? "", body.shippingMethodId ?? "",
+    normalizePromoCode(body.promoCode ?? ""),
+    body.method,
+    sorted(Object.entries(body.fields ?? {})),
+  ];
 }
 
 /** gateway 商品描述:首件品名 + 件數,截到 50 字(newebpay 上限)。 */
@@ -164,6 +186,46 @@ export interface CheckoutSuccessBody {
   expiresAt?: number;
 }
 
+/**
+ * 同一個請求編號已經有訂單時的回覆;沒有 → null(照一般的結帳走)。內容比對過才會用到那筆訂單的資料,而回覆裡
+ * 只有訂單編號、金額與付款 session。
+ */
+async function replayCheckout(ctx: ApiCtx, table: string, claim: CheckoutRequestClaim): Promise<Response | null> {
+  const refuse = (error: string, extra: Record<string, unknown> = {}, status = 409) =>
+    Response.json({ ok: false, error, ...extra }, { status });
+  // 兩次:查到之後訂單剛好付款、取消或被刪掉時,照新的樣子再答一次。
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const found = await findRequest(ctx.services, table, claim);
+    if (found.kind === "none") return null;
+    if (found.kind === "other") return refuse("request_used");
+    const { order } = found;
+    const paid = () => refuse("order_already_paid", { orderNo: order.orderNo });
+    if (found.paidWhileCancelled) return paid();
+    if (order.status === "cancelled" || order.status === "refunded") return refuse("order_closed");
+    if (order.status !== "pending_payment" && order.status !== "awaiting_verify") return paid();
+
+    // 用這筆訂單成立時的付款方式:設定之後改過也一樣。
+    const provider = ctx.services.providers.getById<PaymentProvider>("payment", order.paymentProvider);
+    if (!provider) return refuse("not_available", {}, 503);
+    if ((await provider.getStatus?.(order.orderNo))?.status === "paid") {
+      // 錢已經收到、訂單還沒跟上:補上,不要再給一份付款。
+      await reconcilePayment(ctx.services, table, { providerId: order.paymentProvider, orderNo: order.orderNo });
+      return paid();
+    }
+    if (!(await holdForPayment(ctx.services, table, order.orderNo))) continue;
+    const session = await provider.createCheckout({
+      orderNo: order.orderNo,
+      amount: order.amounts.total,
+      description: orderDescription(order.lines),
+      email: order.customerEmail,
+    });
+    if (!session.ok) return Response.json(session, { status: 422 });
+    const res: CheckoutSuccessBody = { ok: true, orderNo: order.orderNo, amounts: order.amounts, session };
+    return Response.json(res);
+  }
+  return null;
+}
+
 /** 公開結帳 handler 工廠。extension 以 `{ path: "checkout", public: true }` 掛上。 */
 export function createCommerceCheckoutHandler(opts: CommerceCheckoutOptions) {
   const productType = opts.productType ?? "catalog.product";
@@ -204,6 +266,15 @@ export function createCommerceCheckoutHandler(opts: CommerceCheckoutOptions) {
     for (const item of body.items) {
       qtyById.set(item.productId, (qtyById.get(item.productId) ?? 0) + item.qty);
     }
+
+    // 同一次送出的重送:回到那筆訂單。放在計價之前 —— 商品之後改價、下架都不影響已成立的訂單。
+    const claim: CheckoutRequestClaim | null =
+      body.requestId && (await supportsRequests(ctx.services, opts.table))
+        ? { id: body.requestId, hash: await requestHash(contentOf(body, qtyById)) }
+        : null;
+    const replay = () => (claim ? replayCheckout(ctx, opts.table, claim) : null);
+    const earlier = await replay();
+    if (earlier) return earlier;
 
     // 伺服器計價:逐件讀 catalog,published-only,價格取自 content data。
     const content = ctx.services.providers.get<ContentProvider>("content");
@@ -256,37 +327,40 @@ export function createCommerceCheckoutHandler(opts: CommerceCheckoutOptions) {
       shipping = chosen.fee;
       shippingMethodName = chosen.name;
     }
-    /** 優惠碼動它之前的運費原價。核銷之後要據此還原 —— 見下面 redeemPromo 那一段。 */
-    const shippingFee = shipping;
 
-    // Phase 4 優惠碼:先唯讀試算(不合格 → 422 帶 reason,讓客人看得懂),
-    // 真正佔用量的原子核銷放在 payment session 之前(金額必須先定案)。
-    const promoCode =
-      opts.promoTable && body.promoCode ? normalizePromoCode(body.promoCode) : "";
-    let discount = 0;
-    if (promoCode) {
-      const quote = await quotePromo(ctx.services, opts.promoTable!, promoCode, subtotal);
-      if (!quote.ok) {
-        return Response.json(
-          { ok: false, error: "promo_invalid", reason: quote.reason },
-          { status: 422 },
-        );
+    // Phase 4 優惠碼:先唯讀試算(不合格 → 422 帶 reason,讓客人看得懂)。佔用量和訂單同一個 batch(placeOrder),
+    // 而且只在折扣內容還是試算時的那一份才成立;期間被 admin 改過,就照新的再試算一次。
+    const promoTable = opts.promoTable;
+    const promoCode = promoTable && body.promoCode ? normalizePromoCode(body.promoCode) : "";
+    type AppliedPromo = Extract<PromoQuote, { ok: true }>["promo"];
+    const price = async (): Promise<{ ok: true; amounts: OrderAmounts; promo: AppliedPromo | null } | { ok: false; res: Response }> => {
+      let discount = 0;
+      let fee = shipping;
+      let promo: AppliedPromo | null = null;
+      if (promoCode) {
+        const quote = await quotePromo(ctx.services, promoTable!, promoCode, subtotal);
+        if (!quote.ok) {
+          // 最後一次用量可能就是同一次送出的另一個請求剛佔走的:那筆訂單成立了,回到它。
+          const other = await replay();
+          return {
+            ok: false,
+            res: other ?? Response.json({ ok: false, error: "promo_invalid", reason: quote.reason }, { status: 422 }),
+          };
+        }
+        discount = quote.discount;
+        promo = quote.promo;
+        if (quote.freeShipping) fee = 0;
       }
-      discount = quote.discount;
-      if (quote.freeShipping) shipping = 0;
-    }
-
-    const amounts: OrderAmounts = {
-      subtotal,
-      discount,
-      shipping,
-      total: subtotal - discount + shipping,
+      const total = subtotal - discount + fee;
+      if (total < 1 || total > 99_999_999) {
+        return { ok: false, res: Response.json({ ok: false, error: "invalid_total" }, { status: 422 }) };
+      }
+      return { ok: true, promo, amounts: { subtotal, discount, shipping: fee, total } };
     };
-    if (amounts.total < 1 || amounts.total > 99_999_999) {
-      return Response.json({ ok: false, error: "invalid_total" }, { status: 422 });
-    }
+    let priced = await price();
+    if (!priced.ok) return priced.res;
 
-    const fields = await checkFields(ctx, body, lines, amounts);
+    const fields = await checkFields(ctx, body, lines, priced.amounts);
     if (!fields.ok) return fieldInvalidResponse(fields.body);
 
     const providerId = await opts.resolveProvider(ctx, body.method);
@@ -304,63 +378,62 @@ export function createCommerceCheckoutHandler(opts: CommerceCheckoutOptions) {
       return Response.json({ ok: false, error: "not_available" }, { status: 503 });
     }
 
-    // 原子核銷(佔一次用量)。quote 之後有 race 空窗(最後一次用量被搶走),
-    // 所以核銷失敗仍要處理:同樣回 promo_invalid。核銷後金額以 redeem 回傳列
-    // 重新推導 —— 兩次讀到的條件可能已被 admin 改過,以佔到的那筆為準。
-    if (promoCode) {
-      const redeemed = await redeemPromo(
-        ctx.services,
-        opts.promoTable!,
-        promoCode,
-        subtotal,
-      );
-      if (!redeemed) {
-        return Response.json(
-          { ok: false, error: "promo_invalid", reason: "exhausted" },
-          { status: 422 },
-        );
-      }
-      amounts.discount = promoDiscount(redeemed, subtotal);
-      // **兩個方向都要寫**,不是只有清零。quote 讀到 freeship 時上面已經把運費歸零,
-      // 若 admin 在 quote 與 redeem 之間把同一張碼改成 percent(upsert 不動 used,
-      // 是正常編輯),只清零不還原的結果是這張單同時拿到折扣**和**免運。
-      amounts.shipping = redeemed.type === "freeship" ? 0 : shippingFee;
-      amounts.total = amounts.subtotal - amounts.discount + amounts.shipping;
-      if (amounts.total < 1 || amounts.total > 99_999_999) {
-        await restorePromoUse(ctx.services, opts.promoTable!, promoCode);
-        return Response.json({ ok: false, error: "invalid_total" }, { status: 422 });
-      }
-    }
+    // 收款方式現在收不了款 → 訂單還沒寫就回答(和 createCheckout 失敗時同一種 body)。
+    const ready = (await provider.checkReady?.()) ?? { ok: true };
+    if (!ready.ok) return Response.json(ready, { status: 422 });
 
     const orderNo = generateOrderNo();
-    const session = await provider.createCheckout({
-      orderNo,
-      amount: amounts.total,
-      description: orderDescription(lines),
-      email: body.email,
-    });
-    if (!session.ok) {
-      // 訂單沒成立,補回優惠碼用量(best-effort)。
-      if (promoCode) {
-        await restorePromoUse(ctx.services, opts.promoTable!, promoCode);
-      }
-      return Response.json(session, { status: 422 });
+    for (let attempt = 0; ; attempt++) {
+      const placed = await placeOrder(
+        ctx.services,
+        opts.table,
+        {
+          orderNo,
+          lines,
+          amounts: priced.amounts,
+          paymentProvider: providerId,
+          customerName: body.name,
+          customerEmail: body.email,
+          customerPhone: body.phone,
+          shipAddress: body.address,
+          region: body.region,
+          shippingMethod: shippingMethodName,
+          promoCode: promoCode || undefined,
+          meta: fields.meta,
+        },
+        {
+          request: claim,
+          promo: priced.promo
+            ? { table: promoTable!, code: promoCode, subtotal, type: priced.promo.type, value: priced.promo.value }
+            : null,
+        },
+      );
+      if (placed) break;
+      // 沒成立:同一次送出的另一個請求先寫下了,或優惠碼在試算之後被用完、改掉。
+      const other = await replay();
+      if (other) return other;
+      if (attempt >= 2) return Response.json({ ok: false, error: "not_available" }, { status: 503 });
+      priced = await price();
+      if (!priced.ok) return priced.res;
     }
 
-    await createOrder(ctx.services, opts.table, {
-      orderNo,
-      lines,
-      amounts,
-      paymentProvider: providerId,
-      customerName: body.name,
-      customerEmail: body.email,
-      customerPhone: body.phone,
-      shipAddress: body.address,
-      region: body.region,
-      shippingMethod: shippingMethodName,
-      promoCode: promoCode || undefined,
-      meta: fields.meta,
-    });
+    const { amounts } = priced;
+    let session: CheckoutSession;
+    try {
+      session = await provider.createCheckout({
+        orderNo,
+        amount: amounts.total,
+        description: orderDescription(lines),
+        email: body.email,
+      });
+    } catch (error) {
+      await discardOrder(ctx.services, opts.table, orderNo, promoTable);
+      throw error;
+    }
+    if (!session.ok) {
+      await discardOrder(ctx.services, opts.table, orderNo, promoTable);
+      return Response.json(session, { status: 422 });
+    }
 
     const res: CheckoutSuccessBody = { ok: true, orderNo, amounts, session };
     return Response.json(res);

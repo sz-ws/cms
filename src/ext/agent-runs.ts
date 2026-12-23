@@ -4,8 +4,9 @@ import { agentChanges, agentRuns } from "@/lib/schema";
 import { adminUrlOf } from "./agent-admin-url";
 import { recordAgentToolRun } from "./agent-audit";
 import type { AgentPreview } from "./agent-preview";
+import { changePreview } from "./agent-tool-results";
 import { invokeAgentTool, isRiskier, resolveToolRisk } from "./agent-tools";
-import type { AgentTool, AgentToolCtx, AgentToolRegistry, AgentToolRisk } from "./agent-tools";
+import type { AgentTool, AgentToolCtx, AgentToolRegistry, AgentToolRisk, AgentToolSubject } from "./agent-tools";
 
 // 後台助理的一次執行(run)與它準備的一組變更(change set)。表見 migrations/0029。
 //
@@ -20,6 +21,11 @@ import type { AgentTool, AgentToolCtx, AgentToolRegistry, AgentToolRisk } from "
 // 決定(pending → approved / rejected)與領走(approved → running)都是帶條件的 UPDATE。
 // 連按兩下、兩個分頁、重送的請求都會走到這裡,只有一個改得動那一列。領走之後要是 worker
 // 中途沒了,那一項兩分鐘後標成 failed / interrupted —— 不重跑:它可能已經做到一半。
+//
+// ── 人核可的是當時看到的那件事 ──────────────────────────────────────────────
+// 卡片可能擺了一天才被按下。發出時記著要改的那幾筆是哪一版(ChangeBasis),執行前再看一次:
+// 被別人改過、或風險變高,那一項就不做(stale),並告訴模型重讀。同一組裡前面的項目改到同一筆
+// 不算別人改的,但預覽得跟卡片上的一樣才繼續。
 
 /** 人在面板上選的工作方式。模型沒有任何管道可以改它。 */
 export type AgentMode = "ask" | "draft";
@@ -52,6 +58,8 @@ export interface AgentChangeItem {
   /** 給人看的參數:太長的字會截短(執行用的是 server 存的完整那一份)。 */
   args: unknown;
   summary: string;
+  /** 動的是哪一筆(文章標題)。tool 有說才有。 */
+  title?: string;
   risk: AgentToolRisk;
   /** 會改動什麼。tool 有提供才有;沒有時卡片顯示參數。 */
   preview?: AgentPreview;
@@ -80,6 +88,8 @@ export interface AgentChangeResult {
   error?: string;
   /** 結果帶著後台網址時(只收站內的 /admin/…)。 */
   adminUrl?: string;
+  /** 這一項留下了版本,可以在執行紀錄復原。 */
+  undo?: boolean;
 }
 
 export interface AgentChangeDecision {
@@ -88,6 +98,21 @@ export interface AgentChangeDecision {
 }
 
 export type AgentChangeRow = typeof agentChanges.$inferSelect;
+
+/** 卡片發出時看到的東西:要改的那幾筆的版本,與預覽的雜湊。 */
+export interface ChangeBasis {
+  versions: Record<string, string | number>;
+  preview: string;
+}
+
+/** 做完的一項存什麼。`after`:同一組後面的項目也要動同一筆時,記下做完之後的版本。 */
+interface StoredOutcome {
+  /** 給模型看的結果;太長就是截短的字串。 */
+  result: unknown;
+  adminUrl?: string;
+  undo?: true;
+  after?: Record<string, string | number>;
+}
 
 /** 一組最多幾項。再多就沒有人會真的看。 */
 export const CHANGE_SET_MAX_ITEMS = 25;
@@ -115,6 +140,32 @@ function parseJson(raw: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** 穩定的短雜湊。 */
+export async function shortHash(text: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return [...digest.slice(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** 問 tool 這次要動哪幾筆。沒有宣告或問不到 → null。 */
+export async function toolSubject(tool: AgentTool, ctx: AgentToolCtx, args: unknown): Promise<AgentToolSubject | null> {
+  if (!tool.subject) return null;
+  try {
+    return await tool.subject(ctx, args);
+  } catch (e) {
+    console.error(`[agent-runs] "${tool.name}".subject failed`, e);
+    return null;
+  }
+}
+
+export async function changeBasis(
+  subject: AgentToolSubject | null,
+  preview: AgentPreview | undefined,
+): Promise<ChangeBasis | null> {
+  return subject?.versions
+    ? { versions: subject.versions, preview: await shortHash(JSON.stringify(preview ?? null)) }
+    : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -264,18 +315,17 @@ export async function stagedChanges(runId: string): Promise<AgentChangeRow[]> {
 }
 
 /**
- * 把準備好的那幾項發成一組、放上確認卡。`risks` 是發出當下重新判定的風險 —— 卡片顯示的
- * 與之後複查時比對的,必須是同一個值。
+ * 把準備好的那幾項發成一組、放上確認卡。風險與 basis 都是發出當下算的 —— 卡片顯示的
+ * 與之後複查時比對的,必須是同一份。
  */
 export async function issueChangeSet(
-  rows: readonly AgentChangeRow[],
-  risks: ReadonlyMap<string, AgentToolRisk>,
+  changes: readonly { row: AgentChangeRow; risk: AgentToolRisk; basis: ChangeBasis | null }[],
 ): Promise<string> {
   const setId = crypto.randomUUID();
-  const [first, ...rest] = rows.map((row) =>
+  const [first, ...rest] = changes.map(({ row, risk, basis }) =>
     db()
       .update(agentChanges)
-      .set({ setId, state: "pending", risk: risks.get(row.id) ?? "sensitive" })
+      .set({ setId, state: "pending", risk, basis: basis && JSON.stringify(basis) })
       .where(and(eq(agentChanges.id, row.id), eq(agentChanges.state, "staged"))),
   );
   if (first) await db().batch([first, ...rest]);
@@ -365,6 +415,47 @@ async function settle(
     .where(eq(agentChanges.id, row.id));
 }
 
+const storedOutcome = (row: AgentChangeRow): StoredOutcome | undefined =>
+  row.result === null ? undefined : (parseJson(row.result) as StoredOutcome | undefined);
+
+const storedBasis = (row: AgentChangeRow): ChangeBasis | undefined =>
+  row.basis === null ? undefined : (parseJson(row.basis) as ChangeBasis | undefined);
+
+/** 卡片發出之後,這一項要動的東西變了沒有。變了就回一句給模型看的原因。 */
+async function changedSince(
+  row: AgentChangeRow,
+  set: readonly AgentChangeRow[],
+  tool: AgentTool,
+  ctx: AgentToolCtx,
+  args: unknown,
+): Promise<string | null> {
+  const basis = storedBasis(row);
+  if (!basis) return null;
+  const again = "Nothing was written. Read it again and prepare the change again if it still makes sense.";
+  const now = (await toolSubject(tool, ctx, args))?.versions;
+  if (!now) return `could not check whether the entry is still the one the administrator saw. ${again}`;
+  const ours: Record<string, string | number> = Object.assign({}, ...set.map((other) => storedOutcome(other)?.after ?? {}));
+  const keys = [...new Set([...Object.keys(basis.versions), ...Object.keys(now)])];
+  const untouched = keys.every((key) => now[key] === basis.versions[key]);
+  if (untouched) return null;
+  if (!keys.every((key) => now[key] === (Object.hasOwn(ours, key) ? ours[key] : basis.versions[key]))) {
+    return `the entry was changed after this change was put up for approval. ${again}`;
+  }
+  // 只有同一組前面的項目動過它。各改各的可以接著做;互相影響(同一段內文改兩次)就不行。
+  const preview = await shortHash(JSON.stringify((await changePreview(tool, ctx, args)) ?? null));
+  return preview === basis.preview
+    ? null
+    : `an earlier item in the same review changed the same text, so this one would no longer do what the administrator saw. ${again}`;
+}
+
+/** 同一組還有別項要動同一筆嗎。有才需要多問一次做完之後的版本。 */
+function sharesEntry(row: AgentChangeRow, set: readonly AgentChangeRow[]): boolean {
+  const mine = Object.keys(storedBasis(row)?.versions ?? {});
+  return set.some(
+    (other) => other.id !== row.id && mine.some((key) => Object.hasOwn(storedBasis(other)?.versions ?? {}, key)),
+  );
+}
+
 async function runChange(row: AgentChangeRow, tool: AgentTool | null, ctx: AgentToolCtx): Promise<void> {
   const args = parseJson(row.args);
   if (!tool || tool.kind !== "write") {
@@ -376,6 +467,9 @@ async function runChange(row: AgentChangeRow, tool: AgentTool | null, ctx: Agent
   if (isRiskier(risk, row.risk)) {
     return settle(row, { state: "stale", error: `risk is now "${risk}", it was "${row.risk}" when approved` });
   }
+  const set = await changeSetRows(row.setId!, row.userId);
+  const changed = await changedSince(row, set, tool, ctx, args);
+  if (changed) return settle(row, { state: "stale", error: changed });
   const outcome = await invokeAgentTool(tool, ctx, args);
   await recordAgentToolRun({
     actor: ctx.user,
@@ -386,10 +480,16 @@ async function runChange(row: AgentChangeRow, tool: AgentTool | null, ctx: Agent
     outcome,
   });
   if (outcome.ok) {
-    return settle(row, {
-      state: "done",
-      result: clip(JSON.stringify(outcome.result ?? null) ?? "null", CHANGE_RESULT_MAX_CHARS),
-    });
+    const text = JSON.stringify(outcome.result ?? null) ?? "null";
+    const adminUrl = adminUrlOf(outcome.result);
+    const after = sharesEntry(row, set) ? (await toolSubject(tool, ctx, args))?.versions : undefined;
+    const stored: StoredOutcome = {
+      result: text.length > CHANGE_RESULT_MAX_CHARS ? clip(text, CHANGE_RESULT_MAX_CHARS) : (outcome.result ?? null),
+      ...(adminUrl ? { adminUrl } : {}),
+      ...(outcome.revision ? { undo: true as const } : {}),
+      ...(after ? { after } : {}),
+    };
+    return settle(row, { state: "done", result: JSON.stringify(stored) });
   }
   return settle(row, {
     state: "failed",
@@ -398,13 +498,14 @@ async function runChange(row: AgentChangeRow, tool: AgentTool | null, ctx: Agent
 }
 
 function toResult(row: AgentChangeRow): AgentChangeResult {
-  const adminUrl = row.result ? adminUrlOf(parseJson(row.result)) : undefined;
+  const { adminUrl, undo } = storedOutcome(row) ?? {};
   return {
     id: changeItemId(row),
     toolName: row.tool,
     state: row.state,
     ...(row.error ? { error: row.error } : {}),
     ...(adminUrl ? { adminUrl } : {}),
+    ...(undo ? { undo } : {}),
   };
 }
 
@@ -415,8 +516,8 @@ function modelContent(rows: readonly AgentChangeRow[]): string {
     items: rows.map((row) => ({
       item: changeItemId(row),
       tool: row.tool,
-      outcome: row.state === "stale" ? "not_run_risk_changed" : row.state,
-      ...(row.result ? { result: parseJson(row.result) ?? row.result } : {}),
+      outcome: row.state === "stale" ? "not_run_changed_since_review" : row.state,
+      ...(row.result ? { result: storedOutcome(row)?.result ?? null } : {}),
       ...(row.error ? { error: row.error } : {}),
       ...(row.reason ? { reason: row.reason } : {}),
     })),

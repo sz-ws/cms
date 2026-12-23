@@ -4,7 +4,7 @@ import { codeArgsSchema } from "@/ext/agent-code";
 import { agentDisplaySchema } from "@/ext/agent-display";
 import { agentPreviewSchema } from "@/ext/agent-preview";
 import type { AiChatContentBlock, AiChatMessage } from "@/ext/providers/ai";
-import { adminUrlOf } from "@/ext/agent-admin-url";
+import { adminPath } from "@/ext/agent-admin-url";
 import type { AgentChangeItem } from "@/ext/agent-loop";
 import { withStorage } from "./persist-keys";
 import { applyChangesResolution, findDanglingToolUseIds } from "./transcript";
@@ -126,6 +126,7 @@ const changeItemSchema = z
     toolName: z.string().min(1),
     args: z.unknown(),
     summary: z.string(),
+    title: z.string().optional(),
     risk: z.enum(["draft", "live", "sensitive"]),
     // 壞掉的預覽當作沒有(卡片退回參數表),不讓整份對話因此讀不回來。
     preview: agentPreviewSchema.optional().catch(undefined),
@@ -149,7 +150,8 @@ const changeResultSchema = z.object({
   adminUrl: z
     .string()
     .optional()
-    .transform((adminUrl) => adminUrlOf({ adminUrl })),
+    .transform(adminPath),
+  undo: z.boolean().optional(),
 });
 
 /** 舊版的一次一個提案。參數當時由瀏覽器送回去執行,那條路已經不在了。 */
@@ -169,15 +171,16 @@ const toolCallLogSchema = z.object({
   // 結果卡:直接吃 server 端那一份守門。這裡不另外定義,因為「什麼樣的 display
   // 畫得出來」的答案只有一個(agent-display.ts 的上限與 .strict()),而它已經寫好了。
   display: agentDisplaySchema.optional(),
-  change: z
-    .object({
-      state: z.enum(["done", "staged"]),
-      summary: z.string(),
-      adminUrl: z
-        .string()
-        .optional()
-        .transform((adminUrl) => adminUrlOf({ adminUrl })),
-    })
+  changes: z
+    .array(
+      z.object({
+        state: z.enum(["done", "staged"]),
+        summary: z.string(),
+        title: z.string().optional(),
+        adminUrl: z.string().optional().transform(adminPath),
+        undo: z.boolean().optional(),
+      }),
+    )
     .optional(),
 });
 

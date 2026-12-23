@@ -6,6 +6,8 @@
   that asks after it shows; 2.x).
 - `admin/attention`: which admin pages have something waiting, for the dot in the sidebar; any
   signed-in person, only for pages they can open (1.77.0).
+- `admin/agent/*`: the assistant (admin only). `chat` runs one stretch of work, `stop` ends a run, `execute` carries
+  out a change set the server itself issued: it takes item ids, never tool names or arguments.
 - `auth/*`: session login/logout.
 - `callback/*`: provider callback ingress (payment/extraction/...).
 - `ext/[extId]/*`: extension API dispatch (auto-CRUD for declarative content).
@@ -15,7 +17,7 @@
 - `mcp`: AI connections' MCP endpoint (bearer from `oauth/*`); `oauth/{register,token,revoke}`
   for the apps, `oauth/authorize` for the consent screen's buttons; `ai-connections/[id]`
   disconnects from Settings (1.59.0). Discovery lives in `app/.well-known/`.
-- `registry/*`: registry install endpoints.
+- `registry/*`: registry install endpoints. `install` also updates and goes back a version; scripts, a changed source and changes that harm existing content each need their own confirmation in the request.
 - `roles/*`: custom staff roles (admin only; 1.50.0).
 - `settings/*`: extension settings persistence.
 - `users/*`: admin user CRUD.

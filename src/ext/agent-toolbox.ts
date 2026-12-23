@@ -5,11 +5,11 @@ import {
   MORE_DESCRIPTION,
   PLAN_DESCRIPTION,
   REVIEW_DESCRIPTION,
-  findArgsSchema,
-  findDescription,
   moreArgsSchema,
   planArgsSchema,
   reviewArgsSchema,
+  shelvedNote,
+  toolGroup,
 } from "./agent-run-tools";
 import type { AgentTool, AgentToolRegistry } from "./agent-tools";
 import { toWireToolName } from "./providers/ai";
@@ -20,6 +20,9 @@ import type { AiToolDef } from "./providers/ai";
 
 /** 工具宣告(JSON)超過這麼多字元,就只留 core.*,其餘改成要用才找。 */
 export const TOOLS_INLINE_MAX_CHARS = 48_000;
+
+/** 不論多少都要用才載入的群組:宣告很長(做區塊的規格就有七千多字),而多數對話用不到。 */
+const ON_DEMAND_GROUPS: ReadonlySet<string> = new Set(["core.section"]);
 
 // ---------------------------------------------------------------------------
 // tools → JSON Schema
@@ -94,6 +97,7 @@ export const CORE_CODE_RUN = "core.code.run";
 export const CORE_CHANGES_REVIEW = "core.changes.review";
 export const CORE_PLAN_UPDATE = "core.plan.update";
 export const CORE_RESULTS_MORE = "core.results.more";
+/** 註冊在 registry 裡的那個搜尋工具(agent-tool-search.ts);loop 看它找到什麼就載入什麼。 */
 export const CORE_TOOLS_FIND = "core.tools.find";
 
 interface SyntheticTool {
@@ -118,8 +122,9 @@ export const HALTING_TOOLS: ReadonlySet<string> = new Set([CORE_UI_ASK, CORE_COD
  * 這次對話的工具清單。
  *
  * 撞名時合成的讓位給註冊的那一筆:它是可執行的,而合成那一筆只會讓模型呼叫到別的東西。
- * 例外是 core.tools.find —— 那是約定好可以由插件層提供的(回 `{ tools: [{ name }] }`),
- * 不算 bug,不吵。
+ *
+ * 收起來的工具靠 core.tools.find 找回來,所以站上沒有它時什麼都不收;什麼都沒收時,它也不必
+ * 佔位子。
  */
 export class Toolbox {
   private readonly defs: AiToolDef[];
@@ -134,21 +139,17 @@ export class Toolbox {
   ) {
     const tools = registry.list();
     this.defs = toAiToolDefs(tools);
-    this.shelved =
-      JSON.stringify(this.defs).length > TOOLS_INLINE_MAX_CHARS
-        ? tools.filter((tool) => !tool.name.startsWith("core."))
-        : [];
-    const extra: SyntheticTool[] =
-      this.shelved.length > 0
-        ? [{ name: CORE_TOOLS_FIND, description: findDescription(this.shelved), schema: findArgsSchema }]
-        : [];
-    this.synthetic = [...SYNTHETIC_TOOLS, ...extra].filter((tool) => {
+    const onDemand = tools.filter((tool) => ON_DEMAND_GROUPS.has(toolGroup(tool.name)));
+    const usual = this.defs.filter((def) => !onDemand.some((tool) => tool.name === def.name));
+    const tooMany = JSON.stringify(usual).length > TOOLS_INLINE_MAX_CHARS;
+    this.shelved = registry.get(CORE_TOOLS_FIND)
+      ? tools.filter((tool) => onDemand.includes(tool) || (tooMany && !tool.name.startsWith("core.")))
+      : [];
+    this.synthetic = SYNTHETIC_TOOLS.filter((tool) => {
       if (!registry.get(tool.name)) return true;
-      if (tool.name !== CORE_TOOLS_FIND) {
-        console.error(
-          `[agent-loop] a registered tool is named "${tool.name}"; the synthetic one stands down`,
-        );
-      }
+      console.error(
+        `[agent-loop] a registered tool is named "${tool.name}"; the synthetic one stands down`,
+      );
       return false;
     });
     this.byWire = new Map(
@@ -156,18 +157,22 @@ export class Toolbox {
     );
   }
 
-  /** 送給模型的那一份。已載入的接在後面、照載入順序:前面的部分不動,快取才讀得回來。 */
+  /** 送給模型的那一份。已載入的接在最後、照載入順序:前面的部分不動,快取才讀得回來。 */
   list(): AiToolDef[] {
     const shelved = new Set(this.shelved.map((tool) => tool.name));
     const byName = new Map(this.defs.map((def) => [def.name, def]));
     return [
-      ...this.defs.filter((def) => !shelved.has(def.name)),
-      ...this.loaded.flatMap((name) => (shelved.has(name) ? (byName.get(name) ?? []) : [])),
+      ...this.defs.flatMap((def) => {
+        if (shelved.has(def.name)) return [];
+        if (def.name !== CORE_TOOLS_FIND) return [def];
+        return shelved.size > 0 ? [{ ...def, description: def.description + shelvedNote(this.shelved) }] : [];
+      }),
       ...this.synthetic.map((tool) => ({
         name: tool.name,
         description: tool.description,
         inputSchema: toJsonSchema(tool.name, tool.schema),
       })),
+      ...this.loaded.flatMap((name) => (shelved.has(name) ? (byName.get(name) ?? []) : [])),
     ];
   }
 

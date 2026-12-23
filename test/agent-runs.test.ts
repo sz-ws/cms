@@ -23,6 +23,7 @@ import { AgentToolRegistryImpl, defineAgentTool } from "../src/ext/agent-tools";
 import { TOOL_RESULT_MAX_CHARS } from "../src/ext/agent-tool-results";
 import type { AiChatMessage, AiChatOptions } from "../src/ext/providers/ai";
 import { z } from "zod";
+import { toolSearchTool } from "../src/ext/agent-tool-search";
 import { ADMIN, calls, ctxOf, fakeSite, says, scripted } from "./fixtures/agent-chat-kit";
 
 const d1 = () => (env as { DB: D1Database }).DB;
@@ -31,7 +32,7 @@ const ASK: AiChatMessage[] = [{ role: "user", content: [{ type: "text", text: "�
 beforeAll(async () => {
   await createAgentRunTables(d1());
   await d1().exec(
-    "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT);",
+    "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT, revision_id TEXT, previous_revision_id TEXT);",
   );
   await d1().exec(
     "CREATE TABLE IF NOT EXISTS ai_usage (id TEXT PRIMARY KEY, at INTEGER NOT NULL, feature TEXT NOT NULL, mode TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, user_id TEXT NOT NULL, user_email TEXT NOT NULL, ok INTEGER NOT NULL, error TEXT);",
@@ -374,6 +375,7 @@ describe("工具太多時先收起來", () => {
     registry.register(
       defineAgentTool({ name: "core.site.info", description: "Site.", kind: "read", schema: z.object({}).strict(), run: async () => ({}) }),
     );
+    registry.register(toolSearchTool(() => registry.list()));
     return registry;
   }
 
@@ -391,6 +393,10 @@ describe("工具太多時先收起來", () => {
     expect(names(0)).toEqual([]);
     expect(model.seen[0]!.tools.map((tool) => tool.name)).toContain("core.site.info");
     expect(names(1)).toEqual(["shop.type42.list"]);
+    // 接在最後:前面的宣告一字不動,上游的快取才讀得回來。
+    const defs = (turn: number) => JSON.stringify(model.seen[turn]!.tools);
+    expect(defs(1).startsWith(defs(0).slice(0, -1))).toBe(true);
+    expect(model.seen[0]!.tools.find((tool) => tool.name === "core.tools.find")!.description).toContain("shop.type42");
     expect(resultsOf(transcript).at(-1)!.content).toContain('{"i":42}');
 
     const next = scripted([says("好")]);
@@ -400,6 +406,7 @@ describe("工具太多時先收起來", () => {
 
   it("工具少的站照舊全部列出來,沒有 core.tools.find", async () => {
     const { registry } = fakeSite();
+    registry.register(toolSearchTool(() => registry.list()));
     const model = scripted([says("好")]);
     await runAgentChat({ messages: ASK, system: "sys", ctx: ctxOf(ADMIN), registry, chat: model.chat });
     const names = model.seen[0]!.tools.map((tool) => tool.name);

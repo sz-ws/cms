@@ -85,7 +85,7 @@ const CTX = { user: ADMIN, services: {} } as unknown as AgentToolCtx;
 beforeAll(async () => {
   await createAgentRunTables(d1());
   await d1().exec(
-    "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT);",
+    "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT, revision_id TEXT, previous_revision_id TEXT);",
   );
   // 1.34.0:agent loop 每一次上游呼叫都會寫一列用量(src/ext/ai-usage.ts)。
   // 它 fail-open,少了這張表不會讓測試失敗 —— 但會在每一輪對話留下一則
@@ -1529,7 +1529,7 @@ describe("core.ui.ask:攔截(§4.6)", () => {
 
     if (outcome.status !== "ask") throw new Error(outcome.status);
     expect(outcome.toolUseId).toBe("tu-ask");
-    expect(outcome.toolCalls[0]!.change).toMatchObject({ state: "staged" });
+    expect(outcome.toolCalls[0]!.changes?.[0]).toMatchObject({ state: "staged" });
     expect(fakes.writeRun).not.toHaveBeenCalled();
 
     const next = await runAgentChat({
@@ -1907,7 +1907,7 @@ describe("core.code.run:攔截(§4.7)", () => {
       ]).chat,
     });
     expect(outcome.status).toBe("code");
-    expect(outcome.toolCalls[0]!.change).toMatchObject({ state: "staged" });
+    expect(outcome.toolCalls[0]!.changes?.[0]).toMatchObject({ state: "staged" });
     expect(fakes.writeRun).not.toHaveBeenCalled();
     expect(await writeRowCount()).toBe(0);
   });

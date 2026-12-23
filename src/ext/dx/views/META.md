@@ -12,8 +12,17 @@
   - `FormViewPage` + `FormView` (admin create/edit; ALSO used for public `view:"form"` via `mode:"public"`).
     `StatusToggle` + `PublishScheduleControl` are the publish controls; custom layouts
     (extensions/blog/layout.tsx) reuse them so publishing works the same everywhere.
+    Both editors run on `use-entry-editing.tsx`: a save carries the version the entry was
+    loaded with (`../edit-conflict.ts`; `EditConflictDialog` when someone saved first),
+    unsaved text is kept on this device and offered back (`local-draft.ts`, cleared after a
+    save and on sign-out), and leaving with unsaved changes asks first (`leave-guard.ts`).
+    `enter-submit.ts`: Enter in an input does not save. `AdminFormSurface` re-mounts the form
+    when the page brings a newer entry and nothing is unsaved.
   - `ListView` (public list).
-  - `DetailView` (public detail).
+  - `DetailView` (public detail). `forwardOrNotFound()` replaces `notFound()` for a slug with
+    no published entry: 307 to the entry's present address, else 404. Overrides use it too.
+  - `DetailView` (public detail). `media-dims.ts` reads each picture's size and library alt text;
+    the alt text is used where the content has none of its own.
 - **DO NOT** add extension-specific components here. An extension's own frontend kit
   belongs under `extensions/<id>/` — never imported by manifest, never living in this dir.
 - Progressive override (per surface) is handled via `src/ext/overrides.ts`,

@@ -106,6 +106,15 @@ function ResultLine({ result }: { result: AgentChangeResult }) {
 
 /** 開新分頁:離開這一頁會中止正在跑的工作。 */
 export function OpenLink({ href }: { href: string }) {
+  return <NewTabLink href={href} label="agent.changes.open" />;
+}
+
+/** 復原在執行紀錄那一頁,逐筆進行(那裡會先看內容後來有沒有人再改過)。 */
+export function UndoLink() {
+  return <NewTabLink href="/admin/agent/audit" label="agent.changes.undo" />;
+}
+
+function NewTabLink({ href, label }: { href: string; label: "agent.changes.open" | "agent.changes.undo" }) {
   const t = useT();
   return (
     <a
@@ -114,7 +123,7 @@ export function OpenLink({ href }: { href: string }) {
       rel="noopener"
       className="inline-flex items-center gap-0.5 text-[12px] font-medium text-ink/70 underline decoration-ink/20 underline-offset-2 transition-colors duration-150 hover:text-ink"
     >
-      {t("agent.changes.open")}
+      {t(label)}
       <ArrowUpRight className="size-3" />
     </a>
   );
@@ -305,7 +314,10 @@ function ItemHeading({ item }: { item: AgentChangeItem }) {
         </p>
         <RiskLabel risk={item.risk} />
       </div>
-      <p className="text-[14px] leading-relaxed break-words text-ink/85">{item.summary}</p>
+      <p className="text-[14px] leading-relaxed break-words text-ink/85">
+        {item.summary}
+        {item.title && <span className="text-ink/55"> · {item.title}</span>}
+      </p>
     </div>
   );
 }
@@ -400,7 +412,7 @@ export function ProposalCard({ set, resolution, results = [], running, onDecide 
                   <Checkbox
                     checked={reason === undefined}
                     disabled={running}
-                    aria-label={item.summary}
+                    aria-label={item.title ? `${item.summary} · ${item.title}` : item.summary}
                     onCheckedChange={(checked) => setSkip(item.id, checked ? null : "")}
                     className="mt-0.5"
                   />
@@ -428,6 +440,8 @@ export function ProposalCard({ set, resolution, results = [], running, onDecide 
             );
           })}
         </ul>
+
+        {!pending && results.some((result) => result.undo) && <UndoLink />}
 
         {pending && (
           <>

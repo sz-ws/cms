@@ -87,7 +87,7 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   // 2025-06-18 起 client 在初始化之後的請求帶這個標頭;帶了我們不認得的版本 → 400(規格)。
-  const { MCP_PROTOCOL_VERSIONS, handleMcpBody } = await import("@/ext/mcp-server");
+  const { MCP_PROTOCOL_VERSIONS, handleMcpBody, visibleTools } = await import("@/ext/mcp-server");
   const version = req.headers.get("mcp-protocol-version");
   if (version !== null && !(MCP_PROTOCOL_VERSIONS as readonly string[]).includes(version)) {
     return Response.json(
@@ -130,6 +130,7 @@ export async function POST(req: Request): Promise<Response> {
 
   const outcome = await handleMcpBody(body, parsed, {
     canWrite,
+    connectionId: caller.grantId,
     app: caller.app,
     locale,
     siteTitle: typeof siteTitle === "string" ? siteTitle.trim() : "",
@@ -145,7 +146,7 @@ export async function POST(req: Request): Promise<Response> {
         import("@/ext/providers/ai-chat"),
         loadRegistry(),
       ]);
-      const visible = canWrite ? built.list() : built.list("read");
+      const visible = visibleTools(built, canWrite);
       return loadAgentGuide({ locale, toolNames: visible.map((tool) => tool.name), toolName: toWireToolName });
     },
   });

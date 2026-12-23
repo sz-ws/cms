@@ -17,16 +17,19 @@ import { adminUrlOf } from "./agent-admin-url";
 import {
   CHANGE_ARGS_MAX_CHARS,
   CHANGE_SET_MAX_ITEMS,
+  changeBasis,
   changeItemId,
   isStopRequested,
   issueChangeSet,
   openRun,
   saveRun,
+  shortHash,
   stageChange,
   stagedChanges,
+  toolSubject,
 } from "./agent-runs";
 import type { AgentChangeSet, AgentMode, AgentPlanStep, AgentRun } from "./agent-runs";
-import { findArgsSchema, findTools, moreArgsSchema, planArgsSchema, toolGroup } from "./agent-run-tools";
+import { moreArgsSchema, planArgsSchema } from "./agent-run-tools";
 import {
   CORE_CHANGES_REVIEW,
   CORE_PLAN_UPDATE,
@@ -44,6 +47,7 @@ import {
   displayArgs,
   jsonText,
   resolveDisplay,
+  truncate,
 } from "./agent-tool-results";
 import { AI_USAGE_FEATURE_AGENT_CHAT, recordAiUsage } from "./ai-usage";
 import type { Locale } from "@/lib/i18n/index";
@@ -167,6 +171,18 @@ export type {
 } from "./agent-runs";
 
 /** 這一輪實際跑過的 tool(給面板的「工具呼叫」摺疊區用)。 */
+/** 一次 write 呼叫裡的一筆變更。 */
+export interface AgentChangeLog {
+  /** done = 已經執行(草稿模式);staged = 收進待核可的那一組,什麼都還沒發生。 */
+  state: "done" | "staged";
+  summary: string;
+  /** 動的是哪一筆。 */
+  title?: string;
+  adminUrl?: string;
+  /** 留下了版本,可以在執行紀錄復原。 */
+  undo?: boolean;
+}
+
 export interface AgentToolCallLog {
   toolName: string;
   ok: boolean;
@@ -183,7 +199,7 @@ export interface AgentToolCallLog {
    * 這是一個 write。done = 草稿模式下已經做了(面板要讓人看得見,不能只藏在摺疊區);
    * staged = 收進待核可的變更,還沒做。
    */
-  change?: { state: "done" | "staged"; summary: string; adminUrl?: string };
+  changes?: AgentChangeLog[];
 }
 
 /**
@@ -382,9 +398,7 @@ function canonical(value: unknown): unknown {
 }
 
 async function argsHash(value: unknown): Promise<string> {
-  const bytes = new TextEncoder().encode(jsonText(canonical(value)));
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return [...digest.slice(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return shortHash(jsonText(canonical(value)));
 }
 
 /**
@@ -627,6 +641,9 @@ class AgentLoop {
         message.content.flatMap((block) => (block.type === "tool_use" ? [block.name] : [])),
       ),
     );
+    // 管理員用 / 點名的工具也要在,不必讓模型再去找一次。
+    const asked = this.transcript.at(-1)?.content.flatMap((block) => (block.type === "text" ? [block.text] : []));
+    this.toolbox.load([...(asked ?? []).join("\n").matchAll(/\/([a-z0-9_.]+)/g)].map((match) => match[1]!));
     this.staged = (await stagedChanges(run.id)).length;
     const startedAt = Date.now();
 
@@ -811,7 +828,7 @@ class AgentLoop {
     });
     if (!outcome.ok) return this.refuse(use, { error: outcome.error, issues: outcome.issues });
     if (tool.name === CORE_TOOLS_FIND) this.toolbox.load(foundNames(outcome.result));
-    return this.answer(use, jsonText(outcome.result), { more: { id: use.id }, tool, result: outcome.result });
+    return this.answer(use, jsonText(outcome.result), { more: { id: use.id, hint: tool.moreHint }, tool, result: outcome.result });
   }
 
   /**
@@ -834,59 +851,106 @@ class AgentLoop {
       : null;
     if (problem) return this.refuse(use, { error: "invalid_args", issues: [problem] });
 
-    const args = jsonText(use.input);
-    if (args.length > CHANGE_ARGS_MAX_CHARS) {
+    if (jsonText(use.input).length > CHANGE_ARGS_MAX_CHARS) {
       return this.refuse(use, { error: "args_too_large", detail: `At most ${CHANGE_ARGS_MAX_CHARS} characters. Split the change.` });
     }
+    // 一次改很多筆的呼叫拆開來,每一筆各自預覽、核可、稽核、復原(AgentTool.split)。
+    const parts = tool.split ? tool.split(use.input) : [use.input];
+    if (parts.length > CHANGE_SET_MAX_ITEMS) {
+      return this.refuse(use, { error: "too_many_items", detail: `At most ${CHANGE_SET_MAX_ITEMS} entries in one call.` });
+    }
     const hash = await argsHash(use.input);
-    const summary = changeSummary(tool, use.input, this.locale);
+    const plan: { args: unknown; runNow: boolean; risk: AgentToolRisk }[] = [];
+    for (const args of parts) {
+      const risk = await resolveToolRisk(tool, ctx, args);
+      // panelOnly 的意思就是「一定要有人看過預覽」,風險寫成什麼都一樣。
+      plan.push({ args, risk, runNow: mode === "draft" && risk === "draft" && !tool.panelOnly });
+    }
+    const now = plan.filter((part) => part.runNow);
+    const later = plan.filter((part) => !part.runNow);
 
-    const risk = await resolveToolRisk(tool, ctx, use.input);
-    if (mode === "draft" && risk === "draft") {
-      if (run.writes[tool.name] === hash) {
-        return this.refuse(use, { error: "already_done", detail: "This exact change has just been made in this run. It was not made again." });
-      }
+    if (now.length > 0 && run.writes[tool.name] === hash) {
+      return this.refuse(use, { error: "already_done", detail: "This exact change has just been made in this run. It was not made again." });
+    }
+    const staged = await stagedChanges(run.id);
+    const waiting = new Map(staged.filter((row) => row.tool === tool.name).map((row) => [row.args, row]));
+    const fresh = later.filter((part) => !waiting.has(jsonText(canonical(part.args))));
+    if (later.length > 0 && fresh.length === 0 && now.length === 0) {
+      const row = waiting.get(jsonText(canonical(later[0]!.args)))!;
+      return this.refuse(use, { error: "already_staged", item: changeItemId(row), detail: "This exact change is already staged. It will not be staged twice." });
+    }
+    // 放不下就整個呼叫都不做:做一半會讓模型弄不清哪幾筆要再送一次。
+    if (staged.length + fresh.length > CHANGE_SET_MAX_ITEMS) {
+      return this.refuse(use, {
+        error: "change_set_full",
+        detail: `${staged.length} changes are waiting for review and one card holds ${CHANGE_SET_MAX_ITEMS}. Nothing from this call was staged. Call core.changes.review, then make this call again.`,
+      });
+    }
+
+    const changes: AgentChangeLog[] = [];
+    const done: unknown[] = [];
+    const failed: Record<string, unknown>[] = [];
+    for (const part of now) {
       // 按了停止之後不能再動站上的東西,哪怕是同一回合裡排在後面的。
       if (await isStopRequested(run.id)) {
-        return this.refuse(use, { error: "stopped", detail: "The administrator pressed stop. Nothing was executed." });
+        failed.push({ error: "stopped", detail: "The administrator pressed stop. Nothing was executed." });
+        break;
       }
-      const outcome = await invokeAgentTool(tool, ctx, use.input);
+      const outcome = await invokeAgentTool(tool, ctx, part.args);
       await recordAgentToolRun({
         actor: ctx.user,
         toolName: tool.name,
         kind: tool.kind,
         source: "chat",
-        args: use.input,
+        args: part.args,
         outcome,
       });
-      if (!outcome.ok) return this.refuse(use, { error: outcome.error, issues: outcome.issues });
-      run.writes[tool.name] = hash;
-      run.calls = {}; // 站上變了,同樣的查詢現在是新的問題。
+      if (!outcome.ok) {
+        failed.push({ error: outcome.error, issues: outcome.issues, ...(parts.length > 1 ? { args: part.args } : {}) });
+        continue;
+      }
+      done.push(outcome.result ?? null);
       const adminUrl = adminUrlOf(outcome.result);
-      return this.answer(use, jsonText({ status: "done", result: outcome.result ?? null }), {
-        change: { state: "done", summary, ...(adminUrl ? { adminUrl } : {}) },
+      const title = (await toolSubject(tool, ctx, part.args))?.title;
+      changes.push({
+        state: "done",
+        summary: changeSummary(tool, part.args, this.locale),
+        ...(title ? { title } : {}),
+        ...(adminUrl ? { adminUrl } : {}),
+        ...(outcome.revision ? { undo: true } : {}),
       });
     }
+    if (done.length > 0) {
+      if (failed.length === 0) run.writes[tool.name] = hash;
+      run.calls = {}; // 站上變了,同樣的查詢現在是新的問題。
+    }
 
-    const staged = await stagedChanges(run.id);
-    const canonicalArgs = jsonText(canonical(use.input));
-    const same = staged.find((row) => row.tool === tool.name && row.args === canonicalArgs);
-    if (same) {
-      return this.refuse(use, { error: "already_staged", item: changeItemId(same), detail: "This exact change is already staged. It will not be staged twice." });
+    const items: string[] = [];
+    for (const { args: partArgs, risk } of fresh) {
+      items.push(changeItemId(await stageChange(run, { tool: tool.name, args: jsonText(canonical(partArgs)), risk })));
+      changes.push({ state: "staged", summary: changeSummary(tool, partArgs, this.locale) });
     }
-    if (staged.length >= CHANGE_SET_MAX_ITEMS) {
-      return this.refuse(use, { error: "change_set_full", detail: `${CHANGE_SET_MAX_ITEMS} changes are waiting for review. Call this again after the administrator has decided.` });
+    this.staged = staged.length + items.length;
+
+    if (done.length === 0 && items.length === 0) {
+      const [first, ...others] = failed;
+      return this.refuse(use, { ...(first as ToolError), ...(others.length > 0 ? { others } : {}) });
     }
-    const row = await stageChange(run, { tool: tool.name, args: canonicalArgs, risk });
-    this.staged = staged.length + 1;
+    const many = parts.length > 1;
     return this.answer(
       use,
       jsonText({
-        status: "staged",
-        item: changeItemId(row),
-        note: "NOT executed. It waits for the administrator's approval together with your other staged changes. Carry on with the next one.",
+        status: items.length > 0 ? (done.length > 0 ? "partly_staged" : "staged") : "done",
+        ...(done.length > 0 ? (many ? { done } : { result: done[0] }) : {}),
+        ...(failed.length > 0 ? { failed } : {}),
+        ...(items.length > 0
+          ? {
+              ...(many ? { items } : { item: items[0] }),
+              note: "NOT executed. It waits for the administrator's approval together with your other staged changes. Carry on with the next one.",
+            }
+          : {}),
       }),
-      { change: { state: "staged", summary } },
+      { changes },
     );
   }
 
@@ -897,23 +961,6 @@ class AgentLoop {
       this.agentRun.plan = parsed.data.steps;
       this.emit({ type: "plan", steps: parsed.data.steps });
       return this.answer(use, jsonText({ ok: true }));
-    }
-    if (use.name === CORE_TOOLS_FIND) {
-      const parsed = findArgsSchema.safeParse(use.input);
-      if (!parsed.success) return this.refuse(use, { error: "invalid_args", issues: issueLines(parsed.error) });
-      const found = findTools(this.toolbox.shelved, parsed.data.query);
-      this.toolbox.load(found.map((tool) => tool.name));
-      return this.answer(
-        use,
-        jsonText(
-          found.length > 0
-            ? {
-                tools: found.map((tool) => ({ name: tool.name, kind: tool.kind, description: tool.description.slice(0, 200) })),
-                note: "These are in your tool list from your next step on.",
-              }
-            : { tools: [], groups: [...new Set(this.toolbox.shelved.map((tool) => toolGroup(tool.name)))] },
-        ),
-      );
     }
     return this.readMore(use);
   }
@@ -950,7 +997,7 @@ class AgentLoop {
     if (from >= text.length) {
       return this.refuse(use, { error: "past_the_end", detail: `The result is ${text.length} characters long.` });
     }
-    return this.answer(use, text, { more: { id, from } });
+    return this.answer(use, text, { more: { id, from, hint: tool.moreHint } });
   }
 
   // ── 組結果 ────────────────────────────────────────────────────────────────
@@ -970,10 +1017,10 @@ class AgentLoop {
     use: AiChatToolUse,
     text: string,
     extra: {
-      more?: { id: string; from?: number };
+      more?: { id: string; from?: number; hint?: string };
       tool?: AgentTool;
       result?: unknown;
-      change?: AgentToolCallLog["change"];
+      changes?: AgentChangeLog[];
     } = {},
   ): Handled {
     // write 與清單類的回覆很短,而且是模型下一步的依據:額度用完了也要留著。
@@ -992,7 +1039,7 @@ class AgentLoop {
         ok: true,
         truncated: bounded.truncated,
         ...(display ? { display } : {}),
-        ...(extra.change ? { change: extra.change } : {}),
+        ...(extra.changes ? { changes: extra.changes } : {}),
       },
     };
   }
@@ -1015,25 +1062,34 @@ class AgentLoop {
       if (opts.stop) return this.halt(opts.stop);
       return { status: "text", text: this.lastText, ...this.base() };
     }
-    const risks = new Map<string, AgentToolRisk>();
-    const items = await Promise.all(
+    const changes = await Promise.all(
       rows.map(async (row) => {
         const tool = registry.get(row.tool);
         const args = JSON.parse(row.args) as unknown;
-        const risk = tool ? await resolveToolRisk(tool, ctx, args) : "sensitive";
-        risks.set(row.id, risk);
-        const preview = tool ? await changePreview(tool, ctx, args) : undefined;
+        if (!tool) {
+          const item = { id: changeItemId(row), toolName: row.tool, args: displayArgs(args), summary: row.tool, risk: "sensitive" as const };
+          return { row, risk: item.risk, basis: null, item };
+        }
+        // 版本先讀、預覽後畫:中間被改過的話,執行前的比對會發現,不會反過來漏掉。
+        const subject = await toolSubject(tool, ctx, args);
+        const [risk, preview] = await Promise.all([resolveToolRisk(tool, ctx, args), changePreview(tool, ctx, args)]);
         return {
-          id: changeItemId(row),
-          toolName: row.tool,
-          args: displayArgs(args),
-          summary: tool ? changeSummary(tool, args, this.locale) : row.tool,
+          row,
           risk,
-          ...(preview ? { preview } : {}),
+          basis: await changeBasis(subject, preview),
+          item: {
+            id: changeItemId(row),
+            toolName: row.tool,
+            args: displayArgs(args),
+            summary: changeSummary(tool, args, this.locale),
+            ...(subject?.title ? { title: truncate(subject.title, 200) } : {}),
+            risk,
+            ...(preview ? { preview } : {}),
+          },
         };
       }),
     );
-    const setId = await issueChangeSet(rows, risks);
+    const setId = await issueChangeSet(changes);
     this.staged = 0;
     const toolUseId = opts.toolUseId ?? `review_${setId.replaceAll("-", "")}`;
     this.append({
@@ -1044,7 +1100,7 @@ class AgentLoop {
       status: "changes",
       text: this.lastText,
       toolUseId,
-      changeSet: { id: setId, items },
+      changeSet: { id: setId, items: changes.map((change) => change.item) },
       ...this.base(),
       ...(opts.stop ? { stop: opts.stop } : {}),
     };

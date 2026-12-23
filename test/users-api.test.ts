@@ -40,6 +40,17 @@ vi.mock("@/lib/public-cache", () => ({
   },
 }));
 
+const cookieState = vi.hoisted(() => ({ token: null as string | null }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (name: string) =>
+      name === "session" && cookieState.token ? { value: cookieState.token } : undefined,
+    set: () => {},
+    delete: () => {},
+  }),
+}));
+
+import { createSession } from "../src/lib/auth";
 import { PATCH, DELETE } from "../src/app/api/users/[id]/route";
 
 type TestEnv = { DB: D1Database };
@@ -81,9 +92,14 @@ beforeAll(async () => {
   await d1().exec(
     "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);",
   );
+  await d1().exec(
+    "CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL);",
+  );
 });
 
 beforeEach(async () => {
+  await d1().exec("DELETE FROM sessions;");
+  cookieState.token = null;
   await d1().exec("DELETE FROM users;");
   await d1().exec("DELETE FROM settings;");
   for (const u of [ADMIN, EDITOR]) {
@@ -206,6 +222,41 @@ describe("PATCH /api/users/[id] — updates", () => {
       .first<{ password_hash: string }>();
     expect(after?.password_hash).not.toBe(before?.password_hash);
     expect(after?.password_hash.length).toBeGreaterThan(20);
+  });
+});
+
+describe("PATCH /api/users/[id] — a new password signs the person out", () => {
+  const sessionsOf = async (userId: string) => {
+    const { results } = await d1()
+      .prepare("SELECT id FROM sessions WHERE user_id = ?")
+      .bind(userId)
+      .all<{ id: string }>();
+    return results.length;
+  };
+
+  it("ends every session of that person and nobody else's", async () => {
+    await createSession(EDITOR.id);
+    await createSession(EDITOR.id);
+    cookieState.token = await createSession(ADMIN.id);
+    const res = await PATCH(patchReq(EDITOR.id, { password: "newpass-123" }), params(EDITOR.id));
+    expect(res.status).toBe(200);
+    expect(await sessionsOf(EDITOR.id)).toBe(0);
+    expect(await sessionsOf(ADMIN.id)).toBe(1);
+  });
+
+  it("an admin changing their own password stays signed in here only", async () => {
+    await createSession(ADMIN.id);
+    const { getSessionUser } = await vi.importActual<typeof import("@/lib/auth")>("@/lib/auth");
+    cookieState.token = await createSession(ADMIN.id);
+    expect((await PATCH(patchReq(ADMIN.id, { password: "newpass-123" }), params(ADMIN.id))).status).toBe(200);
+    expect(await sessionsOf(ADMIN.id)).toBe(1);
+    expect((await getSessionUser())?.id).toBe(ADMIN.id);
+  });
+
+  it("a change without a password leaves the sessions alone", async () => {
+    await createSession(EDITOR.id);
+    await PATCH(patchReq(EDITOR.id, { name: "Ed", role: "guest" }), params(EDITOR.id));
+    expect(await sessionsOf(EDITOR.id)).toBe(1);
   });
 });
 

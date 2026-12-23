@@ -15,18 +15,31 @@ export type {
   OrderLine,
   OrderAmounts,
   CommerceOrder,
+  PaymentIssue,
+  PaymentIssueKind,
 } from "./types";
 export {
   createOrder,
   getOrder,
   listOrders,
+  countOrders,
   countByStatus,
   setOrderNote,
   transitionOrder,
   markOrderPaid,
   parseOrderMeta,
 } from "./orders";
-export type { CommerceDb, CreateOrderInput, TransitionExtras } from "./orders";
+export type { CommerceDb, CreateOrderInput, OrderListOptions, TransitionExtras, TransitionOptions } from "./orders";
+// 錢和訂單對不上時:補做、記下、店家處理(payment-issues.ts 檔頭)。
+export {
+  countPaymentIssues,
+  createPaymentIssueHandler,
+  listPaymentIssues,
+  reconcilePayment,
+  resolvePaymentIssue,
+  sweepPayments,
+} from "./payment-issues";
+export type { PaymentIssueAction } from "./payment-issues";
 // 1.63.0:訂單管理插件的合約(commerce:orders)。ManagedCommerceProvider 是它的舊名(./managed,之後的主版本拿掉)。
 export {
   ORDERS_CAPABILITY,
@@ -53,6 +66,9 @@ export type { CustomerOrderProof, OrderEmailProofAttempt } from "./customer-orde
 export type { ManagedCommerceProvider } from "./managed";
 export { ORDER_SEARCH_FIELDS } from "./orders";
 export { createCommerceCheckoutHandler } from "./checkout";
+// 購物車連結(/shop/cart?add=):商品名稱與價格的公開路由。組連結與讀連結在 cart-link.ts(client 直接 import)。
+export { cartProduct, createCartItemsHandler } from "./cart-items";
+export type { CartProduct } from "./cart-items";
 // 1.63.0:結帳欄位(capability commerce:checkout-fields)與訂單 meta。瀏覽器端的預先帶入在
 // checkout-prefill.ts(client 直接 import,不進這個 barrel)。
 export {

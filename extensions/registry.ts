@@ -20,6 +20,8 @@ import "./gallery-enhance";
 // Notion-style editor Layout and self-registers for the declarative `blog`
 // extension at module load. (docs/su-ext-cli-ideas.md §3)
 import "./blog/layout";
+// 同一個 blog 給 AI 助理的技能(agent-skills.ts registerAgentSkills)。
+import "./blog/skills";
 
 // 03 §3:Registry。唯一需要「手動維護」的檔案。
 // 安裝新 extension = 加一行 import + 加入陣列 + deploy。

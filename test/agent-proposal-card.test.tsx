@@ -88,7 +88,7 @@ describe("ProposalCard", () => {
     const html = render(items, {
       resolution: "decided",
       results: [
-        { id: "c1", toolName: tool, state: "done", adminUrl: "/admin/content/post/abc" },
+        { id: "c1", toolName: tool, state: "done", adminUrl: "/admin/content/post/abc", undo: true },
         { id: "c2", toolName: tool, state: "failed", error: "disk full" },
         { id: "c3", toolName: tool, state: "rejected" },
         { id: "c4", toolName: tool, state: "stale" },
@@ -97,7 +97,9 @@ describe("ProposalCard", () => {
     expect(html).toContain("執行了一部分");
     expect(html).toContain('href="/admin/content/post/abc"');
     expect(html).toContain("disk full");
-    expect(html).toContain("沒有執行：核可之後這筆資料變了");
+    // 復原的入口整張卡一個就好。
+    expect(html.match(/href="\/admin\/agent\/audit"/g)).toHaveLength(1);
+    expect(html).toContain("沒有執行：卡片出現之後，這筆資料變了");
     expect(html).not.toContain("確認執行");
     expect(html).not.toContain('role="checkbox"');
   });

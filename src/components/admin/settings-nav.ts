@@ -16,6 +16,7 @@ export const SETTINGS_AREAS: readonly SettingsArea[] = ["core", "style", "declar
 
 /** AI 設定那一區的 id(AI 連線排在它後面)。 */
 export const AI_SECTION_ID = "core-ai";
+export const AI_SKILLS_ID = "ai-skills";
 export const AI_CONNECT_ID = "ai-connect";
 export const EXTRA_FIELDS_ID = "extra-fields";
 export const CORE_ADDON_ID = "core-addon";
@@ -88,6 +89,7 @@ export interface SettingsNavInput {
   areaLabels: Readonly<Record<SettingsArea, string>>;
   /** 有給才會出現在清單上。 */
   panels: {
+    aiSkills?: SettingsNavText;
     aiConnect?: SettingsNavText;
     extraFields?: SettingsNavText;
     coreAddon?: SettingsNavText;
@@ -150,13 +152,16 @@ function coreItems(input: SettingsNavInput): SettingsNavItem[] {
   const groups = input.sections
     .filter((section) => sectionArea(section) === "core")
     .map((section) => fieldItem(section, locale));
-  const aiConnect = panels.aiConnect ? [panelItem("core", AI_CONNECT_ID, panels.aiConnect)] : [];
-  // AI 連線緊跟在 AI 設定後面;沒有 AI 那一區就排在其他核心設定之後。
+  const aiPanels = [
+    ...(panels.aiSkills ? [panelItem("core", AI_SKILLS_ID, panels.aiSkills)] : []),
+    ...(panels.aiConnect ? [panelItem("core", AI_CONNECT_ID, panels.aiConnect)] : []),
+  ];
+  // AI 技能、AI 連線緊跟在 AI 設定後面;沒有 AI 那一區就排在其他核心設定之後。
   const ai = groups.findIndex((item) => item.id === AI_SECTION_ID);
   const cut = ai === -1 ? groups.length : ai + 1;
   return [
     ...groups.slice(0, cut),
-    ...aiConnect,
+    ...aiPanels,
     ...groups.slice(cut),
     ...(panels.extraFields ? [panelItem("core", EXTRA_FIELDS_ID, panels.extraFields)] : []),
     ...(panels.coreAddon ? [panelItem("core", CORE_ADDON_ID, panels.coreAddon)] : []),

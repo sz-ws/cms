@@ -1,0 +1,270 @@
+import { agentWriteScope } from "@/lib/write-origin";
+import type { AgentToolRisk, AgentToolSubject } from "../agent-tools";
+import type { ContentEntry } from "../capabilities";
+import {
+  AGENT_PREVIEW_MAX_LINES,
+  AGENT_PREVIEW_MAX_TEXT,
+  type AgentPreview,
+  type AgentPreviewLine,
+} from "../agent-preview";
+import type { DeclarativeContentType, DeclarativeField } from "./manifest";
+import { checkContent, type ContentProblem } from "./content-checks";
+import { getContentPublishAt } from "./content-provider";
+import { richtextChangePreview, type RichtextStep } from "./fields/richtext-edit";
+import { richtextImageSrc, toDoc } from "./fields/richtext-schema";
+import {
+  RANGE_DEFAULT_COUNT,
+  dataWithMarkdown,
+  linkOrigin,
+  richtextRange,
+  type DroppedLink,
+  type RichtextRange,
+} from "./richtext-fields";
+import { displayValue, pickTitleField } from "./views/field-utils";
+
+// 內容工具共用的三件事:一筆內容讀出來給模型看的樣子、寫入之後回什麼、這次寫入訪客看不看得到。
+
+/** 一筆內容給人認的名字(規則同列表頁與關聯選擇器)。 */
+export function entryTitle(ct: DeclarativeContentType, entry: Pick<ContentEntry, "id" | "slug" | "data">): string {
+  const field = pickTitleField(ct.fields, ct.slugField);
+  return (field ? displayValue(field, entry.data[field.key]) : "").trim() || entry.slug || entry.id;
+}
+
+/** AgentTool.subject 的內容版:哪一筆、現在是哪一版。不在了就沒有版本可報。 */
+export function entrySubject(ct: DeclarativeContentType, entry: ContentEntry | null | undefined): AgentToolSubject {
+  return entry ? { title: entryTitle(ct, entry), versions: { [entry.id]: entry.updatedAt } } : {};
+}
+
+// ── 讀 ──────────────────────────────────────────────────────────────────────
+
+export interface EntryReadOptions {
+  /** 只要這幾個欄位;省略 = 全部。 */
+  fields?: readonly string[];
+  format?: "markdown" | "json";
+  blocks?: { field?: string; from: number; count?: number };
+}
+
+const richtextKeys = (ct: DeclarativeContentType) =>
+  ct.fields.filter((f) => f.type === "richtext").map((f) => f.key);
+
+/**
+ * get 的結果。預設 richtext 是 Markdown;format "json" 是存起來的原樣(1.x 的形狀,現有的 MCP
+ * 用戶端照舊)。給 blocks 就只回那一段內文,位置跟 edit_text 的 index 一樣。
+ */
+export function readEntry(
+  ct: DeclarativeContentType,
+  entry: ContentEntry,
+  options: EntryReadOptions,
+): ContentEntry | (Omit<ContentEntry, "data"> & { textBlocks?: Record<string, number> }) | (Pick<ContentEntry, "id" | "slug" | "status" | "updatedAt"> & RichtextRange) {
+  const format = options.format ?? "markdown";
+  if (options.blocks) {
+    const keys = richtextKeys(ct);
+    const field = options.blocks.field ?? (keys.length === 1 ? keys[0]! : undefined);
+    if (!field || !keys.includes(field)) {
+      throw new Error(
+        keys.length === 0
+          ? "blocks: this content type has no rich text field"
+          : `blocks.field: say which rich text field: ${keys.join(", ")}`,
+      );
+    }
+    const { id, slug, status, updatedAt } = entry;
+    return { id, slug, status, updatedAt, ...richtextRange(field, entry.data[field], options.blocks, format) };
+  }
+  const { data, ...row } = entry;
+  const picked = options.fields
+    ? Object.fromEntries(options.fields.flatMap((key) => (Object.hasOwn(data, key) ? [[key, data[key]]] : [])))
+    : data;
+  if (format === "json") return { ...row, data: picked };
+  const textBlocks = Object.fromEntries(
+    richtextKeys(ct).flatMap((key) => (picked[key] === undefined ? [] : [[key, (toDoc(picked[key]).content ?? []).length]])),
+  );
+  return {
+    ...row,
+    ...(Object.keys(textBlocks).length > 0 ? { textBlocks } : {}),
+    data: dataWithMarkdown(ct.fields, picked),
+  };
+}
+
+/** get 說明裡關於內文的那幾句。 */
+export const READ_NOTE =
+  "Rich text comes back as Markdown; `textBlocks` says how many blocks each rich text field has. " +
+  "Give `fields` to read only some fields. For a long text, read part of it: " +
+  `blocks: { from: 0 } returns up to ${RANGE_DEFAULT_COUNT} blocks with their \`index\` (the one edit_text takes), and \`next\` is where to continue. ` +
+  'format: "json" returns rich text as the stored Tiptap document. ';
+
+// ── 寫完回什麼 ──────────────────────────────────────────────────────────────
+
+export interface WriteWarning {
+  kind: ContentProblem["kind"] | "link_removed";
+  field: string;
+  block?: number;
+  message: string;
+}
+
+export interface WriteResult {
+  id: string;
+  slug: string | null;
+  status: "draft" | "published";
+  updatedAt: number;
+  adminUrl: string | null;
+  warnings: WriteWarning[];
+  /** 這次留下的版本;版本紀錄關著就沒有。 */
+  revisionId?: string;
+}
+
+/** 一次寫入最多列幾個警告(其餘用 core.site.worklist 看)。 */
+const WARNINGS_MAX = 12;
+/** 一次寫入最多問幾張圖的替代文字。 */
+const WRITE_MAX_IMAGES = 10;
+
+export function removedLinkWarnings(dropped: readonly DroppedLink[]): WriteWarning[] {
+  return dropped.map(({ field, href }) => ({
+    kind: "link_removed",
+    field,
+    message: `The link to "${href}" was removed and its words were kept: links must start with https://, http:// or mailto:.`,
+  }));
+}
+
+/** 後台編輯頁的網址;沒設網站網址時是站內路徑。 */
+export async function entryAdminUrl(editPath: string | null, id: string): Promise<string | null> {
+  if (!editPath) return null;
+  return `${(await linkOrigin()) ?? ""}${editPath}?id=${encodeURIComponent(id)}`;
+}
+
+/** 每一筆(同一種內容)值得處理的問題,一起查。檢查失敗絕不連累已經成立的寫入。 */
+export async function contentWarnings(
+  ct: DeclarativeContentType,
+  entries: readonly ContentEntry[],
+  maxImages: number,
+): Promise<Map<string, ContentProblem[]>> {
+  try {
+    const problems = await checkContent(entries.map((entry) => ({ fields: ct.fields, data: entry.data })), { maxImages });
+    return new Map(entries.map((entry, i) => [entry.id, problems[i] ?? []]));
+  } catch (error) {
+    console.error("[agent-entry] content checks failed", error);
+    return new Map();
+  }
+}
+
+/**
+ * 寫入工具的結果:不回整筆(模型剛寫過),只回它接下來用得到的,加上值得處理的問題。
+ */
+export async function writeResult(
+  ct: DeclarativeContentType,
+  editPath: string | null,
+  entry: ContentEntry,
+  dropped: readonly DroppedLink[] = [],
+): Promise<WriteResult> {
+  const [adminUrl, problems] = await Promise.all([
+    entryAdminUrl(editPath, entry.id),
+    contentWarnings(ct, [entry], WRITE_MAX_IMAGES),
+  ]);
+  // 取第一筆:provider 先留版本才派送 hook,hook 若又寫了別的內容,排在後面。
+  const captured = agentWriteScope()?.revisions[0];
+  return {
+    id: entry.id,
+    ...(captured ? { revisionId: captured.id } : {}),
+    slug: entry.slug,
+    status: entry.status,
+    updatedAt: entry.updatedAt,
+    adminUrl,
+    warnings: [...removedLinkWarnings(dropped), ...(problems.get(entry.id) ?? [])].slice(0, WARNINGS_MAX),
+  };
+}
+
+// ── 影響 ────────────────────────────────────────────────────────────────────
+
+/**
+ * 改這幾筆內容訪客看不看得到:現在是已發佈、這次要發佈、或排了發佈時間(時間到會自己上線,
+ * 不會再問人)→ live;都不是 → draft。讀現在的資料,不看模型怎麼說。
+ */
+export async function entriesRisk(
+  entries: readonly (Pick<ContentEntry, "id" | "status"> | null)[],
+  publishing: boolean,
+): Promise<AgentToolRisk> {
+  if (publishing || entries.some((entry) => entry?.status === "published")) return "live";
+  for (const entry of entries) {
+    if (entry && (await getContentPublishAt(entry.id)) !== null) return "live";
+  }
+  return "draft";
+}
+
+// ── 預覽 ────────────────────────────────────────────────────────────────────
+
+const clip = (text: string): string => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > AGENT_PREVIEW_MAX_TEXT ? `${flat.slice(0, AGENT_PREVIEW_MAX_TEXT - 1)}…` : flat;
+};
+
+export const headingLine = (text: string): AgentPreviewLine => ({ change: "kept", text: clip(text), heading: true });
+
+const isEmpty = (value: unknown): boolean =>
+  value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
+
+/** 同一段開頭與結尾不算改動,中間的才是。 */
+function richtextSteps(before: unknown, after: unknown): RichtextStep[] {
+  const old = toDoc(before).content ?? [];
+  const next = toDoc(after).content ?? [];
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  let start = 0;
+  while (start < old.length && start < next.length && same(old[start], next[start])) start++;
+  let end = 0;
+  while (end < old.length - start && end < next.length - start && same(old[old.length - 1 - end], next[next.length - 1 - end])) end++;
+  return [
+    ...old.slice(0, start).map((node): RichtextStep => ({ change: "kept", node })),
+    ...old.slice(start, old.length - end).map((node): RichtextStep => ({ change: "removed", node })),
+    ...next.slice(start, next.length - end).map((node): RichtextStep => ({ change: "added", node })),
+    ...old.slice(old.length - end).map((node): RichtextStep => ({ change: "kept", node })),
+  ];
+}
+
+function plainValue(field: DeclarativeField, value: unknown): string {
+  if (field.type === "group" || field.type === "repeater" || field.type === "blocks") return JSON.stringify(value);
+  if (Array.isArray(value)) return value.join(", ");
+  return displayValue(field, value);
+}
+
+function valueLine(change: "added" | "removed", field: DeclarativeField, value: unknown): AgentPreviewLine {
+  const image = field.type === "media" ? richtextImageSrc(value) : null;
+  return { change, text: clip(`${field.key}: ${plainValue(field, value)}`), ...(image ? { image } : {}) };
+}
+
+/** 送來的欄位裡真的會變的,各是「拿掉舊的、放上新的」。沒變的欄位不列。 */
+export function fieldChangeLines(
+  fields: readonly DeclarativeField[],
+  before: Record<string, unknown>,
+  incoming: Record<string, unknown>,
+): AgentPreviewLine[] {
+  const lines: AgentPreviewLine[] = [];
+  for (const [key, value] of Object.entries(incoming)) {
+    const field = fields.find((f) => f.key === key) ?? ({ key, type: "json" } as DeclarativeField);
+    const old = before[key];
+    if (field.type === "richtext") {
+      const steps = richtextSteps(old, value);
+      if (steps.every((step) => step.change === "kept")) continue;
+      // 太長畫不下時只說這個欄位整份換掉。
+      const preview = richtextChangePreview(steps);
+      lines.push(headingLine(key), ...(preview?.lines ?? [{ change: "added" as const, text: clip(displayValue(field, value)) }]));
+      continue;
+    }
+    if (JSON.stringify(old ?? "") === JSON.stringify(value ?? "")) continue;
+    if (!isEmpty(old)) lines.push(valueLine("removed", field, old));
+    if (!isEmpty(value)) lines.push(valueLine("added", field, value));
+  }
+  return lines;
+}
+
+/** 狀態會變時的那兩行。 */
+export function statusLines(before: string | null, after: string | undefined): AgentPreviewLine[] {
+  if (!after || after === before) return [];
+  return [
+    ...(before ? [{ change: "removed" as const, text: `status: ${before}` }] : []),
+    { change: "added" as const, text: `status: ${after}` },
+  ];
+}
+
+/** 收成一份預覽;畫不下或沒有改動就不給(卡片退回參數表)。 */
+export function changePreview(lines: readonly AgentPreviewLine[]): AgentPreview | undefined {
+  const changed = lines.some((line) => line.change === "added" || line.change === "removed");
+  return changed && lines.length <= AGENT_PREVIEW_MAX_LINES ? { kind: "changes", lines: [...lines] } : undefined;
+}

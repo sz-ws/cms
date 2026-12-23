@@ -92,11 +92,40 @@ interface StoredManifest {
   customApiRoutes?: Array<{ contentType?: string }>;
 }
 
-/** 從 searchParams 組出 ContentQuery。status 恆被覆寫為 published(呼叫方不可控)。 */
+/** 可以排序的 row 欄位(provider.query 認得的名字)。 */
+const ROW_SORT_KEYS = new Set(["createdAt", "created", "updatedAt", "updated"]);
+/**
+ * 欄位名,後面可接子欄位(`seo.title`)或陣列位置(`tags[0]`)。欄位名會接進 JSON path
+ * ("$." + field),所以引號、跳脫、空白一律不收 —— SQLite 認得 `"\u0065xtra".x` 這種寫法。
+ */
+const SORT_FIELD_RE = /^([A-Za-z][A-Za-z0-9_]*)(?:\.[A-Za-z0-9_-]+|\[\d+\])*$/;
+
+/**
+ * `?sort=<欄位>[:asc|desc]`。寫法不對 → "invalid"(呼叫端回 400)。
+ *
+ * 白名單同 filter.*:宣告欄位與 row 欄位才排,其他名字忽略(用預設順序)。額外欄位
+ * (data.extra)也在「其他」裡:按不公開的值排,排出來的順序本身就洩漏了那個值。
+ */
+function parseSort(
+  raw: string | null,
+  fieldKeys: Set<string>,
+): ContentQuery["sort"] | "invalid" {
+  if (!raw) return undefined;
+  const [field, dir] = raw.split(":");
+  const root = SORT_FIELD_RE.exec(field)?.[1];
+  if (!root) return "invalid";
+  const allowed = ROW_SORT_KEYS.has(field) || (root !== "extra" && fieldKeys.has(root));
+  return allowed ? { field, dir: dir === "asc" ? "asc" : "desc" } : undefined;
+}
+
+/**
+ * 從 searchParams 組出 ContentQuery。status 恆被覆寫為 published(呼叫方不可控)。
+ * sort 寫法不對 → null。
+ */
 function buildQuery(
   sp: URLSearchParams,
   fieldKeys: Set<string>,
-): { query: ContentQuery; page: number; perPage: number } {
+): { query: ContentQuery; page: number; perPage: number } | null {
   // 強制 published-only —— 放在最後合併,呼叫方傳入的任何 status filter 都被忽略。
   const filter: Record<string, ContentFilterValue> = {};
   for (const [k, v] of sp.entries()) {
@@ -114,17 +143,8 @@ function buildQuery(
   const { locale } = parseLocaleParams(sp);
   if (locale) filter.locale = locale;
 
-  let sort: ContentQuery["sort"];
-  const sortRaw = sp.get("sort");
-  if (sortRaw) {
-    const [field, dir] = sortRaw.split(":");
-    // 不能照額外欄位排序:按不公開的值排,排出來的順序本身就洩漏了那個值。
-    // 欄位名會接進 JSON path("$." + field),SQLite 認得 `"extra".x` 這種加引號的
-    // 寫法,所以先拿掉引號與空白再比。(filter 不必另外擋:extra 不是宣告欄位,
-    // 白名單本來就不收。)
-    const byExtra = /^extra($|[.[])/.test((field ?? "").replace(/["\s]/g, ""));
-    if (field && !byExtra) sort = { field, dir: dir === "asc" ? "asc" : "desc" };
-  }
+  const sort = parseSort(sp.get("sort"), fieldKeys);
+  if (sort === "invalid") return null;
 
   const rawPerPage = Number.parseInt(sp.get("perPage") ?? "", 10);
   const perPage = Number.isFinite(rawPerPage)
@@ -215,7 +235,9 @@ export async function GET(
 
   // list:GET /<extId>/<type>。
   const sp = new URL(req.url).searchParams;
-  const { query, page, perPage } = buildQuery(sp, fieldKeys);
+  const built = buildQuery(sp, fieldKeys);
+  if (!built) return Response.json({ error: "invalid_sort" }, { status: 400 });
+  const { query, page, perPage } = built;
   const { items, total } = await (await getContentProvider()).query(fullType, query);
   const shown = await keepPublishedRelations(ct.fields ?? [], items);
   return Response.json({

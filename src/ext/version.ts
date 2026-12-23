@@ -1915,4 +1915,30 @@
 // instrumentation-client.ts sets zod's `jitless` in the browser before any schema is built, so zod no longer probes
 // `new Function("")`, which both public policies reported on every visit. Server code is unchanged (on Workers zod
 // skips the probe already). No API change.
-export const CORE_API_VERSION = "2.1.0";
+// 2.3.0 (2.2.0 is taken by the admin dashboard slot): plugins can teach the assistant, and the assistant can build.
+// `agentSkills` on compiled plugins and declarative manifests (a manifest that uses it needs coreApi "^2.3.0"): up to 8
+// `{ id, title, when, instructions }`, loaded with `core.skills.load`. `registerAgentSkills` is for code that accompanies
+// a declarative plugin. `AgentTool.risk` ("draft" | "live" | "sensitive", unset = sensitive) and `AgentTool.panelOnly`
+// (never offered to an outside AI connection). `settings[].agentEditable` lets the assistant propose a change to a
+// setting that is not secret. New tools: `core.tools.find`, `core.section.get/draft/install/update`,
+// `core.settings.update`. Sections made on the site are stored with source `site`; replacing one from a registry needs
+// `confirmSource`. `ContentProvider.update` takes optional `{ expectedUpdatedAt }` and throws `ContentConflictError` when the
+// entry changed since. Content PUT accepts `x-entry-version`: 409 `edit_conflict` with the current entry, 400
+// `invalid_version`; without it, as before. Admin layouts receive `initialUpdatedAt`, `viewerId` and `editing`;
+// `useEntryEditing` provides the conflict dialog, the recovery copy and the leave warning.
+// Additive: plugins on "^2.0.0" load unchanged.
+// Unversioned (2026-12-23): POST /api/registry/install answers 409 `content_changes_review_required` (or
+// `content_changes_changed`) with `changes` and `hash` when an update or a rollback affects existing entries; send the
+// hash back as `approveContentChanges`. `ExtensionRuntimeIssue` gains `manifest-invalid` with `error`. A rollback works
+// when the installed manifest cannot be read.
+// Unversioned (2026-12-23): assistant and AI connections read and write rich text as Markdown (`format: "json"` returns
+// the stored document); lists take `filters` and a cursor; `core.content.update_many` changes up to 25 entries; writes
+// return a short result with `warnings` and `revisionId` instead of the entry; new `core.site.worklist`,
+// `core.media.set_alt`, `core.translation.*` (migration 0030). Public pages use the library's alt text where the content
+// has none. Publishing by hand, or taking down without a new `publishAt`, clears the schedule. Content API: a malformed
+// `sort` answers 400 `invalid_sort`, an undeclared field is ignored.
+// Unversioned (2026-12-23): version history knows who wrote a version (person, assistant, or one AI connection; migration
+// 0028); an agent's write is never merged into a person's version. Restoring brings back content and slug, never the
+// published state or the schedule; `?onlyIfLatest=` undoes one write. An address an entry was published under forwards
+// (307) to its present one; overrides call `forwardOrNotFound()` instead of `notFound()`.
+export const CORE_API_VERSION = "2.3.0";

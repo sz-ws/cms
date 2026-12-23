@@ -28,7 +28,7 @@ type Site = ReturnType<typeof fakeSite>;
 beforeAll(async () => {
   await createAgentRunTables(d1());
   await d1().exec(
-    "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT);",
+    "CREATE TABLE IF NOT EXISTS agent_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, user_email TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT, error TEXT, app TEXT, revision_id TEXT, previous_revision_id TEXT);",
   );
   await d1().exec(
     "CREATE TABLE IF NOT EXISTS ai_usage (id TEXT PRIMARY KEY, at INTEGER NOT NULL, feature TEXT NOT NULL, mode TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, user_id TEXT NOT NULL, user_email TEXT NOT NULL, ok INTEGER NOT NULL, error TEXT);",
@@ -63,7 +63,7 @@ const execute = (
 ) => executeChangeSet({ setId, decision: { approve, reject }, registry: site.registry, ctx: ctxOf(user) });
 
 const audits = async () =>
-  (await d1().prepare("SELECT tool, kind, source, ok FROM agent_audit ORDER BY at").all<{ tool: string; kind: string; source: string; ok: number }>()).results;
+  (await d1().prepare("SELECT tool, kind, source, ok FROM agent_audit ORDER BY at, rowid").all<{ tool: string; kind: string; source: string; ok: number }>()).results;
 
 const save = (id: string, title = `新標題 ${id}`): Call => ["site.entry.save", { id, title }];
 
@@ -83,7 +83,7 @@ describe("草稿模式做得了什麼", () => {
       ["site.entry.save", "live"],
       ["site.entry.delete", "sensitive"],
     ]);
-    expect(outcome.toolCalls[0]!.change).toMatchObject({ state: "done", adminUrl: "/admin/content/post/d1" });
+    expect(outcome.toolCalls[0]!.changes?.[0]).toMatchObject({ state: "done", adminUrl: "/admin/content/post/d1" });
     expect(await audits()).toEqual([{ tool: "site.entry.save", kind: "write", source: "chat", ok: 1 }]);
   });
 
@@ -243,7 +243,7 @@ describe("核可", () => {
     const outcome = await execute(site, set.id, ["c1"]);
     if (outcome.status !== "ok") throw new Error(outcome.status);
     expect(outcome.items[0]!.state).toBe("stale");
-    expect(outcome.content).toContain("not_run_risk_changed");
+    expect(outcome.content).toContain("not_run_changed_since_review");
     expect(site.saved).not.toHaveBeenCalled();
   });
 

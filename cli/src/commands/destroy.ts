@@ -66,12 +66,12 @@ async function inventory(ctx: Ctx, site: Site, api: AccountApi): Promise<Invento
   return { doomed, nonEmpty, notes };
 }
 
-function planText(site: Site, inv: Inventory): string[] {
-  const db = site.d1.find((d) => d.id)?.name;
+function planText(inv: Inventory): string[] {
+  const db = inv.doomed.some((d) => d.item.type === "d1");
   return [
     "   Plan (cannot be undone)",
     ...inv.doomed.map(({ item }) => `   - ${item.type.padEnd(8)}${item.name}${item.type === "objects" ? " (deleted first)" : ""}${inv.nonEmpty.includes(item.name) ? "  (not empty: refused without --purge-objects)" : ""}`),
-    ...(db ? ["", `   Back up first: pnpm exec wrangler d1 export ${db} --remote --output backup.sql`] : []),
+    ...(db ? ["", "   Back up first: cms backup (the database; not the files in R2, and not SECRETS_KEY,", "   which is lost with the Worker and without which saved API keys cannot be read)"] : []),
   ];
 }
 
@@ -125,7 +125,7 @@ export async function runDestroy(ctx: Ctx): Promise<Outcome> {
   for (const note of inv.notes) ctx.warn("NOT_OWNED", note);
   const plan = inv.doomed.map((d) => d.item);
   if (plan.length === 0) return { data: { worker: site.workerName, deleted: [] }, plan, text: `Nothing of ${site.workerName} exists on this account.` };
-  const text = planText(site, inv).join("\n");
+  const text = planText(inv).join("\n");
   if (inv.nonEmpty.length > 0) return { data: { worker: site.workerName }, plan, text, error: notEmpty(ctx, inv) };
   if (ctx.values["dry-run"] === true) return { data: { worker: site.workerName, dryRun: true }, plan, text: `${text}\n\n   Dry run: nothing was deleted.` };
   if (!ctx.json) ctx.say(`\n${text}\n`);

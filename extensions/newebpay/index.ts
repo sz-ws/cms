@@ -8,6 +8,7 @@ import {
 import { fill } from "@/ext/slots";
 import { createNewebPayAdapter, ORDERS_TABLE } from "./adapter";
 import { NewebPayAdminPage } from "./admin-page";
+import { newebpaySkills } from "./skills";
 
 // 藍新金流(NewebPay)extension —— capability "payment" 的第一個 provider,
 // 也是 payment-kit 模式的參考實作:金流專屬邏輯只有 adapter.ts + crypto.ts,
@@ -35,7 +36,8 @@ export const newebpay = defineExtension({
   // (PaymentReturn 只認領測試訂單,isTestOrderNo;商店訂單照舊由訂單管理插件認領)。
   // 0.4.0(core 2.1.0):商店金鑰沒填或格式不對時,訂單成立之前回答 not_configured(adapter.ts 的 checkReady),
   // 訂單管理插件不先成立訂單、不預留庫存。
-  version: "0.4.0",
+  // 0.5.0:兩個給 AI 助理的技能(skills.ts:刷卡有問題、改成正式收款)。
+  version: "0.5.0",
   coreApi: "^2.1.0",
   description:
     "線上刷卡收款：客人在藍新付款成功後，訂單會自動改成已付款。",
@@ -77,6 +79,7 @@ export const newebpay = defineExtension({
       default: "test",
     },
   ],
+  agentSkills: newebpaySkills,
   migrations: [
     {
       id: "0001_orders",

@@ -1,21 +1,43 @@
 import { z } from "zod";
-import { enabledCompatibleManifests } from "./enabled-manifests";
+import { enabledManifests, manifestTypes, type AgentContentType } from "./agent-types";
 import { defineAgentTool, readStringArg } from "../agent-tools";
 import type { AgentTool, AgentToolCtx } from "../agent-tools";
 import type { Locale } from "@/lib/i18n/index";
-import type { ContentEntry, ContentProvider, ContentTypeDef } from "../capabilities";
+import type { ContentEntry, ContentProvider } from "../capabilities";
 import { toTypeDef } from "./runtime";
-import { parseManifest } from "./manifest";
-import type { DeclarativeContentType, DeclarativeManifest } from "./manifest";
-import { submissionTypeNames } from "./submission";
+import type { DeclarativeContentType, DeclarativeField, DeclarativeManifest } from "./manifest";
 import {
   EXTRA_KEY,
+  checkRichtextString,
   RICHTEXT_IMAGE_HINT,
   contentDataSchema,
   describeExtraFields,
   describeFields,
 } from "./agent-field-schema";
-import { displayValue, pickTitleField } from "./views/field-utils";
+import {
+  READ_NOTE,
+  changePreview,
+  entriesRisk,
+  entrySubject,
+  entryTitle,
+  readEntry,
+  removedLinkWarnings,
+  writeResult,
+  type WriteWarning,
+} from "./agent-entry";
+import {
+  contentProviderFor,
+  localizedTypeLabel,
+  planCreate,
+  planUpdate,
+  updateLines,
+  updateProblem,
+  usableExtras,
+} from "./agent-write";
+import { FILTERS_MAX, FILTER_OPS, filterFields, findContent } from "./content-find";
+import { linkOrigin } from "./richtext-fields";
+import { markdownToRichtext } from "./fields/richtext-markdown";
+import { displayValue } from "./views/field-utils";
 import { hasUnplaceableImage, isValidRichtextDoc, toDoc } from "./fields/richtext-schema";
 import {
   RICHTEXT_EDITS_MAX,
@@ -27,13 +49,7 @@ import {
 } from "./fields/richtext-edit";
 import type { JSONContent } from "@tiptap/core";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
-import {
-  coerceExtraValues,
-  readExtraValues,
-  withCoercedExtra,
-  type ExtraFieldDef,
-  type ExtraFieldsSetting,
-} from "@/lib/extra-fields";
+import type { ExtraFieldDef, ExtraFieldsSetting } from "@/lib/extra-fields";
 import { getExtraFieldsSetting } from "@/lib/extra-fields-server";
 
 // docs/spec-admin-agent.md §2 最值錢的一步:每個 declarative content type 自動長出
@@ -54,11 +70,9 @@ import { getExtraFieldsSetting } from "@/lib/extra-fields-server";
 // contentType 資訊不復存在。改讀原始列 = 判定與 interpret 用的是同一份輸入,
 // 兩邊不可能分叉(同 type-directory.ts 選擇讀原始列的理由)。
 //
-// ── write tools 在 Phase A 的地位 ──────────────────────────────────────────
-// create/update/delete 都帶 kind:"write" 並實作了 execute,但**沒有任何** loop 內
-// 執行 write 的路徑 —— 那條路徑不存在,而且照 spec §1.2 它永遠不該存在。write 只會
-// 在 Phase C 的 /execute(人工按下確認後、重新驗 schema、重新驗 admin、記 audit)
-// 被呼叫。
+// ── write tools 什麼時候執行 ───────────────────────────────────────────────
+// 由 agent-loop.ts 的 runWrite 決定:預設收進核可卡,人按下核可才執行;人選了「草稿自己存」時,
+// risk 算出來是 draft 的那些直接執行。所以這裡的 risk 一律讀現在的資料,不看模型怎麼說。
 
 /** 每頁上限,對齊 CoreContentProvider 的 PER_PAGE_CAP 與 crud.ts。 */
 const MAX_PER_PAGE = 100;
@@ -84,16 +98,6 @@ export function contentToolSlug(extId: string, typeName: string): string {
   return `${safe(extId)}_${safe(typeName)}`;
 }
 
-/** tool 執行時取得 content provider,並註冊 type def 供 provider 驗證(同 crud.ts)。 */
-async function contentProvider(
-  ctx: AgentToolCtx,
-  def: ContentTypeDef,
-): Promise<ContentProvider> {
-  const provider = ctx.services.providers.get<ContentProvider>("content");
-  await provider.ensureType(def);
-  return provider;
-}
-
 /**
  * list 回傳的單列。刻意**不**帶 `data`:一頁 100 筆完整文件會把 LLM 的脈絡塞爆,
  * 而 list 的用途是「找到那一筆」,不是「讀那一筆」——讀請走同組的 get。title 由
@@ -107,25 +111,37 @@ export interface AgentContentSummary {
   status: "draft" | "published";
   locale?: string;
   updatedAt: number;
+  /** list 有指定 fields 時:那幾個欄位的值(長的截斷)。 */
+  values?: Record<string, unknown>;
+}
+
+/** list 的 values 每一格最多幾個字。 */
+const LIST_VALUE_MAX = 200;
+
+function listValue(field: DeclarativeField, value: unknown): unknown {
+  if (value === undefined || typeof value === "number" || typeof value === "boolean") return value;
+  const isText = typeof value === "string" || field.type === "richtext";
+  const text = isText ? displayValue(field, value) : JSON.stringify(value);
+  if (text.length > LIST_VALUE_MAX) return `${text.slice(0, LIST_VALUE_MAX)}…`;
+  return isText ? text : value;
 }
 
 function toSummary(
   ct: DeclarativeContentType,
   entry: ContentEntry,
+  fields: readonly string[] = [],
 ): AgentContentSummary {
-  const titleField = pickTitleField(ct.fields, ct.slugField);
-  const raw = titleField ? entry.data[titleField.key] : undefined;
-  const title =
-    (titleField ? displayValue(titleField, raw) : "").trim() ||
-    entry.slug ||
-    entry.id;
+  const wanted = ct.fields.filter((field) => fields.includes(field.key));
   return {
     id: entry.id,
-    title,
+    title: entryTitle(ct, entry),
     slug: entry.slug,
     status: entry.status,
     locale: entry.locale,
     updatedAt: entry.updatedAt,
+    ...(wanted.length > 0
+      ? { values: Object.fromEntries(wanted.map((field) => [field.key, listValue(field, entry.data[field.key])])) }
+      : {}),
   };
 }
 
@@ -139,20 +155,9 @@ function sortSchema(ct: DeclarativeContentType): z.ZodType<string> {
   return z.enum(keys);
 }
 
-/** 人類可讀的 type 標題(給 LLM 看的 description 用;locale-agnostic 取 en)。 */
+/** 人類可讀的 type 標題(給 LLM 看的 description 用;locale-agnostic 取 en)。摘要給人看,用 localizedTypeLabel。 */
 function typeLabel(ct: DeclarativeContentType): string {
   return resolveLocalizedString(ct.label, "en") ?? ct.name;
-}
-
-/**
- * 同一個標題,但解成 admin 的介面語言 —— 確認卡摘要(summarize)用。
- *
- * 與上面那支分開,是因為兩邊的讀者不同:description 給 LLM 看,固定英文才不會讓
- * prompt 的語言隨站台設定飄移;摘要給人看,一個標了 `{ "zh-Hant": "作品" }` 的
- * manifest 就該在卡片上寫「作品」,而不是它的英文名。
- */
-function localizedTypeLabel(ct: DeclarativeContentType, locale: Locale): string {
-  return resolveLocalizedString(ct.label, locale) ?? ct.name;
 }
 
 /**
@@ -197,31 +202,26 @@ const MEDIA_NOTE =
   "Image (media) fields take a media key such as core/2026/09/abc123.jpg, not a URL: " +
   "upload the picture with core.media.upload (or find an existing one with core.media.list) and pass the `key` it returns. ";
 
-/**
- * 1.60.0:update 時的 data.extra —— 先把既有的 extra 合併進來,再依定義整理。
- *
- * provider 的 update 只做 top-level 淺合併,data.extra 會整包替換;直接照送的話,模型只改
- * 一個額外欄位,其他額外欄位就被清掉了。這裡讓它跟 description 那句「只有給的欄位會變」
- * 一致:沒提到的 key 保持原值,null 清掉那一格(coerceExtraValues 會丟掉 null)。
- */
-async function mergedExtra(
-  provider: ContentProvider,
-  type: string,
-  id: string,
-  defs: readonly ExtraFieldDef[],
-  incoming: unknown,
-): Promise<Record<string, unknown>> {
-  const existing = await provider.get(type, id);
-  const current = readExtraValues(existing?.data[EXTRA_KEY]);
-  return coerceExtraValues(defs, { ...current, ...readExtraValues(incoming) });
-}
-
-/** edit_text 的一個區塊:一段純文字,或一個 Tiptap 節點。圖片認不出來的當場退回。 */
+/** edit_text 的一個區塊:一段 Markdown,或一個 Tiptap 節點。放不進去的當場退回。 */
 const richtextBlockSchema = z
   .union([z.string().min(1), z.record(z.string(), z.unknown())])
-  .refine((block) => typeof block === "string" || !hasUnplaceableImage(block), {
-    message: RICHTEXT_IMAGE_HINT,
+  .superRefine((block, ctx) => {
+    const problem =
+      typeof block === "string" ? checkRichtextString(block) : hasUnplaceableImage(block) ? RICHTEXT_IMAGE_HINT : null;
+    if (problem) ctx.addIssue({ code: "custom", message: problem });
   });
+
+/** get 的 blocks:讀內文的一段。 */
+export const blockRangeSchema = z
+  .object({
+    from: z.number().int().min(0),
+    count: z.number().int().min(1).max(100).optional(),
+    field: z.string().min(1).optional().describe("Needed only when the type has more than one rich text field."),
+  })
+  .strict();
+
+const WRITE_RESULT_NOTE =
+  "Returns id, slug, status, updatedAt, adminUrl and `warnings` (dead internal links, pictures without alt text, deleted relations) worth fixing. ";
 
 /**
  * edit_text 的一個修改。刻意是一個扁平的物件而不是三種形狀的 union:工具參數的 JSON Schema
@@ -245,38 +245,54 @@ const richtextEditSchema = z
       .min(1)
       .max(RICHTEXT_EDITS_MAX)
       .optional()
-      .describe("insert / replace: the new blocks, each a plain string (one paragraph) or a Tiptap node."),
+      .describe("insert / replace: the new blocks, each a string of Markdown (one paragraph, heading, list, picture…) or a Tiptap node."),
   })
   .strict()
   .refine((edit) => edit.op === "remove" || edit.blocks !== undefined, {
     message: "insert and replace need `blocks`",
   });
 
-/** schema 驗過的修改 → applyRichtextEdits 吃的形狀。 */
-function toRichtextEdit(edit: z.output<typeof richtextEditSchema>): RichtextEdit {
+/** schema 驗過的修改 → applyRichtextEdits 吃的形狀;Markdown 在這裡變成節點。 */
+function toRichtextEdit(
+  edit: z.output<typeof richtextEditSchema>,
+  toNodes: (block: string | JSONContent) => JSONContent[],
+): RichtextEdit {
   const target = {
     ...(edit.index === undefined ? {} : { index: edit.index }),
     ...(edit.match === undefined ? {} : { match: edit.match }),
   };
   if (edit.op === "remove") return { op: "remove", ...target };
-  const blocks = (edit.blocks ?? []) as (string | JSONContent)[];
+  const blocks = ((edit.blocks ?? []) as (string | JSONContent)[]).flatMap(toNodes);
   return edit.op === "replace"
     ? { op: "replace", ...target, blocks }
     : { op: "insert", ...target, blocks, ...(edit.position ? { position: edit.position } : {}) };
 }
+
+type PlannedText =
+  | { ok: true; doc: JSONContent; steps: RichtextStep[]; entry: ContentEntry; warnings: WriteWarning[] }
+  | { ok: false; error: string };
 
 /** 把修改套到這一筆現在的內文上:成功回新文件,否則回一句給模型看的原因。 */
 async function plannedRichtext(
   provider: ContentProvider,
   type: string,
   args: { id: string; field: string; edits: readonly z.output<typeof richtextEditSchema>[] },
-): Promise<{ ok: true; doc: JSONContent; steps: RichtextStep[] } | { ok: false; error: string }> {
-  const entry = await provider.get(type, args.id);
+): Promise<PlannedText> {
+  const [entry, origin] = await Promise.all([provider.get(type, args.id), linkOrigin()]);
   if (!entry) return { ok: false, error: `not_found: ${args.id}` };
-  const planned = applyRichtextEdits(toDoc(entry.data[args.field]), args.edits.map(toRichtextEdit));
+  const dropped: string[] = [];
+  const edits = args.edits.map((edit) =>
+    toRichtextEdit(edit, (block) => {
+      if (typeof block !== "string") return [block];
+      const parsed = markdownToRichtext(block, { origin });
+      dropped.push(...parsed.droppedLinks);
+      return parsed.doc.content ?? [];
+    }),
+  );
+  const planned = applyRichtextEdits(toDoc(entry.data[args.field]), edits);
   if (!planned.ok) return planned;
   return isValidRichtextDoc(planned.doc)
-    ? planned
+    ? { ...planned, entry, warnings: removedLinkWarnings(dropped.map((href) => ({ field: args.field, href }))) }
     : { ok: false, error: "blocks: not a valid rich text block. See the field description for the allowed nodes." };
 }
 
@@ -322,12 +338,23 @@ export function contentTypeAgentTools(
   ct: DeclarativeContentType,
   isSubmission = false,
   extraFields: readonly ExtraFieldDef[] = [],
+  /** 後台編輯頁的路徑(agent-types.ts adminEditPath);null = 沒有後台頁。 */
+  editPath: string | null = null,
 ): AgentTool[] {
+  const type: AgentContentType = {
+    typeKey: `${extId}.${ct.name}`,
+    extId,
+    ct,
+    isSubmission,
+    extraFields,
+    editPath,
+  };
   const def = toTypeDef(extId, ct);
   const slug = contentToolSlug(extId, ct.name);
   const label = typeLabel(ct);
-  // 宣告欄位剛好叫 extra 的型別不收額外欄位(見 contentDataSchema)。
-  const extras = ct.fields.some((f) => f.key === EXTRA_KEY) ? [] : extraFields;
+  const extras = usableExtras(type);
+  const fieldKeys = ct.fields.map((f) => f.key);
+  const providerFor = (ctx: AgentToolCtx) => contentProviderFor(ctx, type);
   const fieldsDoc = [describeFields(ct.fields), describeExtraFields(extras)]
     .filter((part) => part.length > 0)
     .join("; ");
@@ -338,43 +365,70 @@ export function contentTypeAgentTools(
     defineAgentTool({
       name: `content.${slug}.list`,
       description:
-        `List "${label}" (${def.type}) entries, newest first by default. ` +
-        `Returns a summary per ${noun} (id, title, slug, status, locale, updatedAt) plus the total count — ` +
-        `use content.${slug}.get for the full field values. Paginated; perPage is capped at ${MAX_PER_PAGE}.`,
+        `List or find "${label}" (${def.type}) entries, newest first by default. ` +
+        `Returns a summary per ${noun} (id, title, slug, status, locale, updatedAt) plus the total count; ` +
+        `\`fields\` adds the values of those fields (long ones cut short), and content.${slug}.get reads a whole ${noun}. ` +
+        `\`filters\` find the ones you need in one call instead of reading each: ` +
+        `[{ field: "${ct.fields.find((f) => !f.required)?.key ?? "updatedAt"}", is: "empty" }]. ` +
+        `\`is\` is one of empty, not_empty, equals, contains (words in text, an id in a relation list), from, to ` +
+        `(dates such as 2026-10-01, or numbers; both ends included). All filters must match. ` +
+        `At most ${MAX_PER_PAGE} per call; when nextCursor is not null, pass it as \`cursor\` for the next page.`,
       kind: "read",
       schema: z
         .object({
           page: z.number().int().min(1).optional(),
           perPage: z.number().int().min(1).max(MAX_PER_PAGE).optional(),
+          cursor: z.string().min(1).max(2000).optional(),
           status: z.enum(["draft", "published"]).optional(),
+          locale: z.string().min(1).max(35).optional(),
+          filters: z
+            .array(
+              z
+                .object({
+                  field: z.enum(filterFields(ct, extras)),
+                  is: z.enum(FILTER_OPS),
+                  value: z.union([z.string().max(500), z.number(), z.boolean()]).optional(),
+                })
+                .strict(),
+            )
+            .max(FILTERS_MAX)
+            .optional(),
           sort: sortSchema(ct).optional(),
           dir: z.enum(["asc", "desc"]).optional(),
+          fields: z.array(z.enum(fieldKeys)).max(6).optional(),
         })
         .strict(),
-      run: async (ctx, args) => {
-        const provider = await contentProvider(ctx, def);
-        const { items, total } = await provider.query(def.type, {
-          filter: args.status ? { status: args.status } : undefined,
-          sort: args.sort
-            ? { field: args.sort, dir: args.dir ?? "desc" }
-            : undefined,
-          page: args.page ?? 1,
-          perPage: args.perPage ?? DEFAULT_PER_PAGE,
-        });
-        return { items: items.map((e) => toSummary(ct, e)), total };
+      run: async (_ctx, args) => {
+        const { fields, perPage = DEFAULT_PER_PAGE, ...query } = args;
+        const { entries, total, nextCursor } = await findContent(def.type, ct, extras, { ...query, perPage });
+        return { items: entries.map((e) => toSummary(ct, e, fields)), total, nextCursor };
       },
     }),
     defineAgentTool({
       name: `content.${slug}.get`,
       description:
         `Read one "${label}" (${def.type}) ${noun} by id, including every field value. ` +
+        (fieldKeys.length > 0 && ct.fields.some((f) => f.type === "richtext") ? READ_NOTE : "Give `fields` to read only some fields. ") +
         `Ids come from content.${slug}.list or core.content.search. Returns null when there is no such ${noun}. ` +
         `Fields: ${fieldsDoc}`,
       kind: "read",
-      schema: z.object({ id: z.string().min(1) }).strict(),
+      ...(ct.fields.some((f) => f.type === "richtext")
+        ? {
+            moreHint: `For rich text it is easier to read by paragraph: call content.${slug}.get with the same id and blocks: { from: 0 }, and continue from the \`next\` it returns.`,
+          }
+        : {}),
+      schema: z
+        .object({
+          id: z.string().min(1),
+          fields: z.array(z.enum(extras.length > 0 ? [...fieldKeys, EXTRA_KEY] : fieldKeys)).min(1).optional(),
+          format: z.enum(["markdown", "json"]).optional(),
+          blocks: blockRangeSchema.optional(),
+        })
+        .strict(),
       run: async (ctx, args) => {
-        const provider = await contentProvider(ctx, def);
-        return provider.get(def.type, args.id);
+        const provider = await providerFor(ctx);
+        const entry = await provider.get(def.type, args.id);
+        return entry ? readEntry(ct, entry, args) : null;
       },
     }),
   ];
@@ -384,9 +438,11 @@ export function contentTypeAgentTools(
     description:
       `Permanently delete one "${label}" (${def.type}) ${noun} by id. This cannot be undone.`,
     kind: "write",
+    risk: "sensitive",
+    subject: async (ctx, args) => entrySubject(ct, await (await providerFor(ctx)).get(def.type, args.id)),
     schema: z.object({ id: z.string().min(1) }).strict(),
     summarize: (args, locale) => {
-      const l = localizedTypeLabel(ct, locale);
+      const l = localizedTypeLabel(type, locale);
       const id = readStringArg(args, "id");
       if (locale === "zh-Hant") {
         // 「無法復原」留在最後:確認卡只有一行,最重的那句話要在句尾被讀到。
@@ -399,7 +455,7 @@ export function contentTypeAgentTools(
         : `Permanently delete one "${l}" entry — cannot be undone`;
     },
     run: async (ctx, args) => {
-      const provider = await contentProvider(ctx, def);
+      const provider = await providerFor(ctx);
       const existing = await provider.get(def.type, args.id);
       // 不存在就當場說清楚。讓 provider.delete 靜默成功會讓確認卡回報「已刪除」,
       // 而其實什麼都沒發生 —— 對確認制而言,那是最糟的一種回報。
@@ -432,31 +488,42 @@ export function contentTypeAgentTools(
               `Use this instead of content.${slug}.update for any change to text that already exists, ` +
               `such as putting an image between two paragraphs or rewriting one paragraph. ` +
               `Each edit points at a block with \`match\` or \`index\`; every edit refers to the field as it is before this call. ` +
-              `An image block is { type: "image", attrs: { src: "/api/files/<media key>", alt: "..." } }. ` +
+              `New blocks are Markdown strings; a picture is "![what it shows](/api/files/<media key>)". ` +
               `If a block can't be found, the error lists the blocks. Returns the new list of blocks ` +
               `(index, type, first words). Rich text fields: ${richtextKeys.join(", ")}.`,
             kind: "write",
+            risk: async (ctx, args) => entriesRisk([await (await providerFor(ctx)).get(def.type, args.id)], false),
+            subject: async (ctx, args) => entrySubject(ct, await (await providerFor(ctx)).get(def.type, args.id)),
             schema: editTextSchema,
             summarize: (args, locale) => {
-              const l = localizedTypeLabel(ct, locale);
+              const l = localizedTypeLabel(type, locale);
               const target = editTextTarget(args, locale);
               return locale === "zh-Hant" ? `修改一筆「${l}」的內文${target}` : `Edit the text of one "${l}" entry${target}`;
             },
             check: async (ctx, args) => {
-              const planned = await plannedRichtext(await contentProvider(ctx, def), def.type, args);
+              const planned = await plannedRichtext(await providerFor(ctx), def.type, args);
               return planned.ok ? null : planned.error;
             },
             preview: async (ctx, args) => {
-              const planned = await plannedRichtext(await contentProvider(ctx, def), def.type, args);
+              const planned = await plannedRichtext(await providerFor(ctx), def.type, args);
               return planned.ok ? richtextChangePreview(planned.steps) : undefined;
             },
             run: async (ctx, args) => {
-              const provider = await contentProvider(ctx, def);
+              const provider = await providerFor(ctx);
               const planned = await plannedRichtext(provider, def.type, args);
               if (!planned.ok) throw new Error(planned.error);
-              const updated = await provider.update(def.type, args.id, { [args.field]: planned.doc });
-              // 回大綱而不是整筆:下一個修改需要的是「現在有哪些區塊」,不是整篇文章再讀一次。
-              return { id: args.id, field: args.field, blocks: richtextOutline(toDoc(updated.data[args.field])) };
+              const updated = await provider.update(def.type, args.id, { [args.field]: planned.doc }, {
+                // 整個欄位會換成算好的這一份:讀到之後又被改過就不寫。
+                expectedUpdatedAt: planned.entry.updatedAt,
+              });
+              const result = await writeResult(ct, editPath, updated);
+              return {
+                ...result,
+                warnings: [...planned.warnings, ...result.warnings],
+                field: args.field,
+                // 回大綱而不是整筆:下一個修改需要的是「現在有哪些區塊」,不是整篇文章再讀一次。
+                blocks: richtextOutline(toDoc(updated.data[args.field])),
+              };
             },
           }),
         ];
@@ -467,10 +534,15 @@ export function contentTypeAgentTools(
       name: `content.${slug}.create`,
       description:
         `Create a new "${label}" (${def.type}) entry. Defaults to draft status. ` +
-        `The slug is derived automatically unless given. ${mediaNote}Fields: ${fieldsDoc}`,
+        `The slug is derived automatically unless given. ${WRITE_RESULT_NOTE}${mediaNote}Fields: ${fieldsDoc}`,
       kind: "write",
       // 只新增一筆,不動任何既有資料(外部 AI App 據此少一次警告,見 AgentTool.destructive)。
       destructive: false,
+      risk: async (_ctx, args) => (args.status === "published" ? "live" : "draft"),
+      subject: async (_ctx, args) => {
+        const title = entryTitle(ct, { id: "", slug: args.slug ?? null, data: args.data });
+        return title ? { title } : {};
+      },
       schema: z
         .object({
           data: contentDataSchema(ct.fields, "create", extras),
@@ -479,20 +551,15 @@ export function contentTypeAgentTools(
         })
         .strict(),
       summarize: (_args, locale) => {
-        const l = localizedTypeLabel(ct, locale);
+        const l = localizedTypeLabel(type, locale);
         return locale === "zh-Hant"
           ? `建立一筆新的「${l}」`
           : `Create a new "${l}" entry`;
       },
       run: async (ctx, args) => {
-        const provider = await contentProvider(ctx, def);
-        return provider.create(def.type, {
-          // 額外欄位照 crud.ts 的規則整理(沒有定義的 key 丟掉、空值丟掉)。沒有額外欄位時
-          // 不碰:宣告欄位剛好叫 extra 的型別,那一格是插件自己的。
-          ...(extras.length > 0 ? withCoercedExtra(extras, args.data) : args.data),
-          ...(args.status ? { status: args.status } : {}),
-          ...(args.slug ? { slug: args.slug } : {}),
-        });
+        const provider = await providerFor(ctx);
+        const plan = planCreate(type, args, await linkOrigin());
+        return writeResult(ct, editPath, await provider.create(def.type, plan.payload), plan.dropped);
       },
     }),
     defineAgentTool({
@@ -500,11 +567,15 @@ export function contentTypeAgentTools(
       description:
         `Update one "${label}" (${def.type}) entry by id. Only the fields given in \`data\` change; ` +
         `everything else keeps its current value, so read the entry first only when you need the old values. ` +
+        WRITE_RESULT_NOTE +
         (extras.length > 0
           ? `Inside data.${EXTRA_KEY}, only the keys given change; null clears one. `
           : "") +
         `${mediaNote}Fields: ${fieldsDoc}`,
       kind: "write",
+      risk: async (ctx, args) =>
+        entriesRisk([await (await providerFor(ctx)).get(def.type, args.id)], args.status === "published"),
+      subject: async (ctx, args) => entrySubject(ct, await (await providerFor(ctx)).get(def.type, args.id)),
       schema: z
         .object({
           id: z.string().min(1),
@@ -513,24 +584,27 @@ export function contentTypeAgentTools(
         })
         .strict(),
       summarize: (args, locale) => {
-        const l = localizedTypeLabel(ct, locale);
+        const l = localizedTypeLabel(type, locale);
         const target = updateTarget(args, locale);
         return locale === "zh-Hant"
           ? `更新一筆「${l}」${target}`
           : `Update one "${l}" entry${target}`;
       },
+      check: async (ctx, args) => {
+        const entry = await (await providerFor(ctx)).get(def.type, args.id);
+        if (!entry) return `not_found: ${args.id}`;
+        return updateProblem(type, entry, planUpdate(type, entry, args, await linkOrigin()));
+      },
+      preview: async (ctx, args) => {
+        const entry = await (await providerFor(ctx)).get(def.type, args.id);
+        return entry ? changePreview(updateLines(type, entry, planUpdate(type, entry, args, await linkOrigin()))) : undefined;
+      },
       run: async (ctx, args) => {
-        const provider = await contentProvider(ctx, def);
-        const data = Object.prototype.hasOwnProperty.call(args.data, EXTRA_KEY) && extras.length > 0
-          ? {
-              ...args.data,
-              [EXTRA_KEY]: await mergedExtra(provider, def.type, args.id, extras, args.data[EXTRA_KEY]),
-            }
-          : args.data;
-        return provider.update(def.type, args.id, {
-          ...data,
-          ...(args.status ? { status: args.status } : {}),
-        });
+        const provider = await providerFor(ctx);
+        const entry = await provider.get(def.type, args.id);
+        if (!entry) throw new Error(`not_found: ${args.id}`);
+        const plan = planUpdate(type, entry, args, await linkOrigin());
+        return writeResult(ct, editPath, await provider.update(def.type, args.id, plan.payload, { expectedUpdatedAt: entry.updatedAt }), plan.dropped);
       },
     }),
     ...editTextTools,
@@ -546,13 +620,9 @@ export function manifestAgentTools(
   manifest: DeclarativeManifest,
   extraFields: ExtraFieldsSetting = {},
 ): AgentTool[] {
-  const submissions = submissionTypeNames(manifest);
-  return (manifest.contentTypes ?? []).flatMap((ct) => {
-    const typeKey = `${manifest.id}.${ct.name}`;
-    // 只認自己的 key(同 getExtraFieldDefs:型別名不能摸到原型鏈上)。
-    const defs = Object.prototype.hasOwnProperty.call(extraFields, typeKey) ? extraFields[typeKey] : [];
-    return contentTypeAgentTools(manifest.id, ct, submissions.has(ct.name), defs);
-  });
+  return manifestTypes(manifest, extraFields).flatMap((type) =>
+    contentTypeAgentTools(type.extId, type.ct, type.isSubmission, type.extraFields, type.editPath),
+  );
 }
 
 /**
@@ -569,24 +639,11 @@ export function manifestAgentTools(
  * loader 匯出一份「被跳過的 id」清單,而不是在這裡再重算一次撞名判定。
  */
 export async function listDeclarativeAgentTools(): Promise<AgentTool[]> {
-  const [rows, extraFields] = await Promise.all([
+  const [manifests, extraFields] = await Promise.all([
     // 2.0:只給 loader 會載入的插件(啟用且 coreApi 相容)的 tool。
-    enabledCompatibleManifests(),
+    enabledManifests(),
     // 1.60.0:額外欄位的定義一次讀齊(壞值當空,見 parseExtraFieldsSetting)。
     getExtraFieldsSetting(),
   ]);
-
-  const tools: AgentTool[] = [];
-  for (const row of rows) {
-    let json: unknown;
-    try {
-      json = JSON.parse(row.manifest);
-    } catch {
-      continue; // 壞列:loader 已在別處記錄。
-    }
-    const parsed = parseManifest(json);
-    if (!parsed.ok || !parsed.manifest) continue;
-    tools.push(...manifestAgentTools(parsed.manifest, extraFields));
-  }
-  return tools;
+  return manifests.flatMap((manifest) => manifestAgentTools(manifest, extraFields));
 }
