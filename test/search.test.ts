@@ -57,6 +57,7 @@ beforeAll(async () => {
   await d1().exec(
     "CREATE VIRTUAL TABLE IF NOT EXISTS content_fts USING fts5(content_id UNINDEXED, type_key UNINDEXED, locale UNINDEXED, title, body, tokenize = 'unicode61 remove_diacritics 2');",
   );
+  await d1().exec("CREATE TABLE IF NOT EXISTS search_index_rows (content_id TEXT PRIMARY KEY NOT NULL, fts_rowid INTEGER NOT NULL);");
   await d1().exec(
     "CREATE TABLE IF NOT EXISTS contents (id TEXT PRIMARY KEY, type TEXT NOT NULL, locale TEXT NOT NULL DEFAULT 'en', translation_group TEXT NOT NULL DEFAULT '', slug TEXT, status TEXT NOT NULL DEFAULT 'draft', data TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);",
   );
@@ -78,6 +79,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await d1().exec("DELETE FROM content_fts;");
+  await d1().exec("DELETE FROM search_index_rows;");
   await d1().exec("DELETE FROM contents;");
   authState.user = EDITOR;
 });
@@ -99,9 +101,10 @@ async function insertContent(
     .run();
 }
 
+// rowid 0 是「比對過了」的記號,不是內容。
 function ftsCount(): Promise<{ n: number } | null> {
   return d1()
-    .prepare("SELECT count(*) AS n FROM content_fts")
+    .prepare("SELECT count(*) AS n FROM content_fts WHERE rowid > 0")
     .first<{ n: number }>();
 }
 
