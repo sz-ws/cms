@@ -13,8 +13,26 @@ export interface FieldComponentProps<TValue = unknown> {
   onChange: (next: TValue) => void;
   field: DeclarativeField;
   error?: string;
+  /** 單行文字問的是什麼:決定手機鍵盤與自動填入。只有公開表單給:後台填的多半是別人的資料。 */
+  inputKind?: InputKind;
   /** true when the form is mid-submit; components may disable interaction. */
   disabled?: boolean;
+}
+
+export type InputKind = "email" | "tel" | "url" | "name";
+
+/** 錯誤訊息那一段的 id;控制項的 aria-describedby 指它,報讀軟體才會把訊息跟欄位一起唸。 */
+export function fieldErrorId(key: string): string {
+  return `field-${key}-error`;
+}
+
+/** 必填與錯誤的無障礙屬性,每個 leaf 元件的控制項都帶。 */
+export function fieldAria(field: DeclarativeField, error: string | undefined) {
+  return {
+    "aria-required": field.required || undefined,
+    "aria-invalid": Boolean(error),
+    "aria-describedby": error ? fieldErrorId(field.key) : undefined,
+  };
 }
 
 /** Extra prop wired only into SlugField by FormView: source field's live value. */

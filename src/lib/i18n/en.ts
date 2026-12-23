@@ -990,6 +990,7 @@ export const en = {
   "extForm.public.submit": "Submit",
   "extForm.public.submitting": "Submitting…",
   "extForm.public.requiredField": "This field is required.",
+  "extForm.error.invalidValue": "This value can't be used here.",
   "extForm.error.fixHighlighted": "Fix the highlighted fields.",
   "extForm.error.crossOrigin": "Cross-origin submissions are not allowed here.",
   "extForm.error.tooManyRequests": "Too many submissions. Please try again later.",

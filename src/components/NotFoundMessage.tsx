@@ -7,7 +7,7 @@ export function NotFoundMessage() {
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-white px-6 text-center">
       <p className="text-7xl font-semibold tracking-tight text-gray-900">404</p>
-      <p className="text-base text-gray-600">找不到這個頁面。</p>
+      <h1 className="text-base text-gray-600">找不到這個頁面。</h1>
       <Link
         href="/"
         className="text-sm font-medium text-gray-900 underline underline-offset-4"
