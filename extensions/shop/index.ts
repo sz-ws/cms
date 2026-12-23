@@ -372,7 +372,7 @@ export const shop = defineExtension({
   // 0.15.0:有付款問題等著處理時,側欄的「訂單」旁邊有點。
   // 0.17.0:預設的商品頁在價格底下有數量與「加入購物車」(product-buy.tsx)。
   fills: [
-    fill(publicDetailFieldSlot("catalog.product"), { after: ProductBuy }),
+    fill(publicDetailFieldSlot("catalog.product"), { wrap: ProductBuy }),
     fill(AdminAttention, (sources) => [
       ...sources,
       { href: "/admin/ext/shop", count: () => countPaymentIssues({ db: db() }, ORDERS_TABLE) },

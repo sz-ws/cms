@@ -119,6 +119,7 @@ describe("the default product page", () => {
     const page = await html("tea");
     expect(page.match(/Add to cart/g)).toHaveLength(1);
     expect(page).toContain('aria-label="Quantity"');
+    expect(page).toContain("NT$ 480");
     expect(page.indexOf("480")).toBeLessThan(page.indexOf("Add to cart"));
     expect(page).not.toMatch(/[\u4e00-\u9fff]/);
   });
