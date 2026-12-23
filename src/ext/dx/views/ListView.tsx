@@ -4,7 +4,7 @@ import type { DeclarativeContentType, ListLayout } from "../manifest";
 import { displayValue } from "./field-utils";
 import { inferCardConfig } from "./collection/card-config";
 import { detailPath } from "../route-matcher";
-import { StackedList, StackedListItem } from "@/components/ui/stacked-list";
+import { StackedList, StackedListItem } from "./lazy";
 import { MediaImage } from "@/components/ui/media-image";
 import { getLocale } from "@/lib/i18n/server";
 import { resolveLocalizedString } from "@/lib/i18n/localized";

@@ -9,6 +9,7 @@ import { SearchPalette } from "@/components/admin/SearchPalette";
 import { buildAdminNavGroups, sectionsByHref } from "@/components/admin/nav-groups";
 import type { PageSearchConfig } from "@/components/admin/PageSearch";
 import { ExtensionLayoutLoader } from "@/ext/dx/extension-layouts";
+import { PreloadAdminViews } from "@/ext/dx/views/lazy";
 import type { AdminMenuItem, AdminNavSection } from "@/ext/admin-menu";
 import type { ResolvedStatusSets } from "@/ext/record-status";
 
@@ -86,6 +87,7 @@ export function AdminShell({
       style={{ "--sidebar-width": "14rem" } as CSSProperties}
     >
       <ExtensionLayoutLoader extIds={layoutExtIds} />
+      <PreloadAdminViews />
       {/* ⌘K 全站內容搜尋(常駐 mount;開關由全域快捷鍵驅動)。 */}
       <SearchPalette />
       <AdminSidebar

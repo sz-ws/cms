@@ -19,7 +19,7 @@ import { InboxView } from "./views/InboxView";
 import type { InboxViewProps } from "./views/InboxView";
 import { FormViewPage } from "./views/FormViewPage";
 import type { FormViewPageProps } from "./views/FormViewPage";
-import { FormView } from "./views/FormView";
+import { FormView } from "./views/lazy";
 import { ListView } from "./views/ListView";
 import type { ListViewProps } from "./views/ListView";
 import { DetailView } from "./views/DetailView";

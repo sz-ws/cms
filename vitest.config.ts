@@ -39,6 +39,9 @@ export default defineConfig(async () => {
     resolve: {
       alias: {
         "@": path.resolve(process.cwd(), "src"),
+        // next/dynamic 是 CJS,在 workers pool 裡載不起來(它的 _interop_require_default 拿到 undefined)。
+        // 測試用同一個意思的替身:先載入、再畫。
+        "next/dynamic": path.resolve(process.cwd(), "test/helpers/next-dynamic.tsx"),
         // 測試輸出裡那串「Failed to import …/@opentelemetry/api/build/esm/baggage/utils」
         // 的來源:next/dist/server/lib/trace/tracer.js 會 `require("@opentelemetry/api")`
         // (包在 try/catch 裡,失敗就退到 next 自帶的打包副本)。pool-workers 的模組

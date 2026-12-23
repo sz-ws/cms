@@ -16,11 +16,6 @@ import { sentry } from "./sentry";
 // 掛入。import 需在 registry 陣列建立前發生,故置於檔案頂部。
 import "./gallery-enhance";
 
-// Progressive custom-layout fixed entry: `extensions/blog/layout.tsx` ships a
-// Notion-style editor Layout and self-registers for the declarative `blog`
-// extension at module load. (docs/su-ext-cli-ideas.md §3)
-import "./blog/layout";
-
 // 03 §3:Registry。唯一需要「手動維護」的檔案。
 // 安裝新 extension = 加一行 import + 加入陣列 + deploy。
 // 陣列順序 = hook 執行順序 = 公開路由匹配優先序(先註冊先贏)。

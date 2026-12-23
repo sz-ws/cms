@@ -15,6 +15,11 @@
   - `ListView` (public list).
   - `DetailView` (public detail). `forwardOrNotFound()` replaces `notFound()` for a slug with
     no published entry: 307 to the entry's present address, else 404. Overrides use it too.
+- `lazy.tsx` is where server components import the client components of this folder from. The loader
+  reaches `interpret.tsx` from the root layout, and Next sends every client module a server entry can
+  reach to every page, so a direct import puts the admin's editor and tables on every public page.
+  Types come from the component's own file (`import type`). `scripts/public-page-graph.test.ts`
+  (`pnpm test:cli`) fails when a direct import comes back.
 - **DO NOT** add extension-specific components here. An extension's own frontend kit
   belongs under `extensions/<id>/` — never imported by manifest, never living in this dir.
 - Progressive override (per surface) is handled via `src/ext/overrides.ts`,
