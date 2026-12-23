@@ -239,9 +239,23 @@ pages are stored, refreshed, previewed and 404'd exactly like core's, and get co
   - Nested and paginated paths are just segments (`/blog/page/2`), not `?page=`.
 - **Per-page metadata: `PublicRoute.metadata(params)`.** Returns a Next `Metadata` (title,
   description, canonical, robots, Open Graph). It is computed and stored with the page. Without
-  it the page adds nothing; only the root layout's site title and description apply. Core adds
-  no default canonical. JSON-LD is part of the page: print `<script type="application/ld+json">`
-  in the component.
+  it a code route's page adds nothing; only the root layout's site title and description apply.
+  JSON-LD is part of the page: print `<script type="application/ld+json">` in the component, and
+  serialise it with `jsonLdText()` (`dx/seo-metadata.ts`), which text in the data cannot break out of.
+  - Declarative pages have it all by default (`dx/public-seo.tsx`): title, description, canonical,
+    share card, feed link; detail pages also Article / Product and breadcrumb JSON-LD. Only what the
+    entry holds is written. Anything that needs an absolute address waits for the site address
+    setting. The home page gets a canonical and a share card, no title.
+  - `siteTitle: true` makes the page print "Title | Site" (declarative pages set it). Steps see the
+    plain title; a step that changes the title keeps its own, with no second suffix.
+  - A detail or list surface replaced through `overrides.ts` keeps the metadata, not the JSON-LD:
+    print your own, or place `<EntryJsonLd>`.
+- **Further pages of a declarative list: `<list>/page/<N>`** (2 to 500; past the last page is a 404).
+  A replaced list gets them only when registered with `{ pages: true }`; it then receives `page`,
+  `perPage` and `basePath`. A number setting named `perPage` in the manifest sets the page size.
+- **`PublicRoute.detailOf`**: the content type this route shows one entry of. The share image
+  `/api/og/<ext>/<type>/<slug>` answers visitors only for a published entry of a type that has such a
+  route. Declarative detail routes set it.
 - **Site-wide metadata: value slots `PublicMetadata` and `PublicViewport`.**
   - Each holds a list of steps, `(metadata, { route }) => Metadata | Promise<Metadata>`. `route` is
     `{ kind: "home" | "page" | "not-found", path, ext }`: the decoded segments and the id of the
