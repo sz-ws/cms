@@ -31,6 +31,16 @@ export interface AgentToolCtx {
 
 export type AgentToolKind = "read" | "write";
 
+/**
+ * 一次 write 的風險,由輕到重:
+ *   draft     —— 訪客看不到,而且改得回來(建草稿、改一筆未發布的草稿)
+ *   live      —— 訪客看得到(發布、改已發布的內容、一般設定)
+ *   sensitive —— 錢、刪除、權限、寄信、腳本
+ *
+ * **由 server 依當下的資料判定**(resolveToolRisk),不看模型怎麼說。
+ */
+export type AgentToolRisk = "draft" | "live" | "sensitive";
+
 export interface AgentTool {
   /** 全域唯一。慣例見 AGENT_TOOL_NAME_RE 與 spec §2 例子(content.<type>.list)。 */
   name: string;
@@ -46,6 +56,17 @@ export interface AgentTool {
    * read tool 忽略這個欄位。
    */
   destructive?: boolean;
+  /**
+   * write tool 這一次的風險(見 AgentToolRisk)。省略 = `sensitive` —— 沒說的就當最重。
+   * 函式版拿得到 ctx 與參數,用來回答「這一筆現在是草稿還是已發布」;它 throw 或回了
+   * 不認得的值,一樣當 `sensitive`。read tool 忽略這個欄位。
+   */
+  risk?: AgentToolRisk | ((ctx: AgentToolCtx, args: unknown) => Promise<AgentToolRisk>);
+  /**
+   * 只在後台面板提供,AI 連線(MCP)不列出、也不接受呼叫。面板的 write 一定先出確認卡,給人看完
+   * 預覽才執行;AI 連線的 write 是叫了就做。預覽是必要的那些動作(裝一個區塊、改設定)標 true。
+   */
+  panelOnly?: boolean;
   /** args 驗證。Phase B 會轉成 JSON Schema 餵給 LLM。 */
   schema: z.ZodType;
   execute(ctx: AgentToolCtx, args: unknown): Promise<unknown>;
@@ -156,6 +177,10 @@ export function defineAgentTool<S extends z.ZodType>(def: {
   kind: AgentToolKind;
   /** 見 AgentTool.destructive。 */
   destructive?: boolean;
+  /** 見 AgentTool.risk。函式版收到的是驗過 schema 的參數(resolveToolRisk 先 parse)。 */
+  risk?: AgentTool["risk"];
+  /** 見 AgentTool.panelOnly。 */
+  panelOnly?: boolean;
   schema: S;
   run: (ctx: AgentToolCtx, args: z.output<S>) => Promise<unknown>;
   /**
@@ -183,6 +208,8 @@ export function defineAgentTool<S extends z.ZodType>(def: {
     // 回傳型別寫著 Promise,呼叫端就有權只用 .catch()/await 攔錯。
     execute: async (ctx, args) => def.run(ctx, def.schema.parse(args)),
     ...(def.destructive === undefined ? {} : { destructive: def.destructive }),
+    ...(def.risk === undefined ? {} : { risk: def.risk }),
+    ...(def.panelOnly ? { panelOnly: true } : {}),
     ...(def.summarize ? { summarize: def.summarize } : {}),
     ...(def.display ? { display: def.display } : {}),
     ...(def.preview

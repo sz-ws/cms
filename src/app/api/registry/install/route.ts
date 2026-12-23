@@ -19,20 +19,14 @@ import {
 } from "@/ext/dx/scripts";
 import { scriptsCompiledIn } from "@/ext/dx/scripts-compiled";
 import { validateStylesheet } from "@/ext/dx/stylesheet-guard";
-import {
-  isStaleInstallConflict,
-  migrationHistoryChanged,
-} from "@/ext/dx/install-contract";
+import { migrationHistoryChanged } from "@/ext/dx/install-contract";
+import { commitDeclarativeInstall } from "@/ext/dx/install-commit";
 import { missingCapabilities } from "@/ext/features";
 import {
   availableServices,
   unmetRequiredServices,
 } from "@/ext/service-requirements";
 import { validatePromptValues } from "@/ext/dx/install-prompts";
-import {
-  buildDeclarativeMigrationBatch,
-  buildInstallRevisionClaim,
-} from "@/ext/dx/declarative-migrate";
 import { satisfies } from "@/ext/semver";
 import { CORE_API_VERSION } from "@/ext/version";
 import {
@@ -43,21 +37,13 @@ import { db } from "@/lib/db";
 import {
   declarativeExtensions as dxTable,
   declarativePrevious,
-  extMigrations,
   extensions as extTable,
-  settings,
 } from "@/lib/schema";
-import { desc, eq, like } from "drizzle-orm";
-import { getExtRuntime, invalidateExtRuntimeMemo } from "@/ext/loader";
+import { eq } from "drizzle-orm";
+import { getExtRuntime } from "@/ext/loader";
 import { isBuiltinDeclarative } from "@/ext/builtin-declaratives";
 import { installVerdict, unmetRequirements } from "@/ext/plugin-ref";
 import { byId, listInstalledPlugins } from "@/ext/installed-plugins";
-import { wrote } from "@/lib/visitor-facing";
-import {
-  prepareExtensionSettingValues,
-  invalidateSettingsCache,
-} from "@/lib/settings";
-import type { BatchItem } from "drizzle-orm/batch";
 
 // core-v2 §3.4:POST /api/registry/install。admin + Origin 檢查。
 // body { id, source, promptValues?, approveScripts? }。install 與 update 共用(upsert semantics)。
@@ -506,172 +492,21 @@ export async function POST(req: Request): Promise<Response> {
     validatedStylesheet = rawCss;
   }
 
-  // Ensure the committed revision always advances, even for two operations in
-  // the same millisecond. The observed revision is claimed inside the batch.
-  const tombstones = existingRows[0]
-    ? []
-    : await db()
-        .select({ appliedAt: extMigrations.appliedAt })
-        .from(extMigrations)
-        .where(like(extMigrations.id, `${id}:install:%`))
-        .orderBy(desc(extMigrations.appliedAt))
-        .limit(1);
-  const previousRevision: number | "new" = existingRows[0]
-    ? existingRows[0].updatedAt
-    : (tombstones[0]?.appliedAt ?? "new");
-  const now =
-    typeof previousRevision === "number"
-      ? Math.max(Date.now(), previousRevision + 1)
-      : Date.now();
-  const promptedKeys = new Set(Object.keys(promptedValues));
-  const secretKeys = new Set(
-    (manifest.settings ?? [])
-      .filter((field) => field.secret)
-      .map((field) => `ext.${id}.${field.key}`),
-  );
-  const promptedEntries: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(promptedValues)) {
-    promptedEntries[`ext.${id}.${key}`] = value;
-  }
-
-  const defaultEntries: Record<string, unknown> = {};
-  for (const field of manifest.settings ?? []) {
-    if (!promptedKeys.has(field.key)) {
-      defaultEntries[`ext.${id}.${field.key}`] = field.default;
-    }
-  }
-
-  let preparedPrompted: Record<string, string>;
-  let preparedDefaults: Record<string, string>;
-  let migrationItems: BatchItem<"sqlite">[];
-  try {
-    preparedPrompted = await prepareExtensionSettingValues(
-      promptedEntries,
-      secretKeys,
-    );
-    preparedDefaults = await prepareExtensionSettingValues(
-      defaultEntries,
-      secretKeys,
-    );
-    migrationItems = await buildDeclarativeMigrationBatch(
-      id,
-      manifest.migrations ?? [],
-      now,
-    );
-  } catch (e) {
+  const committed = await commitDeclarativeInstall({
+    id,
+    manifest,
+    source: source ?? null,
+    stylesheet: validatedStylesheet,
+    scriptsApproval,
+    promptedValues,
+    existing: existingRows[0],
+  });
+  if (!committed.ok) {
     return Response.json(
-      {
-        error: "install_prepare_failed",
-        message: e instanceof Error ? e.message : "unknown error",
-      },
-      { status: 500 },
+      { error: committed.error, message: committed.message },
+      { status: committed.error === "stale_install_conflict" ? 409 : 500 },
     );
   }
-
-  // D1 batch has transaction semantics. Migrations + markers, manifest enable,
-  // defaults and prompted settings now commit or roll back as one unit.
-  const batch: BatchItem<"sqlite">[] = [
-    buildInstallRevisionClaim(id, previousRevision, now),
-    ...migrationItems,
-  ];
-  batch.push(
-    db()
-      .insert(dxTable)
-      .values({
-        id,
-        manifest: JSON.stringify(manifest),
-        version: manifest.version,
-        enabled: 1,
-        source: source ?? null,
-        stylesheet: validatedStylesheet,
-        scriptsApproval: scriptsApproval ?? null,
-        installedAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: dxTable.id,
-        set: {
-          manifest: JSON.stringify(manifest),
-          version: manifest.version,
-          enabled: 1,
-          source: source ?? null,
-          stylesheet: validatedStylesheet,
-          ...(scriptsApproval !== undefined ? { scriptsApproval } : {}),
-          updatedAt: now,
-        },
-      }),
-  );
-  // 內容真的換了:把被換掉的那一份存起來,給「回到上一版」(migrations/0027)。退回時也一樣,
-  // 所以可以再前進回去。
-  const replaced = existingRows[0];
-  if (replaced && replaced.manifest !== JSON.stringify(manifest)) {
-    const previous = {
-      manifest: replaced.manifest,
-      version: replaced.version,
-      source: replaced.source,
-      stylesheet: replaced.stylesheet,
-      scriptsApproval: replaced.scriptsApproval,
-      replacedAt: now,
-    };
-    batch.push(
-      db()
-        .insert(declarativePrevious)
-        .values({ id, ...previous })
-        .onConflictDoUpdate({ target: declarativePrevious.id, set: previous }),
-    );
-  }
-  for (const [key, value] of Object.entries(preparedDefaults)) {
-    batch.push(
-      db()
-        .insert(settings)
-        .values({
-          key,
-          value,
-          updatedAt: now,
-        })
-        .onConflictDoNothing({ target: settings.key }),
-    );
-  }
-  for (const [key, value] of Object.entries(preparedPrompted)) {
-    batch.push(
-      db()
-        .insert(settings)
-        .values({ key, value, updatedAt: now })
-        .onConflictDoUpdate({
-          target: settings.key,
-          set: { value, updatedAt: now },
-        }),
-    );
-  }
-
-  try {
-    await db().batch(
-      batch as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]],
-    );
-  } catch (e) {
-    const staleClaim = isStaleInstallConflict(e);
-    return Response.json(
-      {
-        error: staleClaim ? "stale_install_conflict" : "install_commit_failed",
-        message: e instanceof Error ? e.message : "unknown error",
-      },
-      { status: staleClaim ? 409 : 500 },
-    );
-  }
-
-  // Commit 已成功;後續 cache/hook 是 best-effort，失敗不得把已完成的 install
-  // 回報成 500(否則 client retry 會面臨 ambiguous committed state)。
-  try {
-    invalidateExtRuntimeMemo();
-    invalidateSettingsCache();
-    const rt = await getExtRuntime();
-    await rt.hooks.doAction("ext:enabled", id);
-  } catch (e) {
-    console.error(`[registry-install] post-commit refresh failed ext="${id}"`, e);
-  }
-  // 2.0:安裝、重裝、更新、回到上一版都在這裡寫完 —— 存起來的公開頁全部重算。放在 try 外面:
-  // hook 失敗也要通知(寫入已經成立);publicContentChanged 自己永不 throw。
-  wrote("extension", id);
 
   return Response.json({ ok: true, id, version: manifest.version });
 }
