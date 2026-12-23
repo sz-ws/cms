@@ -2,6 +2,7 @@ import { enabledCompatibleManifests } from "./enabled-manifests";
 import { getContentProvider } from "./runtime";
 import { parseManifest } from "./manifest";
 import type { DeclarativeContentType } from "./manifest";
+import type { ContentEntry, ContentProvider } from "../capabilities";
 import { pickTitleField } from "./views/field-utils";
 import { displayValue } from "./views/field-utils";
 import { detailPath } from "./route-matcher";
@@ -75,6 +76,19 @@ export interface ResolveRelationsOptions {
   includeDrafts?: boolean;
 }
 
+/** 同一個目標類型的多筆,一次查完;沒有 getMany 的 provider 逐筆 get()。查無的不在 Map 裡。 */
+async function entriesById(
+  provider: ContentProvider,
+  type: string,
+  ids: readonly string[],
+): Promise<Map<string, ContentEntry>> {
+  const unique = [...new Set(ids)];
+  const found = provider.getMany
+    ? await provider.getMany(type, unique)
+    : await Promise.all(unique.map((id) => provider.get(type, id)));
+  return new Map(found.flatMap((entry) => (entry ? [[entry.id, entry] as const] : [])));
+}
+
 /** 與公開 list / detail view 同一判斷:status 是 published 才給訪客看。 */
 function isPublished(entry: { status: string } | null): boolean {
   return entry?.status === "published";
@@ -112,13 +126,10 @@ export async function resolveRelations(
     ? pickTitleField(target.contentType.fields, target.contentType.slugField)
     : undefined;
 
-  // N+1 caveat: one provider.get per id (bounded by the caller — a detail page
-  // renders a handful of relations, not a table). A batched get-by-ids provider
-  // method is the documented follow-up.
-  const entries = await Promise.all(clean.map((id) => provider.get(fullType, id)));
+  const entries = await entriesById(provider, fullType, clean);
 
-  return clean.flatMap((id, i): ResolvedRelation[] => {
-    const entry = entries[i];
+  return clean.flatMap((id): ResolvedRelation[] => {
+    const entry = entries.get(id) ?? null;
     if (!includeDrafts && !isPublished(entry)) return [];
     if (!entry) return [{ id, title: id, href: null }];
     const rawTitle = titleField ? entry.data[titleField.key] : undefined;
@@ -157,48 +168,51 @@ export async function keepPublishedRelations<
   );
   if (relFields.length === 0) return [...entries];
 
-  const provider = await getContentProvider();
-  const checked = new Map<string, Promise<boolean>>();
-  const published = (type: string, id: string): Promise<boolean> => {
-    const key = `${type}\u0000${id}`;
-    let found = checked.get(key);
-    if (!found) {
-      found = provider.get(type, id).then(isPublished);
-      checked.set(key, found);
+  // 先收集整個回應用到的 id,每個目標類型一次查完(同一個 id 只出現一次)。
+  const wanted = new Map<string, Set<string>>();
+  for (const entry of entries) {
+    for (const f of relFields) {
+      const value = entry.data[f.key];
+      const ids = f.type === "relation" ? [value] : Array.isArray(value) ? value : [];
+      for (const id of ids) {
+        if (typeof id !== "string" || id.length === 0) continue;
+        const set = wanted.get(f.to) ?? new Set<string>();
+        wanted.set(f.to, set.add(id));
+      }
     }
-    return found;
-  };
+  }
+  const publishedIds = new Map<string, Set<string>>();
+  if (wanted.size > 0) {
+    const provider = await getContentProvider();
+    await Promise.all(
+      [...wanted].map(async ([type, ids]) => {
+        const found = await entriesById(provider, type, [...ids]);
+        publishedIds.set(type, new Set([...found.values()].filter(isPublished).map((entry) => entry.id)));
+      }),
+    );
+  }
+  const published = (type: string, id: unknown): boolean =>
+    typeof id === "string" && publishedIds.get(type)?.has(id) === true;
 
-  return Promise.all(
-    entries.map(async (entry) => {
-      // 每個 relation 欄位的結果:null = 整欄拿掉,其餘 = 換成這個值。
-      const kept = new Map<string, unknown>();
-      await Promise.all(
-        relFields.map(async (f) => {
-          const value = entry.data[f.key];
-          if (f.type === "relation") {
-            if (typeof value !== "string" || value.length === 0) return;
-            if (!(await published(f.to, value))) kept.set(f.key, null);
-            return;
-          }
-          if (!Array.isArray(value)) return;
-          const flags = await Promise.all(
-            value.map((id) =>
-              typeof id === "string" && id.length > 0 ? published(f.to, id) : false,
-            ),
-          );
-          kept.set(f.key, value.filter((_, i) => flags[i]));
-        }),
-      );
-      // 保留原本的欄位順序。
-      const data = Object.fromEntries(
-        Object.entries(entry.data).flatMap(([k, v]): [string, unknown][] => {
-          if (!kept.has(k)) return [[k, v]];
-          const next = kept.get(k);
-          return next === null ? [] : [[k, next]];
-        }),
-      );
-      return { ...entry, data };
-    }),
-  );
+  return entries.map((entry) => {
+    // 每個 relation 欄位的結果:null = 整欄拿掉,其餘 = 換成這個值。
+    const kept = new Map<string, unknown>();
+    for (const f of relFields) {
+      const value = entry.data[f.key];
+      if (f.type === "relation") {
+        if (typeof value === "string" && value.length > 0 && !published(f.to, value)) kept.set(f.key, null);
+      } else if (Array.isArray(value)) {
+        kept.set(f.key, value.filter((id) => published(f.to, id)));
+      }
+    }
+    // 保留原本的欄位順序。
+    const data = Object.fromEntries(
+      Object.entries(entry.data).flatMap(([k, v]): [string, unknown][] => {
+        if (!kept.has(k)) return [[k, v]];
+        const next = kept.get(k);
+        return next === null ? [] : [[k, next]];
+      }),
+    );
+    return { ...entry, data };
+  });
 }
