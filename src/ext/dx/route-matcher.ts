@@ -34,6 +34,46 @@ export function matchSegments(
   return params;
 }
 
+/** 列表最多認得幾頁;再往後的內容從 sitemap 找得到。 */
+export const LIST_PAGE_MAX = 500;
+
+/** "2".."500" → 數字;其餘(1、0、02、abc、太大)→ null。純字元比較,沒有 regex。 */
+function pageNumber(segment: string): number | null {
+  if (segment.length === 0 || segment.length > String(LIST_PAGE_MAX).length || segment[0] === "0") return null;
+  for (const c of segment) if (c < "0" || c > "9") return null;
+  const n = Number(segment);
+  return n >= 2 && n <= LIST_PAGE_MAX ? n : null;
+}
+
+/**
+ * 列表第 2 頁起的網址:`<列表 pattern>/page/<N>`。第一頁只有一個網址(列表自己),所以 `/page/1` 不認得。
+ */
+export function matchListPage(
+  template: PatternSegment[],
+  segments: string[],
+): { params: Record<string, string>; page: number } | null {
+  if (segments.length !== template.length + 2 || segments[template.length] !== "page") return null;
+  const page = pageNumber(segments[template.length + 1]!);
+  if (page === null) return null;
+  const params = matchSegments(template, segments.slice(0, template.length));
+  return params ? { params, page } : null;
+}
+
+/** pattern 與比對出的 params → 解碼後的段(matchSegments 的反向)。 */
+export function templateSegments(template: PatternSegment[], params: Record<string, string>): string[] {
+  return template.map((t) => ("literal" in t ? t.literal : (params[t.param] ?? "")));
+}
+
+/** 解碼後的段 → 站內路徑(每一段編碼)。 */
+export function segmentsPath(segments: readonly string[]): string {
+  return `/${segments.map(encodeURIComponent).join("/")}`;
+}
+
+/** 列表第 page 頁的站內路徑。 */
+export function listPagePath(base: string, page: number): string {
+  return page <= 1 ? base : `${base}/page/${page}`;
+}
+
 /**
  * URL 路徑段 → 解碼後的字串(每段只解一次)。任一段是壞掉的 `%` 序列 → null,呼叫端
  * 一律當 404 —— decodeURIComponent 對 `%E6%98`、`%zz` 會丟 URIError,不接住就是一個

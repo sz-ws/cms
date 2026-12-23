@@ -1037,6 +1037,11 @@ export const en = {
   "blogEditor.close": "Close",
   // Public list page (views/ListView.tsx).
   "publicList.empty": "Nothing published yet.",
+  "publicList.position": "Page {page} of {total}",
+  "publicList.pageTitle": "{title} (page {page})",
+  "publicList.pages": "Pages",
+  "publicList.previous": "Previous",
+  "publicList.next": "Next",
 
   // Publish scheduling on a draft (views/PublishScheduleControl.tsx).
   "publishSchedule.trigger": "Schedule…",

@@ -78,6 +78,14 @@ export type OverrideComponent<K extends SurfaceViewKey> = ComponentType<
   SurfacePropsByView[K]
 >;
 
+export interface OverrideOptions {
+  /**
+   * 只給公開列表:這個元件看 props 的 `page`、`perPage`、`basePath`,畫得出第 2 頁以後。沒說的話
+   * `<列表>/page/<N>` 照舊是 404 —— 不看 page 的元件每一頁都會畫成第一頁。
+   */
+  pages?: boolean;
+}
+
 export interface OverrideRegistry {
   /**
    * 登記一個 (extId, surfaceId) 的 override 元件。view 型別參數 K 綁定 props 契約。
@@ -88,6 +96,7 @@ export interface OverrideRegistry {
     surfaceId: string,
     view: K,
     component: OverrideComponent<K>,
+    options?: OverrideOptions,
   ): void;
   /**
    * 查某 (extId, surfaceId) 是否有 override 元件。無 → null(呼叫端退回 baseline)。
@@ -102,6 +111,8 @@ export interface OverrideRegistry {
    * 本身維持嚴格(不同 call site 重複登記 = 程式錯誤,應暴露)。
    */
   has(extId: string, surfaceId: string): boolean;
+  /** 登記時說了 `pages: true`(見 OverrideOptions)。 */
+  handlesPages(extId: string, surfaceId: string): boolean;
   /** 該 extId 已登記的 surfaceId 清單(除錯 / 文件用途)。 */
   list(extId: string): string[];
 }
@@ -110,6 +121,7 @@ interface StoredOverride {
   // 以最寬的 component 型別存放;型別安全在 register()(輸入端)與 interpret.tsx 的
   // resolve helper(消費端,已知 view→props)兩處各自保證,不放寬實際約束。
   component: ComponentType<never>;
+  pages: boolean;
 }
 
 class OverrideRegistryImpl implements OverrideRegistry {
@@ -125,6 +137,7 @@ class OverrideRegistryImpl implements OverrideRegistry {
     surfaceId: string,
     view: K,
     component: OverrideComponent<K>,
+    options: OverrideOptions = {},
   ): void {
     // Phase E §9: cross-check surfaceId's own view segment against the typed
     // `view` param the caller passed (which also picks the props contract via
@@ -149,6 +162,7 @@ class OverrideRegistryImpl implements OverrideRegistry {
     // K 已在輸入端保證 component 的 props 與 surface 相符;存放時抹除到最寬型別。
     this.byKey.set(key, {
       component: component as unknown as ComponentType<never>,
+      pages: options.pages === true,
     });
   }
 
@@ -159,6 +173,10 @@ class OverrideRegistryImpl implements OverrideRegistry {
 
   has(extId: string, surfaceId: string): boolean {
     return this.byKey.has(OverrideRegistryImpl.keyOf(extId, surfaceId));
+  }
+
+  handlesPages(extId: string, surfaceId: string): boolean {
+    return this.byKey.get(OverrideRegistryImpl.keyOf(extId, surfaceId))?.pages === true;
   }
 
   list(extId: string): string[] {

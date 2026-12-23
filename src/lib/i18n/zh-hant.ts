@@ -1005,6 +1005,11 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "blogEditor.close": "關閉",
   // 公開列表頁(views/ListView.tsx)。
   "publicList.empty": "還沒有發布的內容。",
+  "publicList.position": "第 {page} 頁，共 {total} 頁",
+  "publicList.pageTitle": "{title}（第 {page} 頁）",
+  "publicList.pages": "分頁",
+  "publicList.previous": "上一頁",
+  "publicList.next": "下一頁",
 
   // 草稿的排程發布(views/PublishScheduleControl.tsx)。
   "publishSchedule.trigger": "排程發布…",

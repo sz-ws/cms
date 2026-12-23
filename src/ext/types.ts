@@ -171,6 +171,8 @@ export interface PublicRoute {
    * 站台對每一頁都要做的調整(標題後綴、分享圖、不收錄某些網址)走值的插槽 PublicMetadata(core-slots.ts)。
    */
   metadata?: (params: Record<string, string>) => Metadata | Promise<Metadata>;
+  /** metadata 的標題後面要接站名(「標題 | 站名」)。PublicMetadata 的步驟改過標題就不接。宣告式插件的頁面都要。 */
+  siteTitle?: boolean;
   /**
    * 這一頁是同一個插件裡哪個內容型別(local name)的詳情頁。宣告式插件由 interpreter 填;有它,已發佈的項目
    * 的分享圖(/api/og/<ext>/<type>/<slug>)才給沒登入的人。
