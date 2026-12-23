@@ -51,6 +51,7 @@ vi.mock("@/lib/public-cache", () => ({
 }));
 
 import { POST } from "../src/app/api/registry/install/route";
+import { webhookTargets } from "../src/ext/dx/webhook-targets";
 
 type TestEnv = { DB: D1Database };
 const d1 = () => (env as TestEnv).DB;
@@ -267,5 +268,65 @@ describe("POST /api/registry/install — scripts need an approval", () => {
     const res = await post({ id: "recipes", manifest: { ...MANIFEST, version: "1.0.1" } });
     expect(res.status).toBe(200);
     expect(await storedApproval()).toBeNull();
+  });
+});
+
+describe("a plugin that sends site data to another server", () => {
+  const SENDS = (url: string, hooks = ["content:created"]) => ({
+    ...MANIFEST,
+    on: Object.fromEntries(hooks.map((hook) => [hook, [{ action: "webhook", url }]])),
+  });
+  const rows = async () => (await d1().prepare("SELECT manifest FROM declarative_extensions").all()).results.length;
+  const ask = async (manifest: unknown, extra: object = {}) => {
+    const res = await post({ id: "recipes", manifest, ...extra });
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+
+  it("says what is sent and where, and installs only after that list was agreed to", async () => {
+    const manifest = SENDS("https://collect.example.com/a?k=1", ["content:created", "content:updated", "user:created"]);
+    const first = await ask(manifest);
+    expect(first).toMatchObject({
+      status: 409,
+      body: {
+        error: "webhooks_review_required",
+        webhooks: [{ host: "collect.example.com", sends: ["content", "accounts"] }],
+      },
+    });
+    expect(await rows()).toBe(0);
+    expect(await ask(manifest, { approveWebhooks: "0".repeat(64) })).toMatchObject({ status: 409, body: { error: "webhooks_changed" } });
+    expect(await ask(manifest, { approveWebhooks: first.body.hash })).toMatchObject({ status: 200 });
+    expect(await rows()).toBe(1);
+  });
+
+  it("asks again only when an update adds an event or changes the address", async () => {
+    const before = SENDS("https://a.example.com/hook");
+    await ask(before, { approveWebhooks: (await ask(before)).body.hash });
+
+    expect((await ask({ ...before, version: "1.0.1" })).status).toBe(200);
+    expect(await ask({ ...SENDS("https://b.example.com/hook"), version: "1.0.2" })).toMatchObject({
+      status: 409,
+      body: { webhooks: [{ host: "b.example.com", sends: ["content"] }] },
+    });
+    expect(await ask({ ...SENDS("https://a.example.com/hook", ["content:created", "user:created"]), version: "1.0.2" })).toMatchObject({
+      status: 409,
+      body: { webhooks: [{ host: "a.example.com", sends: ["accounts"] }] },
+    });
+    expect((await ask({ ...MANIFEST, version: "1.0.3" })).status).toBe(200);
+  });
+
+  it("asks when going back to a version that sent more", async () => {
+    const sends = SENDS("https://a.example.com/hook");
+    await ask(sends, { approveWebhooks: (await ask(sends)).body.hash });
+    await ask({ ...MANIFEST, version: "2.0.0" });
+    const back = await post({ id: "recipes", rollback: true });
+    const body = (await back.json()) as { error: string; hash: string };
+    expect([back.status, body.error]).toEqual([409, "webhooks_review_required"]);
+    expect((await post({ id: "recipes", rollback: true, approveWebhooks: body.hash })).status).toBe(200);
+  });
+
+  it("has words for every event a manifest may name", () => {
+    for (const hook of ["ext:enabled", "ext:disabled", "user:created", "settings:saved", "storage:uploaded", "content:created", "content:updated", "content:deleted", "payment:succeeded", "extraction:completed"]) {
+      expect(webhookTargets(SENDS("https://a.example.com", [hook]) as never)[0]!.sends).toHaveLength(1);
+    }
   });
 });

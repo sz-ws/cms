@@ -41,6 +41,7 @@ import { useLocale, useT } from "@/lib/i18n/I18nProvider";
 import { useInstallFlow, type InstallState } from "./useInstallFlow";
 import { InstallPromptsDialog } from "./InstallPromptsDialog";
 import { ScriptReviewDialog } from "./ScriptReviewDialog";
+import { WebhookReviewDialog } from "./WebhookReviewDialog";
 import { ContentChangesDialog } from "./ContentChangesDialog";
 import {
   entryUnmetPlugins,
@@ -335,6 +336,9 @@ export function FeaturedCard({
     review,
     confirmReview,
     closeReview,
+    webhookReview,
+    confirmWebhooks,
+    closeWebhooks,
     contentReview,
     confirmContentReview,
     closeContentReview,
@@ -501,6 +505,18 @@ export function FeaturedCard({
           />
         </div>
       )}
+      {webhookReview && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <WebhookReviewDialog
+            extensionName={entry.name}
+            review={webhookReview}
+            submitting={state === "installing"}
+            error={error}
+            onCancel={closeWebhooks}
+            onConfirm={() => void confirmWebhooks()}
+          />
+        </div>
+      )}
       {contentReview && (
         <div onClick={(e) => e.stopPropagation()}>
           <ContentChangesDialog
@@ -648,6 +664,9 @@ export function StoreCard({
     review,
     confirmReview,
     closeReview,
+    webhookReview,
+    confirmWebhooks,
+    closeWebhooks,
     contentReview,
     confirmContentReview,
     closeContentReview,
@@ -766,6 +785,18 @@ export function StoreCard({
             error={error}
             onCancel={closeReview}
             onConfirm={() => void confirmReview()}
+          />
+        </div>
+      )}
+      {webhookReview && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <WebhookReviewDialog
+            extensionName={entry.name}
+            review={webhookReview}
+            submitting={state === "installing"}
+            error={error}
+            onCancel={closeWebhooks}
+            onConfirm={() => void confirmWebhooks()}
           />
         </div>
       )}
@@ -1177,6 +1208,9 @@ export function ExtensionDetail({
     review,
     confirmReview,
     closeReview,
+    webhookReview,
+    confirmWebhooks,
+    closeWebhooks,
     contentReview,
     confirmContentReview,
     closeContentReview,
@@ -1349,6 +1383,16 @@ export function ExtensionDetail({
         />
       )}
 
+      {webhookReview && (
+        <WebhookReviewDialog
+          extensionName={entry.name}
+          review={webhookReview}
+          submitting={state === "installing"}
+          error={error}
+          onCancel={closeWebhooks}
+          onConfirm={() => void confirmWebhooks()}
+        />
+      )}
       {contentReview && (
         <ContentChangesDialog
           extensionName={entry.name}

@@ -604,6 +604,23 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "extensions.sheet.scriptsReview": "檢查並啟用",
   "extensions.sheet.scriptsDesc": "停用後，下一次開頁面就不會再載入。重新啟用要再檢查一次。",
 
+  // 宣告式插件把站上的資料送到別的伺服器(manifest.on)。
+  "webhooks.title": "{name} 會把資料送到別的伺服器",
+  "webhooks.lead": "這個插件啟用的期間，每次發生下面的事，網站都會自動把資料送過去。知道對方是誰才同意。",
+  "webhooks.to": "送到 {host}",
+  "webhooks.sends.content":
+    "站上每一筆內容的全文，新增、修改、刪除時都會送。不只這個插件自己的：草稿，還有訪客從任何表單寄來的訊息都包括在內。",
+  "webhooks.sends.accounts": "每個新帳號的名稱和 Email。",
+  "webhooks.sends.payments": "每一筆成功的付款：訂單編號和金流回報的內容，可能包括買家的資料。",
+  "webhooks.sends.files": "每個上傳檔案的網址、大小、類型和說明。有網址就能打開檔案。",
+  "webhooks.sends.extraction": "辨識服務從文件或圖片讀出來的內容。",
+  "webhooks.sends.settings": "改了哪些設定，不含設定的值。",
+  "webhooks.sends.plugins": "啟用或停用了哪些插件。",
+  "webhooks.stale": "你看的這段時間清單有變動，這是最新的一份。",
+  "webhooks.allow": "同意並繼續",
+  "webhooks.section": "會送資料到別的伺服器",
+  "webhooks.sectionNote": "不想再送，停用這個插件就會停止。",
+
   // ContentChangesDialog
   "contentChanges.title": "{name} {version} 會影響現有內容",
   "contentChanges.lead": "目前什麼都還沒動。繼續的話，已經有的內容會變成這樣：",

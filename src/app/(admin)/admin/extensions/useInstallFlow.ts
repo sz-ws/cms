@@ -6,6 +6,7 @@ import { useT } from "@/lib/i18n/I18nProvider";
 import type { DeclarativeScript } from "@/ext/dx/scripts";
 import { sourceLabel } from "./registry-types";
 import { contentReviewOf, type ContentReview } from "./ContentChangesDialog";
+import { webhookReviewOf, type WebhookReview } from "./WebhookReviewDialog";
 import { isNewerVersion } from "@/ext/semver";
 
 // 共用 install 流程:FeaturedCard / StoreCard / ExtensionDetail 原本各自複製一份
@@ -22,7 +23,8 @@ import { isNewerVersion } from "@/ext/semver";
 // 1.52.0:付費插件沒開通(402 not_entitled)或來源金鑰不能用(source_key_invalid),
 //   預覽與安裝兩步都講白話(「尚未開通」+ 提供者的說明),不露出代碼。
 // 更新會影響既有內容:POST 回 409 與清單 → 開 ContentChangesDialog,確認後帶著同樣的
-//   表單值與核准、加上清單的 hash 再送一次。
+//   表單值與核准、加上清單的 hash 再送一次。插件會把站上的資料送到別的伺服器時也一樣
+//   (WebhookReviewDialog)。
 
 export type InstallState = "idle" | "installing" | "installed" | "failed";
 
@@ -41,6 +43,7 @@ interface InstallAnswers {
   promptValues?: Record<string, unknown>;
   approveScripts?: string;
   confirmSource?: string;
+  approveWebhooks?: string;
   approveContentChanges?: string;
 }
 
@@ -172,6 +175,7 @@ export function useInstallFlow(
   const [prompts, setPrompts] = useState<InstallPromptDef[] | null>(null);
   const [review, setReview] = useState<ScriptReviewRequest | null>(null);
   const [contentReview, setContentReview] = useState<{ review: ContentReview; answers: InstallAnswers } | null>(null);
+  const [webhookReview, setWebhookReview] = useState<{ review: WebhookReview; answers: InstallAnswers } | null>(null);
   // 預覽拿到的 scripts 資訊;表單送出時決定要不要先開核准畫面。
   const [pending, setPending] = useState<Preview | null>(null);
 
@@ -221,7 +225,7 @@ export function useInstallFlow(
   }
 
   async function postInstall(answers: InstallAnswers): Promise<boolean> {
-    const { promptValues, approveScripts, confirmSource, approveContentChanges } = answers;
+    const { promptValues, approveScripts, confirmSource, approveWebhooks, approveContentChanges } = answers;
     try {
       const res = await fetch("/api/registry/install", {
         method: "POST",
@@ -234,6 +238,7 @@ export function useInstallFlow(
             : {}),
           ...(approveScripts ? { approveScripts } : {}),
           ...(confirmSource ? { confirmSource } : {}),
+          ...(approveWebhooks ? { approveWebhooks } : {}),
           ...(approveContentChanges ? { approveContentChanges } : {}),
           ...(entry.installVersion ? { version: entry.installVersion } : {}),
         }),
@@ -247,11 +252,13 @@ export function useInstallFlow(
       }
       const body = await parseErrorBody(res);
       const affected = contentReviewOf(body);
-      if (affected) {
+      const webhooks = webhookReviewOf(body);
+      if (affected || webhooks) {
         // 前面的表單與核准畫面都已經答完,收起來換成這一個。
         setPrompts(null);
         setReview(null);
-        setContentReview({ review: affected, answers });
+        setWebhookReview(webhooks && { review: webhooks, answers });
+        setContentReview(affected && { review: affected, answers });
         setError(null);
         setState("idle");
         return false;
@@ -372,6 +379,21 @@ export function useInstallFlow(
     setError(null);
   }
 
+  /** 看過會送出什麼、送到哪裡,同意。 */
+  async function confirmWebhooks(): Promise<void> {
+    if (!webhookReview) return;
+    setState("installing");
+    setError(null);
+    const ok = await postInstall({ ...webhookReview.answers, approveWebhooks: webhookReview.review.hash });
+    if (ok) setWebhookReview(null);
+  }
+
+  function closeWebhooks(): void {
+    setWebhookReview(null);
+    setState("idle");
+    setError(null);
+  }
+
   return {
     state,
     error,
@@ -382,6 +404,9 @@ export function useInstallFlow(
     review,
     confirmReview,
     closeReview,
+    webhookReview: webhookReview?.review ?? null,
+    confirmWebhooks,
+    closeWebhooks,
     contentReview: contentReview?.review ?? null,
     confirmContentReview,
     closeContentReview,

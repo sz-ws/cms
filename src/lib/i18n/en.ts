@@ -620,6 +620,25 @@ export const en = {
   "extensions.sheet.scriptsDesc":
     "Stopping takes effect on the next page load. Turning them back on needs a new review.",
 
+  // A declarative plugin that sends site data to another server (manifest.on).
+  "webhooks.title": "{name} sends data to another server",
+  "webhooks.lead":
+    "While this plugin is on, the site sends what is listed here on its own, each time it happens. Allow it only if you know who runs the server.",
+  "webhooks.to": "Sent to {host}",
+  "webhooks.sends.content":
+    "Every entry on this site, in full, whenever one is added, changed or deleted. Not only this plugin's: also drafts, and the messages visitors send through any form.",
+  "webhooks.sends.accounts": "The name and email of every new account.",
+  "webhooks.sends.payments":
+    "Every successful payment: the order number and what the payment provider reports, which can include the buyer's details.",
+  "webhooks.sends.files": "The address, size, type and description of every uploaded file. The address is enough to open the file.",
+  "webhooks.sends.extraction": "What a recognition service read from a document or picture.",
+  "webhooks.sends.settings": "Which settings were changed, without their values.",
+  "webhooks.sends.plugins": "Which plugins are turned on or off.",
+  "webhooks.stale": "The list changed while you were looking at it. Here is the current one.",
+  "webhooks.allow": "Allow and continue",
+  "webhooks.section": "Sends data to other servers",
+  "webhooks.sectionNote": "To stop it, turn this plugin off.",
+
   // ContentChangesDialog
   "contentChanges.title": "{name} {version} changes existing content",
   "contentChanges.lead":
