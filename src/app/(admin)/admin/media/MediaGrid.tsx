@@ -132,7 +132,7 @@ function GridItem({
         </span>
       </button>
       {img && (
-        <MediaAltField key={file.alt ?? ""} alt={file.alt} onSave={onAltSave} />
+        <MediaAltField alt={file.alt} onSave={onAltSave} />
       )}
     </div>
   );
