@@ -43,8 +43,10 @@ async function recordsIssues(deps: CommerceDb, table: string): Promise<boolean> 
 /** 等著處理的訂單,新的在前。表還沒有這一欄(還沒套用更新)→ 空陣列。 */
 export async function listPaymentIssues(deps: CommerceDb, table: string, limit = 50): Promise<CommerceOrder[]> {
   if (!(await recordsIssues(deps, table))) return [];
+  // `+created_at`:不讓 SQLite 為了排序去走 created_at 的索引 —— 那會讀完每一張訂單。沒問題的訂單不必看,
+  // payment_issue 的 partial index 只有幾筆,讀出來再排。
   const rows = await deps.db.all<OrderRow>(sql`
-    SELECT * FROM ${sql.raw(table)} WHERE ${OPEN} ORDER BY created_at DESC, order_no DESC LIMIT ${limit}
+    SELECT * FROM ${sql.raw(table)} WHERE ${OPEN} ORDER BY +created_at DESC, order_no DESC LIMIT ${limit}
   `);
   return rows.map(rowToOrder);
 }
