@@ -5,6 +5,7 @@
 | 檔案 | 用途 |
 |---|---|
 | `create-worker.ts` | 兩個入口共用的 `fetch` 與 `scheduled`(請求範圍、Server-Timing、cron tick)。只寫在這裡一次 |
+| `stored-page-request.ts` | 購物車頁的請求交給 OpenNext 之前先拿掉查詢字串:Next 會把第一個請求的網址寫進存起來的頁面,`?add=…&promo=…` 不該跟著給每個訪客 |
 | `split-entry.ts` | 選用的入口:載入拆分後的 `.open-next/split/worker.js`,Next server 用到才逐塊編譯 |
 
 cms 的預設入口是 repo 根目錄的 `custom-worker.ts`:整個 Next server 打包進主模組,不需要任何相容旗標。

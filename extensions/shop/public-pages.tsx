@@ -6,6 +6,7 @@ import { CATALOG_EXT_ID, CATALOG_LIST_PATH } from "@/ext/commerce-kit/catalog";
 import { ORDERS_CAPABILITY, storefrontOf, type OrderManager } from "@/ext/commerce-kit/order-manager";
 import { Slot } from "@/components/Slot";
 import type { ComponentProps } from "react";
+import { CartLinkIntake } from "./CartLinkIntake";
 import { CartView } from "./CartView";
 import { CheckoutView } from "./CheckoutView";
 import { PageHeader } from "./PageHeader";
@@ -71,6 +72,8 @@ export async function ShopCartPage({ shopHref }: { shopHref?: string; params?: R
   const href = shopHref ?? (await defaultShopHref());
   return (
     <ShopPageShell title="購物車">
+      {/* 購物車連結(?add=)。放在插槽外面:換掉購物車的站台,連結照樣有用(同一份 cart-store)。 */}
+      <CartLinkIntake />
       <Slot of={ShopCart} props={{ shopHref: href }}>
         <CartView shopHref={href} />
       </Slot>

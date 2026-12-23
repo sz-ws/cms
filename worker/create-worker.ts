@@ -2,6 +2,7 @@ import { runCronTick } from "../extensions/cron/scheduled";
 import { withScheduledReporting } from "../extensions/sentry/scheduled";
 import { runInRequestScope } from "../src/lib/request-scope";
 import { runTimed, startTiming, timedEnv, withServerTiming } from "../src/lib/server-timing";
+import { storedPageRequest } from "./stored-page-request";
 
 /** OpenNext 產出的 handler(`.open-next/worker.js` 或拆分後的 `.open-next/split/worker.js`)的 default export。 */
 export interface OpenNextHandler {
@@ -21,11 +22,12 @@ export function createWorker(openNextHandler: OpenNextHandler) {
       // 每個請求一個請求範圍(src/lib/request-scope.ts):Route Handler 沒有 React cache() 的
       // 「同一個請求」,靠它讓同一個請求裡算過的東西(版本戳)不必每次重問 D1。
       return runInRequestScope(async () => {
+        const forNext = storedPageRequest(request);
         if ((env as unknown as { CMS_SERVER_TIMING?: string }).CMS_SERVER_TIMING !== "1") {
-          return openNextHandler.fetch(request, env, ctx);
+          return openNextHandler.fetch(forNext, env, ctx);
         }
         const timing = startTiming();
-        const response = await runTimed(timing, () => openNextHandler.fetch(request, timedEnv(env, timing), ctx));
+        const response = await runTimed(timing, () => openNextHandler.fetch(forNext, timedEnv(env, timing), ctx));
         return withServerTiming(request, response, timing, ctx);
       });
     },

@@ -53,6 +53,9 @@ export type { CustomerOrderProof, OrderEmailProofAttempt } from "./customer-orde
 export type { ManagedCommerceProvider } from "./managed";
 export { ORDER_SEARCH_FIELDS } from "./orders";
 export { createCommerceCheckoutHandler } from "./checkout";
+// 購物車連結(/shop/cart?add=):商品名稱與價格的公開路由。組連結與讀連結在 cart-link.ts(client 直接 import)。
+export { cartProduct, createCartItemsHandler } from "./cart-items";
+export type { CartProduct } from "./cart-items";
 // 1.63.0:結帳欄位(capability commerce:checkout-fields)與訂單 meta。瀏覽器端的預先帶入在
 // checkout-prefill.ts(client 直接 import,不進這個 barrel)。
 export {

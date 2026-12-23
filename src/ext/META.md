@@ -118,6 +118,12 @@
   - `PaymentProvider.checkReady()` (2.1.0, optional): can the method take a checkout right now
     (`not_configured` otherwise). Asked by a caller that writes an order before `createCheckout`;
     payment-kit passes on the manual provider's `ready` option and a gateway adapter's `checkReady`.
+  - `commerce-kit/OrderDesk.tsx`, `OrderDetailSheet.tsx`, `OrderPacking.tsx`, `packing.ts`: the client layer
+    around the server-rendered `CommerceOrdersTable`. Wrap the table in `<OrderDesk>` to open an order's
+    details from its row (`?open=`); with `packing` it also selects paid orders for printing (`?pack=` on the
+    same page, so the same role rule). Without the wrapper the table is unchanged.
+  - `commerce-kit/cart-link.ts`, `cart-items.ts`, `CartLinkBuilder.tsx`: `/shop/cart?add=<id>:2,<id>:1&promo=`.
+    The link never carries a price; `createCartItemsHandler` answers with name and price of what can be bought.
   - `commerce-kit/money.ts`: `formatMoney(amount, currency)` on `lib/units.ts`; client components read the
     site currency from `components/CurrencyProvider.tsx` (root layout), server tables render `MoneyText`.
   - `commerce-kit/shipping-engine.ts`: `regions` in the shipping config (≤ 60) with `DEFAULT_REGIONS`
