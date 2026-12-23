@@ -1940,6 +1940,12 @@
 // `<list>/page/<N>`. New: `PublicRoute.detailOf` and `siteTitle`; `overrideRegistry.register(…, { pages: true })`;
 // ListView `page`/`perPage`/`basePath`; `renderRichtext(value, { origins, dims })` (the second argument is an options
 // object); `<EntryJsonLd>`. Share images need a published entry and a public detail route.
+// commerce-kit: `<OrderDesk>`, `<OrderPacking>`, `countOrders`, `listOrders` `provider`/`offset`, `cartLink`/`parseCartLink`
+// with `createCartItemsHandler`, and `transitionOrder` `promoTable` (a cancelled order gives its promo use back).
+// Payments that do not match their order: hook `payment:repeated`, `payment:succeeded` carries `tradeNo`,
+// `CommerceOrder.paymentIssue`, `reconcilePayment`, `sweepPayments`, `listPaymentIssues`, `countPaymentIssues`,
+// `resolvePaymentIssue`, `createPaymentIssueHandler`. A plugin with its own order table needs the column; the built-in
+// shop adds it in its migration 0008.
 // Additive: plugins on "^2.0.0" load unchanged.
 // Unversioned (2026-12-23): POST /api/registry/install answers 409 `content_changes_review_required` (or
 // `content_changes_changed`) with `changes` and `hash` when an update or a rollback affects existing entries; send the
