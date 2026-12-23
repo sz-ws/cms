@@ -633,6 +633,8 @@ export function SettingsWorkspace({
       setFieldErrors((prev) =>
         Object.fromEntries(Object.entries(prev).filter(([key]) => key !== fullKey)),
       );
+      // 被退回的都改過了,儲存列就不再說「先修正這幾項」。
+      if (Object.keys(fieldErrors).length === 1) setError(null);
     }
     setState((prev) => ({ ...prev, [fullKey]: value }));
     if (saved) setSaved(false);
