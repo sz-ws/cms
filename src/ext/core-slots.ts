@@ -1,6 +1,7 @@
 import type { AdminMenuItem, AdminNavSection } from "./admin-menu";
 import type { CollectionViewProps } from "./dx/views/CollectionView";
 import type { FormViewPageProps } from "./dx/views/FormViewPage";
+import type { ContentEntry } from "./capabilities";
 import type { PublicFrameProps, PublicMetadataStep, PublicViewportStep } from "./public-pages";
 import type { ResolvedStatusSets } from "./record-status";
 import { defineSlot, defineValueSlot, type ViewSlot } from "./slots";
@@ -81,3 +82,23 @@ export const PublicFrame = defineSlot<PublicFrameProps>("public.frame");
 
 /** 404 的內容((public)/not-found.tsx,在外框裡)。預設是核心的 404:大字 404、一句話、回首頁。 */
 export const PublicNotFound = defineSlot("public.not-found");
+
+export interface PublicDetailFieldProps {
+  /** 這一頁已經讀好的那一筆(草稿預覽時可能是草稿,看 status)。client 元件不要整筆往下傳。 */
+  entry: ContentEntry;
+  /** 欄位的 key(例如 "price")。 */
+  field: string;
+}
+
+/**
+ * 泛用公開詳情頁(DetailView)的每一個欄位,一個內容型別一個插槽(2.4.0)。預設內容是那一欄的值;別的插件在某一欄
+ * 前後加東西,例如商店在商品的價格底下放「加入購物車」。填的元件每一欄都會被叫到,看 `field` 決定畫不畫;沒有值、
+ * 不顯示的欄位不會叫到。
+ *
+ * 只有泛用頁有:站台用 overrideRegistry 或自己的 publicRoutes 換掉那一頁時,核心不放這個插槽,加上去的東西不會和
+ * 站台自己的重複。自己的頁面裡畫 <DetailView {...props} /> 也一樣沒有,要的話自己給 fieldSlot。
+ * 這一頁存起來給每個訪客:填的元件不能讀 cookies、不能照訪客換內容。
+ */
+export function publicDetailFieldSlot(contentType: string): ViewSlot<PublicDetailFieldProps> {
+  return defineSlot<PublicDetailFieldProps>(`public.detail-field.${contentType}`);
+}

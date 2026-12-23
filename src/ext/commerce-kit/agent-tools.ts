@@ -5,6 +5,7 @@ import type { Locale } from "@/lib/i18n/index";
 import { makeScopedSettings } from "../settings-env";
 import type { ApiCtx } from "../types";
 import { getOrder, listOrders } from "./orders";
+import { siteSay } from "./site-say";
 import { createOrderStatusHandler, createTransferVerifyHandler } from "./transfer";
 import { ORDER_STATUSES, type CommerceOrder, type OrderStatus } from "./types";
 
@@ -76,9 +77,9 @@ const noteSchema = z.string().trim().min(1).max(NOTE_MAX);
  * note 是**看訂單的人**唯一會讀到的軌跡,所以「這個動作是 AI 提議、由人核可的」
  * 要寫在這裡。handler 另外會補上 admin 的 email,兩者合起來就是完整的責任鏈。
  */
-const AGENT_STAMP = "（AI 小幫手提案，管理員確認）";
-function stampNote(note: string | undefined): string {
-  return note ? `${note} ${AGENT_STAMP}` : AGENT_STAMP;
+async function stampNote(note: string | undefined): Promise<string> {
+  const stamp = (await siteSay())("(suggested by the AI assistant, confirmed by an admin)", "（AI 小幫手提案，管理員確認）");
+  return note ? `${note} ${stamp}` : stamp;
 }
 
 // ── 確認卡摘要(1.31.0)────────────────────────────────────────────────────────
@@ -250,7 +251,7 @@ export function createCommerceAgentTools(
       run: async (ctx, args) =>
         runHandler(verifyHandler, ctx, args.orderNo, {
           approve: true,
-          note: stampNote(args.note),
+          note: await stampNote(args.note),
         }),
     }),
 
@@ -288,7 +289,7 @@ export function createCommerceAgentTools(
       run: async (ctx, args) =>
         runHandler(statusHandler, ctx, args.orderNo, {
           to: args.to,
-          note: stampNote(args.note),
+          note: await stampNote(args.note),
         }),
     }),
   ];

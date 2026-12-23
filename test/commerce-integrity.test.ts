@@ -4,6 +4,8 @@ import { env } from "cloudflare:test";
 // 訂單和錢對得起來(shop migration 0008):同一次送出只成立一筆訂單、取消只還一次優惠碼、取消後才付款與重複付款看得到、
 // 付款成立但訂單沒跟上時補得回來。真 D1、商店真的 migrations、真的 payment-kit 結算;金流是假的 adapter。
 
+// 這個站是中文的(下面比對的是中文字)。
+vi.mock("@/lib/i18n/server", async (importOriginal) => ({ ...(await importOriginal<object>()), getLocale: async () => "zh-Hant" }));
 vi.mock("@/lib/cf", () => ({
   getEnv: () => env,
   getDB: () => (env as { DB: unknown }).DB,

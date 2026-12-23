@@ -25,7 +25,7 @@ import { newebpaySkills } from "./skills";
 
 export const newebpay = defineExtension({
   id: "newebpay",
-  name: "藍新金流",
+  name: { en: "NewebPay", "zh-Hant": "藍新金流" },
   // 0.2.0:同一張訂單再去付款時換一個送藍新的商店訂單編號(adapter.ts 檔頭),只開信用卡;
   // 後台頁與設定欄位照藍新商店後台的叫法(商店代號、HashKey、HashIV),不寫實作細節。
   // 0.2.1:藍新回呼的 TradeInfo 是 32 bytes 一塊補齊的,WebCrypto 只認 16 bytes 一塊,補了 17–32 個 byte 的那一半
@@ -37,24 +37,25 @@ export const newebpay = defineExtension({
   // 0.4.0(core 2.1.0):商店金鑰沒填或格式不對時,訂單成立之前回答 not_configured(adapter.ts 的 checkReady),
   // 訂單管理插件不先成立訂單、不預留庫存。
   // 0.5.0:兩個給 AI 助理的技能(skills.ts:刷卡有問題、改成正式收款)。
-  version: "0.5.0",
+  // 0.5.1:後台頁與設定有英文,照網站語言;中文沒有改。
+  version: "0.5.1",
   coreApi: "^2.1.0",
   description:
-    "線上刷卡收款：客人在藍新付款成功後，訂單會自動改成已付款。",
+    { en: "Card payments: once a customer pays on NewebPay, the order is marked as paid automatically.", "zh-Hant": "線上刷卡收款：客人在藍新付款成功後，訂單會自動改成已付款。" },
   icon: "credit-card",
   menu: { section: "commerce", parent: "shop" },
   settings: [
     {
       key: "merchantId",
-      label: "商店代號",
-      description: "藍新商店後台的商店代號（MS 開頭）。",
+      label: { en: "Merchant ID", "zh-Hant": "商店代號" },
+      description: { en: "The merchant ID in the NewebPay dashboard (starts with MS).", "zh-Hant": "藍新商店後台的商店代號（MS 開頭）。" },
       type: "text",
       default: "",
     },
     {
       key: "hashKey",
       label: "HashKey",
-      description: "到藍新商店後台的「API 串接金鑰」複製 HashKey（32 碼）。",
+      description: { en: "Copy the HashKey (32 characters) from the API keys page (API 串接金鑰) in the NewebPay dashboard.", "zh-Hant": "到藍新商店後台的「API 串接金鑰」複製 HashKey（32 碼）。" },
       type: "text",
       secret: true, // → ext.newebpay.hashKey,自動走 AES-GCM 加密管線。
       default: "",
@@ -62,19 +63,19 @@ export const newebpay = defineExtension({
     {
       key: "hashIv",
       label: "HashIV",
-      description: "同樣在「API 串接金鑰」裡（16 碼）。",
+      description: { en: "On the same API keys page (16 characters).", "zh-Hant": "同樣在「API 串接金鑰」裡（16 碼）。" },
       type: "text",
       secret: true,
       default: "",
     },
     {
       key: "env",
-      label: "環境",
-      description: "正式收款選正式機。測試機不會真的扣款，要搭配藍新測試平台的商店代號與金鑰。",
+      label: { en: "Environment", "zh-Hant": "環境" },
+      description: { en: "Choose Live to take real payments. Test never charges and needs the merchant ID and keys from NewebPay’s test platform.", "zh-Hant": "正式收款選正式機。測試機不會真的扣款，要搭配藍新測試平台的商店代號與金鑰。" },
       type: "select",
       options: [
-        { value: "test", label: "測試機" },
-        { value: "prod", label: "正式機" },
+        { value: "test", label: { en: "Test", "zh-Hant": "測試機" } },
+        { value: "prod", label: { en: "Live", "zh-Hant": "正式機" } },
       ],
       default: "test",
     },
@@ -120,7 +121,7 @@ export const newebpay = defineExtension({
   adminPages: [
     {
       slug: "",
-      title: "藍新金流",
+      title: { en: "NewebPay", "zh-Hant": "藍新金流" },
       component: NewebPayAdminPage,
     },
   ],

@@ -1,4 +1,5 @@
 import type { ManualInstructionLine } from "@/ext/capabilities";
+import { say, type Say } from "@/lib/i18n/localized";
 import type { CartItem } from "./cart-store";
 
 // 結帳頁送出的內容與伺服器錯誤的說法(0.9.0 從 CheckoutView 拆出來;沒有 React,測試直接呼叫)。
@@ -9,42 +10,53 @@ import type { CartItem } from "./cart-store";
 
 export const CHECKOUT_URL = "/api/ext/shop/checkout";
 
-const ERROR_HINT: Record<string, string> = {
-  invalid_input: "資料不完整或格式不對，請檢查後再送出。",
-  unknown_product: "購物車內有商品已下架，請回購物車移除後重試。",
-  unpriced_product: "購物車內有商品目前無法結帳，請回購物車移除後重試。",
-  invalid_total: "合計不到 1 元或超過上限，沒辦法結帳，請調整商品或優惠碼。",
-  invalid_shipping: "配送方式剛剛有變動，請重新整理這一頁再選一次。",
-  invalid_region: "請選擇收件地區，運費會照地區計算。",
-  promo_invalid: "優惠碼無法使用，請移除後重試。",
-  method_not_enabled: "此付款方式目前未開放。",
-  not_available: "付款服務暫時無法使用，請稍後再試。",
-  not_configured: "付款方式尚未設定完成，請聯絡店家。",
-  rate_limited: "嘗試次數過多，請稍後再試。",
-  unauthorized: "請先登入會員再結帳。",
-  checkout_paused: "目前暫停結帳，請稍後再試。",
-  order_already_paid: "這份購物車的訂單已經付款，不用再付一次。要再買一份，請再按一次送出。",
-};
+// 下面幾支的 t 沒給是中文(別的插件直接呼叫的照舊)。
+const errorHints = (t: Say): Record<string, string> => ({
+  invalid_input: t("Something is missing or in the wrong format. Please check and submit again.", "資料不完整或格式不對，請檢查後再送出。"),
+  unknown_product: t("An item in your cart is no longer sold. Please remove it from the cart and try again.", "購物車內有商品已下架，請回購物車移除後重試。"),
+  unpriced_product: t("An item in your cart cannot be bought right now. Please remove it from the cart and try again.", "購物車內有商品目前無法結帳，請回購物車移除後重試。"),
+  invalid_total: t("The total is below 1 or over the limit, so you cannot check out. Please change the items or the promo code.", "合計不到 1 元或超過上限，沒辦法結帳，請調整商品或優惠碼。"),
+  invalid_shipping: t("The shipping methods have just changed. Please reload this page and choose again.", "配送方式剛剛有變動，請重新整理這一頁再選一次。"),
+  invalid_region: t("Please choose a delivery region. Shipping depends on it.", "請選擇收件地區，運費會照地區計算。"),
+  promo_invalid: t("The promo code cannot be used. Please remove it and try again.", "優惠碼無法使用，請移除後重試。"),
+  method_not_enabled: t("This payment method is not available right now.", "此付款方式目前未開放。"),
+  not_available: t("The payment service is unavailable for the moment. Please try again later.", "付款服務暫時無法使用，請稍後再試。"),
+  not_configured: t("This payment method is not fully set up. Please contact the shop.", "付款方式尚未設定完成，請聯絡店家。"),
+  rate_limited: t("Too many attempts. Please try again later.", "嘗試次數過多，請稍後再試。"),
+  unauthorized: t("Please sign in before checking out.", "請先登入會員再結帳。"),
+  checkout_paused: t("Checkout is paused. Please try again later.", "目前暫停結帳，請稍後再試。"),
+  order_already_paid: t("The order for this cart is already paid, so you do not need to pay again. To buy it once more, submit again.", "這份購物車的訂單已經付款，不用再付一次。要再買一份，請再按一次送出。"),
+});
 
-export const PROMO_REASON: Record<string, string> = {
-  not_found: "查無此優惠碼。",
-  disabled: "此優惠碼已停用。",
-  not_started: "此優惠碼尚未開始。",
-  expired: "此優惠碼已過期。",
-  exhausted: "此優惠碼已被用完。",
-  below_min_subtotal: "未達此優惠碼的低消門檻。",
-};
+const promoReasons = (t: Say): Record<string, string> => ({
+  not_found: t("This promo code does not exist.", "查無此優惠碼。"),
+  disabled: t("This promo code is turned off.", "此優惠碼已停用。"),
+  not_started: t("This promo code has not started yet.", "此優惠碼尚未開始。"),
+  expired: t("This promo code has expired.", "此優惠碼已過期。"),
+  exhausted: t("This promo code has been used up.", "此優惠碼已被用完。"),
+  below_min_subtotal: t("Your order is below the minimum for this promo code.", "未達此優惠碼的低消門檻。"),
+});
+
+/** 中文的說法。 */
+export const PROMO_REASON = promoReasons(say("zh-Hant"));
 
 /** 伺服器的錯誤代碼 → 一句話;不認得的(例如接手訂單的插件回的一句話)接在「結帳失敗：」後面。 */
-export function explainCheckoutError(code: string): string {
-  return ERROR_HINT[code] ?? `結帳失敗：${code}`;
+export function explainCheckoutError(code: string, t: Say = say("zh-Hant")): string {
+  return errorHints(t)[code] ?? t(`Checkout failed: ${code}`, `結帳失敗：${code}`);
 }
 
 /** 商品下架或不能賣時,說得出是哪一個(伺服器回 productId);不知道是哪一個就用一般的說法。 */
-export function explainProductError(code: string, productId: unknown, items: readonly CartItem[]): string {
+export function explainProductError(
+  code: string,
+  productId: unknown,
+  items: readonly CartItem[],
+  t: Say = say("zh-Hant"),
+): string {
   const name = items.find((item) => item.productId === productId)?.name;
-  if (!name) return explainCheckoutError(code);
-  return `「${name}」${code === "unknown_product" ? "已下架" : "目前無法結帳"}，請回購物車移除後重試。`;
+  if (!name) return explainCheckoutError(code, t);
+  return code === "unknown_product"
+    ? t(`“${name}” is no longer sold. Please remove it from the cart and try again.`, `「${name}」已下架，請回購物車移除後重試。`)
+    : t(`“${name}” cannot be bought right now. Please remove it from the cart and try again.`, `「${name}」目前無法結帳，請回購物車移除後重試。`);
 }
 
 export interface CheckoutAmounts {
@@ -110,8 +122,8 @@ export function paymentDeadline(value: unknown): number | null {
 }
 
 /** 優惠碼試算失敗的說法。 */
-export function explainPromoError(error: string, reason?: string): string {
-  return (reason && PROMO_REASON[reason]) ?? ERROR_HINT[error] ?? "優惠碼無法使用。";
+export function explainPromoError(error: string, reason?: string, t: Say = say("zh-Hant")): string {
+  return (reason && promoReasons(t)[reason]) ?? errorHints(t)[error] ?? t("The promo code cannot be used.", "優惠碼無法使用。");
 }
 
 /** 優惠碼試算(POST promo-quote)的回覆裡,這裡用得到的部分。 */

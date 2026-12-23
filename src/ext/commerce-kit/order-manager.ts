@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
-import { resolveLocalizedString } from "@/lib/i18n/localized";
+import type { Locale } from "@/lib/i18n";
+import { resolveLocalizedString, say } from "@/lib/i18n/localized";
 import { sitePath } from "@/lib/sign-in-continue";
 import { TABLE_RE } from "../payment-kit/settle";
 import type { ApiCtx, Extension } from "../types";
@@ -8,6 +9,7 @@ import type { CommerceDb, TransitionExtras } from "./orders";
 import type { OrderStatus } from "./types";
 import { legacyManagedOrder, legacyManagedTable } from "./legacy-ownership";
 import { legacyStorefront } from "./legacy-storefront";
+import { siteLocale } from "./site-say";
 
 // commerce-kit 1.63.0:訂單管理插件(OrderManager)的合約。
 //
@@ -93,35 +95,43 @@ export class OrderManagedError extends Error {
   }
 }
 
-function unavailableMessage(name: string | null): string {
-  return name ? `這筆訂單由「${name}」處理，請先啟用它。` : "這筆訂單由其他插件處理，請先啟用它。";
+function unavailableMessage(name: string | null, locale: Locale = "zh-Hant"): string {
+  const t = say(locale);
+  return name ? t(`“${name}” handles this order. Turn it on first.`, `這筆訂單由「${name}」處理，請先啟用它。`) : t("Another plugin handles this order. Turn it on first.", "這筆訂單由其他插件處理，請先啟用它。");
 }
 
-/** 409 order_managed:插件停用了(unavailable),或這個動作要到插件那邊做(managed)。 */
-export function orderManagedResponse(owner: Exclude<OrderOwner, { kind: "core" }>, handledHere = false): Response {
+/** 409 order_managed:插件停用了(unavailable),或這個動作要到插件那邊做(managed)。locale:網站語言,沒給是中文。 */
+export function orderManagedResponse(
+  owner: Exclude<OrderOwner, { kind: "core" }>,
+  handledHere = false,
+  locale: Locale = "zh-Hant",
+): Response {
+  const t = say(locale);
   const message =
     owner.kind === "unavailable"
-      ? unavailableMessage(owner.name)
+      ? unavailableMessage(owner.name, locale)
       : handledHere
-        ? "這筆訂單不能在這裡處理。"
-        : "這筆訂單由接手訂單的插件處理，請到它的頁面操作。";
+        ? t("This order cannot be handled here.", "這筆訂單不能在這裡處理。")
+        : t("The plugin that took over orders handles this one. Use its page.", "這筆訂單由接手訂單的插件處理，請到它的頁面操作。");
   return Response.json({ ok: false, error: "order_managed", message }, { status: 409 });
 }
 
 /**
  * 公開路由(客人回報匯款)用的 409 order_managed:同一個代碼,但不寫接手的插件是誰、也不叫客人去啟用它。
  */
-export function customerOrderManagedResponse(): Response {
+export function customerOrderManagedResponse(locale: Locale = "zh-Hant"): Response {
+  const t = say(locale);
   return Response.json(
-    { ok: false, error: "order_managed", message: "這筆訂單目前無法回報匯款，請聯絡店家。" },
+    { ok: false, error: "order_managed", message: t("This order cannot take a transfer report right now. Please contact the shop.", "這筆訂單目前無法回報匯款，請聯絡店家。") },
     { status: 409 },
   );
 }
 
 /** 503 checkout_paused:有插件接手過的訂單,但那個插件現在沒啟用。 */
-export function checkoutPausedResponse(): Response {
+export function checkoutPausedResponse(locale: Locale = "zh-Hant"): Response {
+  const t = say(locale);
   return Response.json(
-    { ok: false, error: "checkout_paused", message: "目前暫停結帳，請稍後再試。" },
+    { ok: false, error: "checkout_paused", message: t("Checkout is paused. Please try again later.", "目前暫停結帳，請稍後再試。") },
     { status: 503 },
   );
 }
@@ -167,8 +177,8 @@ async function runtime(): Promise<{ rt: Runtime; providers: Pick<ProviderRegistr
 const providesTable = (ext: Extension, table: string) =>
   (ext.provides ?? []).some((p) => p.capability === ORDERS_CAPABILITY && p.id === table);
 
-function nameOf(ext: Extension | undefined): string | null {
-  return ext ? (resolveLocalizedString(ext.name, "zh-Hant") ?? ext.id) : null;
+async function nameOf(ext: Extension | undefined): Promise<string | null> {
+  return ext ? (resolveLocalizedString(ext.name, await siteLocale()) ?? ext.id) : null;
 }
 
 /**
@@ -194,7 +204,7 @@ export async function resolveOrderOwner(deps: CommerceDb, table: string, orderNo
   const known = managedBy
     ? rt.all.find((ext) => ext.id === managedBy)
     : rt.all.find((ext) => providesTable(ext, table));
-  return { kind: "unavailable", name: nameOf(known) };
+  return { kind: "unavailable", name: await nameOf(known) };
 }
 
 const SIGN_IN = ["required", "optional"] as const;

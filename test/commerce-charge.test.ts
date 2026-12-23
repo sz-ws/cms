@@ -3,6 +3,8 @@ import { env } from "cloudflare:test";
 
 // 客人被收多少錢、訂單到不到得了下一步:真 D1、商店真的 migrations、真的銀行轉帳與藍新 provider、真的結算。
 
+// 這個站是中文的(下面比對的是中文字)。
+vi.mock("@/lib/i18n/server", async (importOriginal) => ({ ...(await importOriginal<object>()), getLocale: async () => "zh-Hant" }));
 vi.mock("@/lib/cf", () => ({
   getEnv: () => env,
   getDB: () => (env as { DB: unknown }).DB,

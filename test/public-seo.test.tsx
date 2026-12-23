@@ -60,7 +60,7 @@ vi.mock("@/ext/loader", () => ({
   getExtRuntime: async () => ({
     enabled: state.enabled,
     unavailableById: new Map(),
-    slots: { value: () => state.steps },
+    slots: { value: () => state.steps, view: () => ({ before: [], after: [], replace: null, wrap: [] }) },
     hooks: { applyFilters: async (_n: string, base: unknown) => base },
   }),
 }));
@@ -139,7 +139,12 @@ const slugOf = (path: string) => ({ params: Promise.resolve({ slug: path === "/"
 const meta = (path: string) => generateMetadata(slugOf(path));
 
 async function resolveTree(node: ReactNode): Promise<ReactNode> {
-  if (Array.isArray(node)) return Promise.all(node.map(resolveTree));
+  if (Array.isArray(node)) {
+    // 一個一個來:Slot 用到才 import loader,同時 import 兩次時 vitest 會給真的那一份。
+    const done: ReactNode[] = [];
+    for (const child of node) done.push(await resolveTree(child));
+    return done;
+  }
   if (!isValidElement(node)) return node;
   const el = node as ReactElement<Record<string, unknown>>;
   if (typeof el.type === "function") return resolveTree((await (el.type as (p: unknown) => unknown)(el.props)) as ReactNode);

@@ -34,6 +34,8 @@
   - `ListView` (public list, with previous / next links when there are more pages).
   - `DetailView` (public detail). `forwardOrNotFound()` replaces `notFound()` for a slug with
     no published entry: 307 to the entry's present address, else 404. Overrides use it too.
+    With `fieldSlot`, each shown field is the default content of that slot (`publicDetailFieldSlot(type)` in
+    `ext/core-slots.ts`). `interpret.tsx` passes it only while no override is registered for the page.
     In draft preview it ends with `PreviewBar` (edit, ask the assistant, end the preview), which asks
     `/api/preview/links` what to offer after it shows. A stored page never has it; an override has no bar.
   - `richtext-render.tsx`: the first image of a page loads eagerly, images in text are lazy and keep their

@@ -41,6 +41,18 @@ export function resolveLocalizedString(
   return undefined;
 }
 
+/** 同一句話的英文與中文,挑一句。 */
+export type Say = (en: string, zhHant: string) => string;
+
+/**
+ * 程式裡的文字把兩種語言寫在一起:`const t = say(locale)`,然後 `t("Subtotal", "小計")`、
+ * `t(`${n} orders`, `共 ${n} 筆`)`。插件用它,不必在核心字典加 key;client 元件用 useSay()
+ * (components/SiteLocaleProvider.tsx)。
+ */
+export function say(locale: Locale): Say {
+  return (en, zhHant) => (locale === "zh-Hant" ? zhHant : en);
+}
+
 // 每一種後台語言各一格:Locale 多一種時這裡編譯不過,比對不會漏掉那一種。
 const EVERY_LOCALE: Record<Locale, true> = { en: true, "zh-Hant": true };
 

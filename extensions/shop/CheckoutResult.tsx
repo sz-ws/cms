@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useDateFormatter } from "@/components/DateTimeProvider";
+import { useSay, useSiteLocale } from "@/components/SiteLocaleProvider";
+import type { Say } from "@/lib/i18n/localized";
 import type { ManualInstructionLine } from "@/ext/capabilities";
 import type { TransferReportSpec } from "@/ext/payment-kit/report-spec";
 import type { ManualOrder } from "./checkout-request";
@@ -15,12 +17,13 @@ import { reportEmailFor } from "./transfer-report";
 // 每一行付款指示旁邊有「複製」(照原樣複製那一行的值,不分付款方式)。
 
 type CopyState = "idle" | "copied" | "failed";
-const COPY_TEXT: Record<CopyState, string> = { idle: "複製", copied: "已複製", failed: "複製失敗" };
+const copyTexts = (t: Say): Record<CopyState, string> => ({ idle: t("Copy", "複製"), copied: t("Copied", "已複製"), failed: t("Copy failed", "複製失敗") });
 /** 「已複製」「複製失敗」停留多久再變回「複製」。 */
 const COPY_RESET_MS = 2000;
 
 /** 複製一行付款指示的值。狀態只換字(沒有動畫);螢幕閱讀器從 aria-live 聽到結果。 */
 function CopyButton({ value, label }: { value: string; label: string }) {
+  const t = useSay();
   const [state, setState] = useState<CopyState>("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -52,7 +55,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
       onClick={() => void copy()}
       className="shrink-0 rounded-[8px] px-2 py-0.5 text-[12px] text-black/60 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.14)] hover:bg-black/[0.04]"
     >
-      <span aria-live="polite">{COPY_TEXT[state]}</span>
+      <span aria-live="polite">{copyTexts(t)[state]}</span>
       <span className="sr-only">{label}</span>
     </button>
   );
@@ -89,16 +92,18 @@ function Intro({
   managed: boolean;
   ordersHref: string | null;
 }) {
+  const t = useSay();
   if (deadline) {
     return (
       <>
-        請在 <span className="font-medium tabular-nums text-black/85">{deadline}</span> 前匯款到以下帳戶：
+        {t("Please transfer by", "請在")} <span className="font-medium tabular-nums text-black/85">{deadline}</span>{" "}
+        {t("to this account:", "前匯款到以下帳戶：")}
       </>
     );
   }
-  if (asGuest || (managed && !ordersHref)) return <>請匯款到以下帳戶：</>;
-  if (managed) return <>請到「我的訂單」查看付款期限，並匯款到以下帳戶：</>;
-  return <>請於三日內匯款到以下帳戶：</>;
+  if (asGuest || (managed && !ordersHref)) return <>{t("Please transfer to this account:", "請匯款到以下帳戶：")}</>;
+  if (managed) return <>{t("See the payment deadline in “My orders”, and transfer to this account:", "請到「我的訂單」查看付款期限，並匯款到以下帳戶：")}</>;
+  return <>{t("Please transfer to this account within three days:", "請於三日內匯款到以下帳戶：")}</>;
 }
 
 export function ManualResult({
@@ -123,13 +128,14 @@ export function ManualResult({
   onReported?: () => void;
 }) {
   // 付款期限照站台時區寫(和訂單頁、查單頁同一個 formatter)。
-  const dates = useDateFormatter("zh-Hant");
+  const t = useSay();
+  const dates = useDateFormatter(useSiteLocale());
   const deadline = order.expiresAt ? dates.dateTime(order.expiresAt) : null;
   // 回報帶下單 Email:商店自己的訂單(core 用它確認是下單的人)與訪客的受管訂單;已登入會員的受管訂單看登入的人。
   const reportEmail = reportEmailFor({ email: order.email, managed, asGuest });
   return (
     <>
-      <PageHeader title="訂單已成立" />
+      <PageHeader title={t("Order placed", "訂單已成立")} />
       <div className="flex flex-col gap-6">
         <div className="rounded-[14px] bg-white px-6 py-5 shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_1px_2px_-1px_rgba(0,0,0,0.06),0_2px_4px_0_rgba(0,0,0,0.04)]">
           <p className="text-[13px] text-black/55">

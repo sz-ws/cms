@@ -1,4 +1,6 @@
 import type { Promo, PromoType } from "./promo";
+import type { Locale } from "@/lib/i18n";
+import { say, type Say } from "@/lib/i18n/localized";
 import { normalizePromoCode } from "./promo-code";
 import { edgeFromMs, edgeToMs, type PromoEdge, type PromoEdgeValue } from "./promo-window";
 
@@ -68,26 +70,27 @@ export function promoToForm(promo: Promo, timeZone: string): PromoFormValues {
   };
 }
 
-const EDGE_NAME: Record<PromoEdge, string> = { start: "開始", end: "結束" };
-
-function edgeProblem(edge: PromoEdge, value: PromoEdgeValue): string | null {
+function edgeProblem(edge: PromoEdge, value: PromoEdgeValue, t: Say): string | null {
   if (value.ok) return null;
+  const name = edge === "start" ? t("start", "開始") : t("end", "結束");
   return value.reason === "day_missing"
-    ? `請先選${EDGE_NAME[edge]}日期。`
-    : `${EDGE_NAME[edge]}的日期要像 2026-10-31，時間要像 09:30，請重新填。`;
+    ? t(`Choose the ${name} date first.`, `請先選${name}日期。`)
+    : t(`Write the ${name} date like 2026-10-31 and the time like 09:30.`, `${name}的日期要像 2026-10-31，時間要像 09:30，請重新填。`);
 }
 
 /** 表單 → 要送出的 body;期間填得不對時回一句給店家看的話,什麼都不送。 */
 export function formToBody(
   form: PromoFormValues,
   timeZone: string,
+  locale: Locale = "zh-Hant",
 ): { ok: true; body: PromoSaveBody } | { ok: false; message: string } {
+  const t = say(locale);
   const start = edgeToMs("start", { day: form.startDay, time: form.startTime }, timeZone);
   const end = edgeToMs("end", { day: form.endDay, time: form.endTime }, timeZone);
-  const problem = edgeProblem("start", start) ?? edgeProblem("end", end);
+  const problem = edgeProblem("start", start, t) ?? edgeProblem("end", end, t);
   if (problem || !start.ok || !end.ok) return { ok: false, message: problem ?? "" };
   if (start.at !== null && end.at !== null && end.at <= start.at) {
-    return { ok: false, message: "結束時間要晚於開始時間。" };
+    return { ok: false, message: t("The end must be later than the start.", "結束時間要晚於開始時間。") };
   }
   return {
     ok: true,

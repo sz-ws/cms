@@ -14,6 +14,7 @@ import {
   type RecordSearch,
 } from "@/ext/record-search";
 import { useDateFormatter } from "@/components/DateTimeProvider";
+import { useSay } from "@/components/SiteLocaleProvider";
 import type { DateFormatter } from "@/lib/datetime";
 
 // 1.40.0:插件後台頁的搜尋框,畫在頂欄麵包屑右邊。
@@ -67,6 +68,7 @@ function PageSearchForm({
   const pathname = usePathname();
   const params = useSearchParams();
   const formatter = useDateFormatter();
+  const t = useSay();
   const timeZone = formatter.timeZone;
   const [q, setQ] = useState(search.q ?? "");
   const [from, setFrom] = useState(msToDayInput(search.from, false, timeZone));
@@ -96,7 +98,7 @@ function PageSearchForm({
   return (
     <form role="search" onSubmit={onSubmit} className="flex items-center gap-1.5">
       <label className="relative flex items-center">
-        <span className="sr-only">搜尋</span>
+        <span className="sr-only">{t("Search", "搜尋")}</span>
         <Search aria-hidden className="pointer-events-none absolute left-2.5 size-3.5 text-ink/35" />
         <input
           type="search"
@@ -121,7 +123,7 @@ function PageSearchForm({
         {q ? (
           <button
             type="button"
-            aria-label="清除搜尋"
+            aria-label={t("Clear search", "清除搜尋")}
             onClick={() => {
               setQ("");
               go({ ...current(), q: undefined });
@@ -145,23 +147,23 @@ function PageSearchForm({
             )}
           >
             <CalendarDays aria-hidden className="size-3.5" />
-            {range ?? "期間"}
+            {range ?? t("Dates", "期間")}
           </PopoverTrigger>
           <PopoverContent align="end" className="flex w-auto flex-col gap-3 p-3">
             <div className="flex items-center gap-2">
               <input
                 type="date"
-                aria-label="從"
+                aria-label={t("From", "從")}
                 value={from}
                 onChange={(event) => setFrom(event.target.value)}
                 className={DATE_FIELD}
               />
               <span aria-hidden className="text-[12px] text-ink/35">
-                到
+                {t("to", "到")}
               </span>
               <input
                 type="date"
-                aria-label="到"
+                aria-label={t("To", "到")}
                 value={to}
                 onChange={(event) => setTo(event.target.value)}
                 className={DATE_FIELD}
@@ -179,7 +181,7 @@ function PageSearchForm({
                   }}
                   className="h-8 px-2 text-[12.5px] text-ink/50 hover:text-ink/80"
                 >
-                  清除期間
+                  {t("Clear dates", "清除期間")}
                 </button>
               ) : null}
               <button
@@ -190,7 +192,7 @@ function PageSearchForm({
                 }}
                 className="h-8 rounded-[calc(8px*var(--admin-radius-scale,1))] bg-ink px-3 text-[12.5px] font-medium text-white hover:bg-ink/85"
               >
-                套用
+                {t("Apply", "套用")}
               </button>
             </div>
           </PopoverContent>

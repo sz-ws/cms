@@ -1,6 +1,7 @@
 import type { CartLinkRequest } from "@/ext/commerce-kit/cart-link";
 import type { CartProduct } from "@/ext/commerce-kit/cart-items";
 import type { CartItem } from "./cart-store";
+import { say, type Say } from "@/lib/i18n/localized";
 
 // 購物車連結(?add=)打開之後要做什麼、怎麼說。沒有 React,畫面在 CartLinkIntake.tsx。
 
@@ -29,7 +30,7 @@ export function planIntake(link: CartLinkRequest, products: readonly CartProduct
   return { kind: cart.length === 0 || sameCart(cart, items) ? "fill" : "ask", items, skipped };
 }
 
-/** 有幾項沒放進去;都放了是 ""。 */
-export function skippedText(skipped: number): string {
-  return skipped > 0 ? `連結裡有 ${skipped} 項沒有放進來：商品已下架、找不到，或超過一次能放的項數。` : "";
+/** 有幾項沒放進去;都放了是 ""。t 沒給是中文。 */
+export function skippedText(skipped: number, t: Say = say("zh-Hant")): string {
+  return skipped > 0 ? t(`${skipped} ${skipped === 1 ? "item" : "items"} in the link could not be added: no longer sold, not found, or over the limit for one link.`, `連結裡有 ${skipped} 項沒有放進來：商品已下架、找不到，或超過一次能放的項數。`) : "";
 }

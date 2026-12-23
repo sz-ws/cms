@@ -27,7 +27,7 @@ import { DetailView } from "./views/DetailView";
 import type { DetailViewProps } from "./views/DetailView";
 import { ExtThemeScope } from "./theme-scope";
 import { Slot } from "@/components/Slot";
-import { adminCollectionSlot, adminFormSlot } from "../core-slots";
+import { adminCollectionSlot, adminFormSlot, publicDetailFieldSlot } from "../core-slots";
 import { buildCrudRoutes } from "./crud";
 import { compilePattern, matchListPage, matchSegments, segmentsPath, templateSegments } from "./route-matcher";
 import { loadPublicList, ownsPublicPath, publicPageSize } from "./public-list";
@@ -425,6 +425,8 @@ function buildPublicRoutes(
                 contentType={ct}
                 slug={params.slug ?? ""}
                 detailBase={detailBase !== undefined && !detailBase.includes(":") ? detailBase : undefined}
+                // 站台換掉這一頁時不給插槽:別的插件加的東西(例如加入購物車)不會和站台自己的重複。
+                {...(overridden ? {} : { fieldSlot: publicDetailFieldSlot(contentType) })}
               />
             </ExtThemeScope>
           </>

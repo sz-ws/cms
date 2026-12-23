@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { resolveLocalizedString, type LocalizedString } from "@/lib/i18n/localized";
+import { resolveLocalizedString, say, type LocalizedString } from "@/lib/i18n/localized";
 import type { Locale } from "@/lib/i18n";
 import type { ProviderRegistry } from "../providers";
 import type { OrderAmounts, OrderLine } from "./types";
@@ -150,9 +150,10 @@ function message(field: CheckoutField, code: string, locale: Locale): string {
   const label = resolveLocalizedString(field.label, locale) ?? field.key;
   const own = field.errors?.[code];
   if (own !== undefined) return resolveLocalizedString(own, locale) ?? code;
-  if (code === "required") return `請填${label}。`;
-  if (code === "too_long") return `${label}最多 ${field.maxLength} 字。`;
-  return `${label}無法使用。`;
+  const t = say(locale);
+  if (code === "required") return t(`Please fill in ${label}.`, `請填${label}。`);
+  if (code === "too_long") return t(`${label} can have at most ${field.maxLength} characters.`, `${label}最多 ${field.maxLength} 字。`);
+  return t(`${label} cannot be used.`, `${label}無法使用。`);
 }
 
 /**

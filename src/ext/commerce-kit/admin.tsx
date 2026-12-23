@@ -19,6 +19,8 @@ import { RETURNABLE_ORDER_STATUSES } from "./returns";
 import { createReturnsEngine, isMissingTableError, type ReturnsConfig } from "./returns-engine";
 import { DateTimeText } from "@/components/DateTimeProvider";
 import { MoneyText } from "@/components/CurrencyProvider";
+import type { Locale } from "@/lib/i18n";
+import { say, type Say } from "@/lib/i18n/localized";
 
 // commerce-kit:商店 extension adminPage 的共用積木(server 端)。
 // 樣式常數沿用 payment-kit/admin(同一套 Paper & Ink 慣例)—— commerce 本來就
@@ -77,40 +79,46 @@ export async function loadStatusCounts(
   return countByStatus({ db: db() }, table);
 }
 
-export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
-  pending_payment: "待付款",
-  awaiting_verify: "待對帳",
-  paid: "已付款",
-  shipped: "已出貨",
-  completed: "已完成",
-  cancelled: "已取消",
-  refunded: "已退款",
-};
+/** 訂單狀態的名稱。 */
+export const orderStatusLabels = (t: Say): Record<OrderStatus, string> => ({
+  pending_payment: t("Awaiting payment", "待付款"),
+  awaiting_verify: t("To verify", "待對帳"),
+  paid: t("Paid", "已付款"),
+  shipped: t("Shipped", "已出貨"),
+  completed: t("Completed", "已完成"),
+  cancelled: t("Cancelled", "已取消"),
+  refunded: t("Refunded", "已退款"),
+});
 
-export function OrderStatusPill({ status }: { status: OrderStatus }) {
+/** 中文的名稱;要跟著語言走的用 orderStatusLabels。 */
+export const ORDER_STATUS_LABEL = orderStatusLabels(say("zh-Hant"));
+
+// 下面的元件是同步的伺服器元件,語言由畫這一頁的人給(`locale={await getLocale()}`);沒給是中文。
+
+export function OrderStatusPill({ status, locale = "zh-Hant" }: { status: OrderStatus; locale?: Locale }) {
   return (
     <span className={`${PILL} whitespace-nowrap ${ORDER_STATUS_PILL[status]}`}>
-      {ORDER_STATUS_LABEL[status]}
+      {orderStatusLabels(say(locale))[status]}
     </span>
   );
 }
 
 /** 1.63.0:訂單的結帳欄位(meta),名稱用宣告它的插件給的;插件停用了就寫原本的名字。 */
-function MetaLines({ meta, labels }: { meta: Record<string, string>; labels?: Record<string, string> }) {
+function MetaLines({ meta, labels, t }: { meta: Record<string, string>; labels?: Record<string, string>; t: Say }) {
   const entries = Object.entries(meta);
   if (entries.length === 0) return null;
   return (
     <span className="mt-0.5 block truncate text-[11px] text-black/45 admin:text-ink/45">
-      {entries.map(([name, value]) => `${labels?.[name] ?? name}：${value}`).join(" · ")}
+      {entries.map(([name, value]) => t(`${labels?.[name] ?? name}: ${value}`, `${labels?.[name] ?? name}：${value}`)).join(" · ")}
     </span>
   );
 }
 
-function linesSummary(order: CommerceOrder): string {
+function linesSummary(order: CommerceOrder, t: Say): string {
   if (order.lines.length === 0) return "—";
   const count = order.lines.reduce((n, l) => n + l.qty, 0);
   const first = order.lines[0].name;
-  return order.lines.length === 1 && count === 1 ? first : `${first} 等 ${count} 件`;
+  return order.lines.length === 1 && count === 1 ? first : t(`${first}${order.lines.length > 1 ? " and more" : ""} (${count} items)`, `${first} 等 ${count} 件`);
 }
 
 /**
@@ -126,7 +134,8 @@ export function CommerceOrdersTable({
   returned,
   metaLabels,
   packing = false,
-  emptyText = "尚無訂單。",
+  emptyText,
+  locale = "zh-Hant",
 }: {
   orders: CommerceOrder[];
   /** 一筆都沒有時說的話(例如有篩選或搜尋時,不說「尚無訂單」)。 */
@@ -146,9 +155,11 @@ export function CommerceOrdersTable({
   metaLabels?: Record<string, string>;
   /** 多一欄勾選已付款的訂單(列印出貨單)。表格要包在 <OrderDesk> 裡;包了之後點一列就打開明細。 */
   packing?: boolean;
+  locale?: Locale;
 }) {
+  const t = say(locale);
   if (orders.length === 0) {
-    return <p className="text-[13px] text-black/45 admin:text-ink/45">{emptyText}</p>;
+    return <p className="text-[13px] text-black/45 admin:text-ink/45">{emptyText ?? t("No orders yet.", "尚無訂單。")}</p>;
   }
   const actionColumn = actionsEndpoint !== undefined || returnsPage !== undefined;
   return (
@@ -157,14 +168,14 @@ export function CommerceOrdersTable({
         <thead>
           <tr className="text-[12px] text-black/45 admin:text-ink/45">
             {packing ? <th className="w-8 pb-2 pr-3"><OrderPackAll /></th> : null}
-            <th className="pb-2 pr-4 font-medium">訂單編號</th>
-            <th className="pb-2 pr-4 font-medium">金額</th>
-            <th className="pb-2 pr-4 font-medium">狀態</th>
-            <th className="pb-2 pr-4 font-medium">內容</th>
-            <th className="pb-2 pr-4 font-medium">訂購人</th>
-            <th className="pb-2 pr-4 font-medium">付款方式</th>
-            <th className="pb-2 pr-4 font-medium">建立時間</th>
-            {actionColumn ? <th className="pb-2 font-medium">動作</th> : null}
+            <th className="pb-2 pr-4 font-medium">{t("Order number", "訂單編號")}</th>
+            <th className="pb-2 pr-4 font-medium">{t("Amount", "金額")}</th>
+            <th className="pb-2 pr-4 font-medium">{t("Status", "狀態")}</th>
+            <th className="pb-2 pr-4 font-medium">{t("Items", "內容")}</th>
+            <th className="pb-2 pr-4 font-medium">{t("Customer", "訂購人")}</th>
+            <th className="pb-2 pr-4 font-medium">{t("Payment method", "付款方式")}</th>
+            <th className="pb-2 pr-4 font-medium">{t("Created", "建立時間")}</th>
+            {actionColumn ? <th className="pb-2 font-medium">{t("Actions", "動作")}</th> : null}
           </tr>
         </thead>
         <tbody>
@@ -180,12 +191,12 @@ export function CommerceOrdersTable({
                 <MoneyText amount={o.amounts.total} />
               </td>
               <td className="py-2.5 pr-4">
-                <OrderStatusPill status={o.status} />
-                <PaymentIssuePill issue={o.paymentIssue} />
+                <OrderStatusPill status={o.status} locale={locale} />
+                <PaymentIssuePill issue={o.paymentIssue} locale={locale} />
               </td>
               <td className={`${packing ? "max-w-[11rem]" : "max-w-[14rem]"} truncate py-2.5 pr-4`}>
-                {linesSummary(o)}
-                <MetaLines meta={o.meta ?? {}} labels={metaLabels} />
+                {linesSummary(o, t)}
+                <MetaLines meta={o.meta ?? {}} labels={metaLabels} t={t} />
               </td>
               <td className="max-w-[10rem] truncate py-2.5 pr-4">
                 {o.customerName}
@@ -194,10 +205,10 @@ export function CommerceOrdersTable({
                 </span>
               </td>
               <td className="whitespace-nowrap py-2.5 pr-4 text-[12px] text-black/50 admin:text-ink/50">
-                {paidByTransfer(transferProvider, o.paymentProvider) ? "匯款" : <span className="font-mono">{o.paymentProvider}</span>}
+                {paidByTransfer(transferProvider, o.paymentProvider) ? t("Bank transfer", "匯款") : <span className="font-mono">{o.paymentProvider}</span>}
               </td>
               <td className="py-2.5 pr-4 tabular-nums text-[12px] text-black/50 admin:text-ink/50">
-                <DateTimeText at={o.createdAt} locale="zh-Hant" />
+                <DateTimeText at={o.createdAt} locale={locale} />
               </td>
               {actionColumn ? (
                 <td className="py-2.5">
@@ -213,7 +224,7 @@ export function CommerceOrdersTable({
                     {returnsPage && RETURNABLE_ORDER_STATUSES.includes(o.status) ? (
                       returned?.includes(o.orderNo) ? (
                         <span className="text-[12px] text-black/40 admin:text-ink/40">
-                          商品都已申請退貨
+                          {t("All items are in a return", "商品都已申請退貨")}
                         </span>
                       ) : (
                         <StartReturnLink returnsPage={returnsPage} orderNo={o.orderNo} />
@@ -240,8 +251,9 @@ export function TransferVerifyQueue({
   orders,
   actionsEndpoint,
   directPaid = false,
-  emptyText = "目前沒有待對帳的匯款。",
-  referenceLabel = "帳號末五碼",
+  emptyText,
+  referenceLabel,
+  locale = "zh-Hant",
 }: {
   orders: CommerceOrder[];
   actionsEndpoint?: string;
@@ -249,9 +261,11 @@ export function TransferVerifyQueue({
   emptyText?: string;
   /** 1.63.0:參考碼的名稱(收款方式的 reportSpec().reference.label)。 */
   referenceLabel?: string;
+  locale?: Locale;
 }) {
+  const t = say(locale);
   if (orders.length === 0) {
-    return <p className="text-[13px] text-black/45 admin:text-ink/45">{emptyText}</p>;
+    return <p className="text-[13px] text-black/45 admin:text-ink/45">{emptyText ?? t("No transfers to verify.", "目前沒有待對帳的匯款。")}</p>;
   }
   return (
     <ul className="space-y-3">
@@ -267,14 +281,14 @@ export function TransferVerifyQueue({
                   <MoneyText amount={o.amounts.total} />
                 </span>
                 <span className="text-[12.5px] text-black/55 admin:text-ink/55">
-                  {referenceLabel}{" "}
+                  {referenceLabel ?? t("Last 5 digits", "帳號末五碼")}{" "}
                   <span className="font-mono text-black/80 admin:text-ink/80">
-                    {o.transferReference ?? "未回報"}
+                    {o.transferReference ?? t("Not reported", "未回報")}
                   </span>
                 </span>
                 {o.transferPayer ? (
                   <span className="text-[12.5px] text-black/55 admin:text-ink/55">
-                    匯款人 <span className="text-black/80 admin:text-ink/80">{o.transferPayer}</span>
+                    {t("Payer", "匯款人")} <span className="text-black/80 admin:text-ink/80">{o.transferPayer}</span>
                   </span>
                 ) : null}
               </div>
@@ -282,8 +296,8 @@ export function TransferVerifyQueue({
                 {o.customerName} · {o.customerEmail}
                 {o.transferReportedAt ? (
                   <>
-                    {" · 回報於 "}
-                    <DateTimeText at={o.transferReportedAt} locale="zh-Hant" />
+                    {t(" · reported ", " · 回報於 ")}
+                    <DateTimeText at={o.transferReportedAt} locale={locale} />
                   </>
                 ) : null}
               </p>

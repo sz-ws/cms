@@ -19,15 +19,15 @@ export const CHECKOUT_NOTICE_KEY = "ext.shop.checkoutNotice";
 export const SHOP_CHECKOUT_SETTINGS: SettingField[] = [
   {
     key: "requireContact",
-    label: "電話與收件地址必填",
-    description: "由訂單管理插件接手結帳時，照該插件的要求。",
+    label: { en: "Require phone and delivery address", "zh-Hant": "電話與收件地址必填" },
+    description: { en: "When an order management plugin takes over checkout, its own rules apply.", "zh-Hant": "由訂單管理插件接手結帳時，照該插件的要求。" },
     type: "boolean",
     default: false,
   },
   {
     key: "checkoutNotice",
-    label: "結帳頁說明",
-    description: "顯示在結帳頁最上方，例如出貨時間、預購或自取方式。",
+    label: { en: "Note on the checkout page", "zh-Hant": "結帳頁說明" },
+    description: { en: "Shown at the top of the checkout page, for example shipping times, pre-orders or how to pick up.", "zh-Hant": "顯示在結帳頁最上方，例如出貨時間、預購或自取方式。" },
     type: "textarea",
     default: "",
   },

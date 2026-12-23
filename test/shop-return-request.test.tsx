@@ -39,8 +39,8 @@ describe("設定:客人可以申請退貨的天數", () => {
   it("一個數字,預設 0(升級的店不會多出任何東西),說明寫了 0 是不開放", () => {
     expect(SHOP_RETURN_SETTINGS).toHaveLength(1);
     const [field] = SHOP_RETURN_SETTINGS;
-    expect(field).toMatchObject({ key: "customerReturnDays", type: "number", default: 0, label: "客人可以申請退貨的天數（出貨後）" });
-    expect(String(field.description)).toContain("0 是不開放");
+    expect(field).toMatchObject({ key: "customerReturnDays", type: "number", default: 0, label: { "zh-Hant": "客人可以申請退貨的天數（出貨後）" } });
+    expect((field.description as Record<string, string>)["zh-Hant"]).toContain("0 是不開放");
     expect(validateSettingValue(field, field.default)).toBeNull();
     expect(`ext.shop.${field.key}`).toBe(CUSTOMER_RETURN_DAYS_KEY);
     expect(customerReturnDays(field.default)).toBe(0);

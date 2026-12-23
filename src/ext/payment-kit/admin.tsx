@@ -2,6 +2,8 @@ import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { DateTimeText } from "@/components/DateTimeProvider";
 import { MoneyText } from "@/components/CurrencyProvider";
+import type { Locale } from "@/lib/i18n";
+import { say, type Say } from "@/lib/i18n/localized";
 import { PILL, PILL_AMBER, PILL_GREEN, PILL_NEUTRAL, PILL_RED } from "./pills";
 
 // payment-kit:金流 extension adminPage 的共用積木(server 端)。
@@ -23,11 +25,12 @@ export interface PaymentOrderRow {
   created_at: number;
 }
 
-const STATUS_PILL: Record<string, { className: string; label: string }> = {
-  paid: { className: PILL_GREEN, label: "已付款" },
-  failed: { className: PILL_RED, label: "失敗" },
-  pending: { className: PILL_NEUTRAL, label: "待付款" },
-};
+// 語言由畫這一頁的人給(`locale={await getLocale()}`);沒給是中文。
+const statusPills = (t: Say): Record<string, { className: string; label: string }> => ({
+  paid: { className: PILL_GREEN, label: t("Paid", "已付款") },
+  failed: { className: PILL_RED, label: t("Failed", "失敗") },
+  pending: { className: PILL_NEUTRAL, label: t("Awaiting payment", "待付款") },
+});
 
 const TABLE_RE = /^[a-z][a-z0-9_]{2,60}$/;
 
@@ -68,35 +71,38 @@ export function Row({
   );
 }
 
-export function ConfiguredPill({ configured }: { configured: boolean }) {
+export function ConfiguredPill({ configured, locale = "zh-Hant" }: { configured: boolean; locale?: Locale }) {
+  const t = say(locale);
   return configured ? (
-    <span className={`${PILL} ${PILL_GREEN}`}>已設定</span>
+    <span className={`${PILL} ${PILL_GREEN}`}>{t("Set", "已設定")}</span>
   ) : (
-    <span className={`${PILL} ${PILL_RED}`}>未設定</span>
+    <span className={`${PILL} ${PILL_RED}`}>{t("Not set", "未設定")}</span>
   );
 }
 
 /** 訂單一覽表(最近 N 筆)。 */
-export function PaymentOrdersTable({ orders }: { orders: PaymentOrderRow[] }) {
+export function PaymentOrdersTable({ orders, locale = "zh-Hant" }: { orders: PaymentOrderRow[]; locale?: Locale }) {
+  const t = say(locale);
+  const pills = statusPills(t);
   if (orders.length === 0) {
-    return <p className="text-[13px] text-black/45">尚無訂單。</p>;
+    return <p className="text-[13px] text-black/45">{t("No orders yet.", "尚無訂單。")}</p>;
   }
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-left text-[13px]">
         <thead>
           <tr className="text-[12px] text-black/45">
-            <th className="pb-2 pr-4 font-medium">訂單編號</th>
-            <th className="pb-2 pr-4 font-medium">金額</th>
-            <th className="pb-2 pr-4 font-medium">狀態</th>
-            <th className="pb-2 pr-4 font-medium">描述</th>
-            <th className="pb-2 pr-4 font-medium">交易序號</th>
-            <th className="pb-2 font-medium">建立時間</th>
+            <th className="pb-2 pr-4 font-medium">{t("Order number", "訂單編號")}</th>
+            <th className="pb-2 pr-4 font-medium">{t("Amount", "金額")}</th>
+            <th className="pb-2 pr-4 font-medium">{t("Status", "狀態")}</th>
+            <th className="pb-2 pr-4 font-medium">{t("Description", "描述")}</th>
+            <th className="pb-2 pr-4 font-medium">{t("Transaction ID", "交易序號")}</th>
+            <th className="pb-2 font-medium">{t("Created", "建立時間")}</th>
           </tr>
         </thead>
         <tbody>
           {orders.map((o) => {
-            const pill = STATUS_PILL[o.status] ?? STATUS_PILL.pending;
+            const pill = pills[o.status] ?? pills.pending;
             return (
               <tr
                 key={o.order_no}
@@ -120,7 +126,7 @@ export function PaymentOrdersTable({ orders }: { orders: PaymentOrderRow[] }) {
                   {o.trade_no ?? "—"}
                 </td>
                 <td className="py-2.5 tabular-nums text-[12px] text-black/50">
-                  <DateTimeText at={o.created_at} locale="zh-Hant" />
+                  <DateTimeText at={o.created_at} locale={locale} />
                 </td>
               </tr>
             );

@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from "react";
 import Link from "next/link";
 import { MoneyText } from "@/components/CurrencyProvider";
+import { useSay } from "@/components/SiteLocaleProvider";
 import {
   cartSubtotal,
   getCartServerSnapshot,
@@ -20,6 +21,7 @@ const QTY_BTN =
   "shadow-[inset_0_0_0_1px_rgba(0,0,0,0.12)] hover:bg-black/[0.04]";
 
 export function CartView({ shopHref = "/" }: { shopHref?: string }) {
+  const t = useSay();
   const items = useSyncExternalStore(
     subscribeCart,
     getCartSnapshot,
@@ -29,9 +31,9 @@ export function CartView({ shopHref = "/" }: { shopHref?: string }) {
   if (items.length === 0) {
     return (
       <p className="text-[14px] text-black/60">
-        購物車是空的。
+        {t("Your cart is empty.", "購物車是空的。")}
         <Link href={shopHref} className="ml-1 underline underline-offset-4">
-          繼續購物
+          {t("Continue shopping", "繼續購物")}
         </Link>
       </p>
     );
@@ -48,18 +50,18 @@ export function CartView({ shopHref = "/" }: { shopHref?: string }) {
                 <MoneyText amount={item.unitPrice} />
                 <button
                   type="button"
-                  aria-label={`移除 ${item.name}`}
+                  aria-label={t(`Remove ${item.name}`, `移除 ${item.name}`)}
                   className="-my-2 ml-1 px-2 py-2 underline underline-offset-4"
                   onClick={() => setQty(item.productId, 0)}
                 >
-                  移除
+                  {t("Remove", "移除")}
                 </button>
               </p>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                aria-label={`減少 ${item.name} 數量`}
+                aria-label={t(`Decrease the quantity of ${item.name}`, `減少 ${item.name} 數量`)}
                 className={QTY_BTN}
                 onClick={() => setQty(item.productId, item.qty - 1)}
               >
@@ -70,7 +72,7 @@ export function CartView({ shopHref = "/" }: { shopHref?: string }) {
               </span>
               <button
                 type="button"
-                aria-label={`增加 ${item.name} 數量`}
+                aria-label={t(`Increase the quantity of ${item.name}`, `增加 ${item.name} 數量`)}
                 className={QTY_BTN}
                 onClick={() => setQty(item.productId, item.qty + 1)}
               >
@@ -85,20 +87,20 @@ export function CartView({ shopHref = "/" }: { shopHref?: string }) {
       </ul>
 
       <div className="flex items-center justify-between border-t border-black/10 pt-5">
-        <span className="text-[14px] text-black/55">小計</span>
+        <span className="text-[14px] text-black/55">{t("Subtotal", "小計")}</span>
         <span className="text-[18px] font-semibold tabular-nums tracking-[-0.01em] text-black/85">
           <MoneyText amount={cartSubtotal(items)} />
         </span>
       </div>
       <p className="-mt-4 text-right text-[12px] text-black/60">
-        運費與最終金額於結帳時計算。
+        {t("Shipping and the final total are worked out at checkout.", "運費與最終金額於結帳時計算。")}
       </p>
 
       <Link
         href="/shop/checkout"
         className="grid h-11 place-items-center rounded-[12px] bg-black text-[14.5px] font-medium text-white hover:bg-black/85"
       >
-        前往結帳
+        {t("Check out", "前往結帳")}
       </Link>
     </div>
   );

@@ -20,8 +20,8 @@ export const CUSTOMER_RETURN_DAYS_KEY = "ext.shop.customerReturnDays";
 export const SHOP_RETURN_SETTINGS: SettingField[] = [
   {
     key: "customerReturnDays",
-    label: "客人可以申請退貨的天數（出貨後）",
-    description: "0 是不開放。填 7，客人在出貨後 7 天內可以在訂單頁申請退貨，申請會出現在退貨管理。",
+    label: { en: "Days a customer can request a return (after shipping)", "zh-Hant": "客人可以申請退貨的天數（出貨後）" },
+    description: { en: "0 turns this off. With 7, customers can request a return on the order page within 7 days after it ships. Requests show up under Returns.", "zh-Hant": "0 是不開放。填 7，客人在出貨後 7 天內可以在訂單頁申請退貨，申請會出現在退貨管理。" },
     type: "number",
     default: 0,
   },

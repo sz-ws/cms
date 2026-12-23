@@ -1,3 +1,4 @@
+import { say, type Say } from "@/lib/i18n/localized";
 import {
   RETURNABLE_ORDER_STATUSES,
   type CustomerReturnView,
@@ -28,24 +29,30 @@ export interface ReturnRequestValue {
 }
 
 /** 客人看到的退貨進度(後台的名稱在狀態組 returns,那是店家的講法)。 */
-export const CUSTOMER_RETURN_LABELS: Readonly<Record<ReturnStatus, string>> = {
-  requested: "申請中",
-  approved: "已同意",
-  rejected: "已拒絕",
-  received: "店家已收到退貨",
-  refunded: "已退款",
-  completed: "已完成",
-  cancelled: "已取消",
-};
+export const customerReturnLabels = (t: Say): Readonly<Record<ReturnStatus, string>> => ({
+  requested: t("Requested", "申請中"),
+  approved: t("Approved", "已同意"),
+  rejected: t("Rejected", "已拒絕"),
+  received: t("The shop received the items", "店家已收到退貨"),
+  refunded: t("Refunded", "已退款"),
+  completed: t("Completed", "已完成"),
+  cancelled: t("Cancelled", "已取消"),
+});
+
+/** 中文的名稱;要跟著語言走的用 customerReturnLabels。 */
+export const CUSTOMER_RETURN_LABELS = customerReturnLabels(say("zh-Hant"));
 
 /** 原因的選項,客人自己選的講法。 */
-export const CUSTOMER_REASON_LABELS: Readonly<Record<ReturnReason, string>> = {
-  defective: "商品有瑕疵或損壞",
-  wrong_item: "收到的商品不對",
-  not_as_described: "和商品說明不符",
-  changed_mind: "不想要了",
-  other: "其他",
-};
+export const customerReasonLabels = (t: Say): Readonly<Record<ReturnReason, string>> => ({
+  defective: t("Faulty or damaged", "商品有瑕疵或損壞"),
+  wrong_item: t("Wrong item received", "收到的商品不對"),
+  not_as_described: t("Not as described", "和商品說明不符"),
+  changed_mind: t("No longer wanted", "不想要了"),
+  other: t("Other", "其他"),
+});
+
+/** 中文的講法;要跟著語言走的用 customerReasonLabels。 */
+export const CUSTOMER_REASON_LABELS = customerReasonLabels(say("zh-Hant"));
 
 /** 這張訂單要不要放退貨這一區:貨已經出去的才有(已出貨、已完成)。其他狀態不必問伺服器。 */
 export function showsReturnRequest(orderStatus: string): boolean {
@@ -74,26 +81,26 @@ export function pickedLines(lines: readonly ReturnableLine[], qty: Readonly<Reco
     .filter((line) => line.qty > 0);
 }
 
-const ERRORS: Readonly<Record<string, string>> = {
-  not_found: "找不到這筆訂單，請重新整理後再試。",
-  invalid_input: "請選擇要退的商品和件數。",
-  closed: "這張訂單目前不能申請退貨，請聯絡店家。",
-  window_passed: "已超過申請退貨的期限。",
-  order_not_returnable: "這張訂單還沒出貨，不能申請退貨。",
-  order_closed: "這張訂單已取消，不能申請退貨。",
+const errorTexts = (t: Say): Readonly<Record<string, string>> => ({
+  not_found: t("This order was not found. Please reload and try again.", "找不到這筆訂單，請重新整理後再試。"),
+  invalid_input: t("Please choose the items and quantities to return.", "請選擇要退的商品和件數。"),
+  closed: t("This order cannot be returned right now. Please contact the shop.", "這張訂單目前不能申請退貨，請聯絡店家。"),
+  window_passed: t("The time limit for requesting a return has passed.", "已超過申請退貨的期限。"),
+  order_not_returnable: t("This order has not shipped yet, so a return cannot be requested.", "這張訂單還沒出貨，不能申請退貨。"),
+  order_closed: t("This order was cancelled, so a return cannot be requested.", "這張訂單已取消，不能申請退貨。"),
   // 這兩種之後畫面會照新的件數重畫;可能已經一件都不能退了,所以不說「請重新選擇」。
-  qty_exceeds: "可以退的件數變了，請再確認一次。",
-  changed: "可以退的件數變了，請再確認一次。",
-  rate_limited: "嘗試次數過多，請稍後再試。",
-  not_ready: "目前不能申請退貨，請聯絡店家。",
-  network: "連線失敗，請再試一次。",
-};
+  qty_exceeds: t("The quantities you can return have changed. Please check again.", "可以退的件數變了，請再確認一次。"),
+  changed: t("The quantities you can return have changed. Please check again.", "可以退的件數變了，請再確認一次。"),
+  rate_limited: t("Too many attempts. Please try again later.", "嘗試次數過多，請稍後再試。"),
+  not_ready: t("Returns cannot be requested right now. Please contact the shop.", "目前不能申請退貨，請聯絡店家。"),
+  network: t("Connection failed. Please try again.", "連線失敗，請再試一次。"),
+});
 
-const FALLBACK = "申請沒有送出，請再試一次。";
+const fallbackText = (t: Say) => t("The request was not sent. Please try again.", "申請沒有送出，請再試一次。");
 
-/** 伺服器的錯誤碼 → 給客人看的一句話;不認得的用同一句。 */
-export function explainReturnRequestError(code: unknown): string {
-  return typeof code === "string" ? (ERRORS[code] ?? FALLBACK) : FALLBACK;
+/** 伺服器的錯誤碼 → 給客人看的一句話;不認得的用同一句。t 沒給是中文。 */
+export function explainReturnRequestError(code: unknown, t: Say = say("zh-Hant")): string {
+  return typeof code === "string" ? (errorTexts(t)[code] ?? fallbackText(t)) : fallbackText(t);
 }
 
 const STALE: ReadonlySet<string> = new Set(["qty_exceeds", "changed", "closed", "window_passed", "order_not_returnable", "order_closed"]);

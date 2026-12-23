@@ -15,6 +15,8 @@ import {
 } from "./types";
 import { promoEligible, promoGiveBack } from "./promo-use";
 import { batchSql } from "./sql-batch";
+import { siteSay } from "./site-say";
+import { say, type Say } from "@/lib/i18n/localized";
 
 /**
  * 本檔所有函式只需要 db —— 收窄依賴讓三類呼叫端共用:API handler 傳
@@ -597,9 +599,11 @@ export async function recordPaymentIssue(
   return rows.length > 0;
 }
 
-/** 附註裡指名一筆付款:「newebpay，交易序號 123」。 */
-export function paymentLabel(payment: { providerId: string; tradeNo: string | null }): string {
-  return payment.tradeNo ? `${payment.providerId}，交易序號 ${payment.tradeNo}` : payment.providerId;
+/** 附註裡指名一筆付款:「newebpay，交易序號 123」。t 沒給是中文。 */
+export function paymentLabel(payment: { providerId: string; tradeNo: string | null }, t: Say = say("zh-Hant")): string {
+  return payment.tradeNo
+    ? t(`${payment.providerId}, transaction ${payment.tradeNo}`, `${payment.providerId}，交易序號 ${payment.tradeNo}`)
+    : payment.providerId;
 }
 
 /**
@@ -642,7 +646,9 @@ export async function settleOrder(
     throw error;
   }
   if (moved) return;
-  const received = `訂單取消後收到付款（${paymentLabel(event)}）`;
+  const t = await siteSay();
+  const paid = paymentLabel(event, t);
+  const received = t(`Paid after the order was cancelled (${paid})`, `訂單取消後收到付款（${paid}）`);
   if (!(await orderColumns(deps, table)).has("payment_issue_log")) {
     // 還沒按「套用更新」的表:至少寫在附註上(同一句只寫一次)。
     const order = await getOrder(deps, table, event.orderNo);

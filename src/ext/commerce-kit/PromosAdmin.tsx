@@ -4,8 +4,10 @@ import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSiteCurrency } from "@/components/CurrencyProvider";
 import { useDateFormatter } from "@/components/DateTimeProvider";
+import { useSay, useSiteLocale } from "@/components/SiteLocaleProvider";
 import { SlotRegion } from "@/components/SlotRegion";
 import { TIME_ZONE_OPTIONS } from "@/lib/datetime";
+import type { Say } from "@/lib/i18n/localized";
 import type { SlotParts } from "@/ext/slots";
 import type { Promo, PromoType } from "./promo";
 import { promoEffect } from "./promo-effect";
@@ -27,19 +29,19 @@ const GHOST_BTN =
   "disabled:opacity-35";
 
 /** 列表「狀態」那一格:現在用不用得了。 */
-const STATE_TEXT: Record<PromoPeriodState, string> = {
-  active: "啟用中",
-  disabled: "停用",
-  scheduled: "尚未開始",
-  expired: "已過期",
-  used_up: "已用完",
-};
+const stateTexts = (t: Say): Record<PromoPeriodState, string> => ({
+  active: t("Active", "啟用中"),
+  disabled: t("Off", "停用"),
+  scheduled: t("Not started", "尚未開始"),
+  expired: t("Expired", "已過期"),
+  used_up: t("Used up", "已用完"),
+});
 
 /** 期間的寫法:只有開始「…起」、只有結束「到…」、都有「… – …」;都沒有是 null。 */
-function periodText(promo: Pick<Promo, "startsAt" | "endsAt">, format: (ms: number) => string): string | null {
+function periodText(promo: Pick<Promo, "startsAt" | "endsAt">, format: (ms: number) => string, t: Say): string | null {
   if (promo.startsAt === null && promo.endsAt === null) return null;
-  if (promo.endsAt === null) return `${format(promo.startsAt!)} 起`;
-  if (promo.startsAt === null) return `到 ${format(promo.endsAt)}`;
+  if (promo.endsAt === null) return t(`From ${format(promo.startsAt!)}`, `${format(promo.startsAt!)} 起`);
+  if (promo.startsAt === null) return t(`Until ${format(promo.endsAt)}`, `到 ${format(promo.endsAt)}`);
   return `${format(promo.startsAt)} – ${format(promo.endsAt)}`;
 }
 
@@ -62,7 +64,9 @@ export function PromosAdmin({
 }) {
   const router = useRouter();
   const currency = useSiteCurrency();
-  const dates = useDateFormatter("zh-Hant");
+  const locale = useSiteLocale();
+  const t = useSay();
+  const dates = useDateFormatter(locale);
   const timeZone = dates.timeZone;
   const [form, setForm] = useState<PromoFormValues>(EMPTY_PROMO_FORM);
   const [editing, setEditing] = useState(false);
@@ -85,7 +89,7 @@ export function PromosAdmin({
     }),
     [formCode, editing, busy],
   );
-  const zoneName = TIME_ZONE_OPTIONS.find((option) => option.value === timeZone)?.label["zh-Hant"] ?? timeZone;
+  const zoneName = TIME_ZONE_OPTIONS.find((option) => option.value === timeZone)?.label[locale] ?? timeZone;
 
   function patch(p: Partial<PromoFormValues>) {
     setForm((prev) => ({ ...prev, ...p }));
@@ -100,9 +104,9 @@ export function PromosAdmin({
         body: JSON.stringify(body),
       });
       const data = (await res.json()) as { ok: boolean; error?: string };
-      return data.ok ? null : `失敗：${data.error ?? res.status}`;
+      return data.ok ? null : t(`Failed: ${data.error ?? res.status}`, `失敗：${data.error ?? res.status}`);
     } catch {
-      return "網路錯誤，請重試。";
+      return t("Network error. Please try again.", "網路錯誤，請重試。");
     }
   }
 
@@ -126,14 +130,14 @@ export function PromosAdmin({
         const problem = await handler(code);
         if (problem) problems.push(problem);
       } catch {
-        problems.push("有一項設定沒有存成功，請重新整理後再確認。");
+        problems.push(t("One setting was not saved. Please reload and check.", "有一項設定沒有存成功，請重新整理後再確認。"));
       }
     }
     return problems;
   }
 
   async function save() {
-    const checked = formToBody(form, timeZone);
+    const checked = formToBody(form, timeZone, locale);
     if (!checked.ok) {
       setNotice(checked.message);
       return;
@@ -150,7 +154,7 @@ export function PromosAdmin({
       router.refresh();
       setForm(EMPTY_PROMO_FORM);
       setEditing(false);
-      setNotice(["已儲存。", ...problems].join(""));
+      setNotice([t("Saved.", "已儲存。"), ...problems].join(t(" ", "")));
     } finally {
       setBusy(false);
     }
@@ -162,11 +166,11 @@ export function PromosAdmin({
       {readOnly ? null : (
         <section className="rounded-[14px] admin:rounded-[calc(14px*var(--admin-radius-scale,1))] bg-white admin:bg-surface px-5 py-4 shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_1px_2px_-1px_rgba(0,0,0,0.06),0_2px_4px_0_rgba(0,0,0,0.04)] admin:shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(0,0,0,0.06),0_1px_2px_-1px_rgba(0,0,0,0.06),0_2px_4px_0_rgba(0,0,0,0.04))]">
           <h2 className="mb-3 text-[14px] font-semibold text-black/85 admin:text-ink/85">
-            {editing ? `編輯 ${form.code}` : "建立優惠碼"}
+            {editing ? t(`Edit ${form.code}`, `編輯 ${form.code}`) : t("Create a promo code", "建立優惠碼")}
           </h2>
           <div className="flex flex-wrap items-end gap-2.5">
             <div className="w-40">
-              <label className={LABEL}>代碼（大寫英數）</label>
+              <label className={LABEL}>{t("Code (capital letters and numbers)", "代碼（大寫英數）")}</label>
               <input
                 className={`${FIELD} w-full font-mono uppercase`}
                 value={form.code}
@@ -177,7 +181,7 @@ export function PromosAdmin({
               />
             </div>
             <div className="w-36">
-              <label className={LABEL}>名稱（給自己看）</label>
+              <label className={LABEL}>{t("Name (only you see it)", "名稱（給自己看）")}</label>
               <input
                 className={`${FIELD} w-full`}
                 value={form.label}
@@ -186,21 +190,21 @@ export function PromosAdmin({
               />
             </div>
             <div className="w-28">
-              <label className={LABEL}>類型</label>
+              <label className={LABEL}>{t("Type", "類型")}</label>
               <select
                 className={`${FIELD} w-full`}
                 value={form.type}
                 onChange={(e) => patch({ type: e.target.value as PromoType })}
               >
-                <option value="percent">打折（%）</option>
-                <option value="flat">折抵（元）</option>
-                <option value="freeship">免運</option>
+                <option value="percent">{t("Percent off (%)", "打折（%）")}</option>
+                <option value="flat">{t("Amount off", "折抵（元）")}</option>
+                <option value="freeship">{t("Free shipping", "免運")}</option>
               </select>
             </div>
             {form.type !== "freeship" ? (
               <div className="w-24">
                 <label className={LABEL}>
-                  {form.type === "percent" ? "折扣 %（1–100）" : "折抵金額"}
+                  {form.type === "percent" ? t("Percent off (1–100)", "折扣 %（1–100）") : t("Amount off", "折抵金額")}
                 </label>
                 <input
                   className={`${FIELD} w-full tabular-nums`}
@@ -211,7 +215,7 @@ export function PromosAdmin({
               </div>
             ) : null}
             <div className="w-24">
-              <label className={LABEL}>低消（0 = 不限）</label>
+              <label className={LABEL}>{t("Minimum order (0 = none)", "低消（0 = 不限）")}</label>
               <input
                 className={`${FIELD} w-full tabular-nums`}
                 inputMode="numeric"
@@ -220,7 +224,7 @@ export function PromosAdmin({
               />
             </div>
             <div className="w-36">
-              <label className={LABEL}>次數上限（空白 = 不限）</label>
+              <label className={LABEL}>{t("Usage limit (empty = none)", "次數上限（空白 = 不限）")}</label>
               <input
                 className={`${FIELD} w-full tabular-nums`}
                 inputMode="numeric"
@@ -232,16 +236,16 @@ export function PromosAdmin({
               />
             </div>
             <PeriodEdge
-              title="開始（空白 = 不限）"
-              name="開始"
+              title={t("Starts (empty = any time)", "開始（空白 = 不限）")}
+              name={t("Start", "開始")}
               day={form.startDay}
               time={form.startTime}
               onDay={(startDay) => patch({ startDay })}
               onTime={(startTime) => patch({ startTime })}
             />
             <PeriodEdge
-              title="結束（空白 = 不限）"
-              name="結束"
+              title={t("Ends (empty = never)", "結束（空白 = 不限）")}
+              name={t("End", "結束")}
               day={form.endDay}
               time={form.endTime}
               onDay={(endDay) => patch({ endDay })}
@@ -256,7 +260,7 @@ export function PromosAdmin({
                 checked={form.enabled}
                 onChange={(e) => patch({ enabled: e.target.checked })}
               />
-              啟用
+              {t("Active", "啟用")}
             </label>
             <button
               type="button"
@@ -264,7 +268,7 @@ export function PromosAdmin({
               onClick={() => void save()}
               className="grid h-9 place-items-center rounded-[10px] admin:rounded-[calc(10px*var(--admin-radius-scale,1))] bg-black admin:bg-ink px-5 text-[13px] font-medium text-white hover:bg-black/85 admin:hover:bg-ink/85 disabled:opacity-50"
             >
-              {busy ? "…" : editing ? "更新" : "建立"}
+              {busy ? "…" : editing ? t("Update", "更新") : t("Create", "建立")}
             </button>
             {editing ? (
               <button
@@ -275,12 +279,15 @@ export function PromosAdmin({
                   setEditing(false);
                 }}
               >
-                取消
+                {t("Cancel", "取消")}
               </button>
             ) : null}
           </div>
           <p className={`mt-2.5 ${PROMO_HINT}`}>
-            只選日期時，開始從當天 00:00 算，結束算到當天 23:59。時間是網站的時區：{zoneName}。
+            {t(
+              `With a date only, the code starts at 00:00 and ends at 23:59 that day. Times are in the site's time zone: ${zoneName}.`,
+              `只選日期時，開始從當天 00:00 算，結束算到當天 23:59。時間是網站的時區：${zoneName}。`,
+            )}
           </p>
           {notice ? <p className="mt-2.5 text-[13px] text-black/55 admin:text-ink/55">{notice}</p> : null}
         </section>
@@ -288,18 +295,18 @@ export function PromosAdmin({
 
       {/* 列表 */}
       {promos.length === 0 ? (
-        <p className="text-[13px] text-black/45 admin:text-ink/45">還沒有優惠碼。</p>
+        <p className="text-[13px] text-black/45 admin:text-ink/45">{t("No promo codes yet.", "還沒有優惠碼。")}</p>
       ) : (
         <div className="overflow-x-auto rounded-[14px] admin:rounded-[calc(14px*var(--admin-radius-scale,1))] bg-white admin:bg-surface shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_1px_2px_-1px_rgba(0,0,0,0.06),0_2px_4px_0_rgba(0,0,0,0.04)] admin:shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(0,0,0,0.06),0_1px_2px_-1px_rgba(0,0,0,0.06),0_2px_4px_0_rgba(0,0,0,0.04))]">
           <table className="w-full min-w-[820px] text-left text-[13px]">
             <thead>
               <tr className="border-b border-black/[0.08] admin:border-ink/[0.08] text-[12px] text-black/45 admin:text-ink/45">
-                <th className="px-4 py-2.5 font-normal">代碼</th>
-                <th className="px-3 py-2.5 font-normal">效果</th>
-                <th className="px-3 py-2.5 font-normal">低消</th>
-                <th className="px-3 py-2.5 font-normal">用量</th>
-                <th className="px-3 py-2.5 font-normal">期間</th>
-                <th className="px-3 py-2.5 font-normal">狀態</th>
+                <th className="px-4 py-2.5 font-normal">{t("Code", "代碼")}</th>
+                <th className="px-3 py-2.5 font-normal">{t("Effect", "效果")}</th>
+                <th className="px-3 py-2.5 font-normal">{t("Minimum", "低消")}</th>
+                <th className="px-3 py-2.5 font-normal">{t("Used", "用量")}</th>
+                <th className="px-3 py-2.5 font-normal">{t("Period", "期間")}</th>
+                <th className="px-3 py-2.5 font-normal">{t("Status", "狀態")}</th>
                 {readOnly ? null : <th className="px-3 py-2.5 font-normal" />}
               </tr>
             </thead>
@@ -315,7 +322,7 @@ export function PromosAdmin({
                       ) : null}
                     </td>
                     <td className="px-3 py-2.5 text-black/70 admin:text-ink/70">
-                      {promoEffect(p, (amount) => formatMoney(amount, currency))}
+                      {promoEffect(p, (amount) => formatMoney(amount, currency), locale)}
                     </td>
                     <td className="px-3 py-2.5 tabular-nums text-black/70 admin:text-ink/70">
                       {p.minSubtotal > 0 ? formatMoney(p.minSubtotal, currency) : "—"}
@@ -325,7 +332,7 @@ export function PromosAdmin({
                       {p.maxUses !== null ? ` / ${p.maxUses}` : ""}
                     </td>
                     <td className="px-3 py-2.5 tabular-nums whitespace-nowrap text-black/70 admin:text-ink/70">
-                      {periodText(p, dates.dateTime) ?? "—"}
+                      {periodText(p, dates.dateTime, t) ?? "—"}
                     </td>
                     <td className="px-3 py-2.5">
                       <span
@@ -335,7 +342,7 @@ export function PromosAdmin({
                             : "text-[12px] text-black/40 admin:text-ink/40"
                         }
                       >
-                        {STATE_TEXT[state]}
+                        {stateTexts(t)[state]}
                       </span>
                     </td>
                     {readOnly ? null : (
@@ -350,19 +357,19 @@ export function PromosAdmin({
                               window.scrollTo({ top: 0 });
                             }}
                           >
-                            編輯
+                            {t("Edit", "編輯")}
                           </button>
                           <button
                             type="button"
                             className={GHOST_BTN}
                             disabled={busy}
                             onClick={() => {
-                              if (window.confirm(`刪除優惠碼 ${p.code}？`)) {
+                              if (window.confirm(t(`Delete the promo code ${p.code}?`, `刪除優惠碼 ${p.code}？`))) {
                                 void post("promos/delete", { code: p.code });
                               }
                             }}
                           >
-                            刪除
+                            {t("Delete", "刪除")}
                           </button>
                         </div>
                       </td>
@@ -395,20 +402,21 @@ function PeriodEdge({
   onDay: (value: string) => void;
   onTime: (value: string) => void;
 }) {
+  const t = useSay();
   return (
     <div>
       <span className={LABEL}>{title}</span>
       <div className="flex gap-1.5">
         <input
           type="date"
-          aria-label={`${name}日期`}
+          aria-label={t(`${name} date`, `${name}日期`)}
           className={`${FIELD} w-36 tabular-nums`}
           value={day}
           onChange={(e) => onDay(e.target.value)}
         />
         <input
           type="time"
-          aria-label={`${name}時間`}
+          aria-label={t(`${name} time`, `${name}時間`)}
           className={`${FIELD} w-28 tabular-nums`}
           value={time}
           onChange={(e) => onTime(e.target.value)}

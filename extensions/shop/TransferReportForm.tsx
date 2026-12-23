@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState, type FormEvent, type ReactNode } from "react";
+import { useSay, useSiteLocale } from "@/components/SiteLocaleProvider";
 import {
   checkTransferReport,
   reportFields,
@@ -13,9 +14,6 @@ import { reportOnce, sendTransferReport, transferReportRequest } from "./transfe
 
 // 結帳完成頁的回報匯款:在匯款指示底下直接回報。要填哪幾格照收款方式的 reportSpec(0.9.0;預設帳號末五碼),
 // 送到哪裡、只送一次在 transfer-report.ts;這裡只有畫面。
-
-/** 回報之後的那一句。 */
-export const TRANSFER_REPORTED = "已回報匯款，等店家確認";
 
 export interface TransferReportFormProps {
   spec: TransferReportSpec;
@@ -53,56 +51,73 @@ function ReferenceInput({ spec, required }: { spec: TransferReportSpec; required
   );
 }
 
+/** 回報之後那一句的中文(站台會拿來比對或重用);畫面照網站語言寫。 */
+export const TRANSFER_REPORTED = "已回報匯款，等店家確認";
+
 function OrdersLink({ href, guest }: { href: string; guest: boolean }) {
+  const t = useSay();
   return (
     <Link href={href} className="mx-0.5 underline underline-offset-4">
-      {guest ? "訂單查詢" : "我的訂單"}
+      {guest ? t("Order lookup", "訂單查詢") : t("My orders", "我的訂單")}
     </Link>
   );
 }
 
 function Later({ orderNo, guest, ordersHref }: { orderNo: string; guest: boolean; ordersHref: string | null }) {
+  const t = useSay();
   let text: ReactNode;
   if (!ordersHref) {
-    text = <>稍後再匯也可以，請記下訂單編號 <span className={CODE}>{orderNo}</span>。</>;
+    text = <>{t("You can also transfer later. Please note down the order number", "稍後再匯也可以，請記下訂單編號")} <span className={CODE}>{orderNo}</span>{t(".", "。")}</>;
   } else if (guest) {
     text = (
       <>
-        稍後再匯也可以，匯款後到<OrdersLink href={ordersHref} guest />，用訂單編號 <span className={CODE}>{orderNo}</span> 和下單 Email 回報。
+        {t("You can also transfer later. Afterwards, go to ", "稍後再匯也可以，匯款後到")}
+        <OrdersLink href={ordersHref} guest />
+        {t(" and report it with the order number", "，用訂單編號")} <span className={CODE}>{orderNo}</span>{" "}
+        {t("and the email you ordered with.", "和下單 Email 回報。")}
       </>
     );
   } else {
-    text = <>稍後再匯也可以，匯款後到<OrdersLink href={ordersHref} guest={false} />回報。</>;
+    text = (
+      <>
+        {t("You can also transfer later. Afterwards, report it in ", "稍後再匯也可以，匯款後到")}
+        <OrdersLink href={ordersHref} guest={false} />
+        {t(".", "回報。")}
+      </>
+    );
   }
   return <p className="text-center text-[12px] text-black/60">{text}</p>;
 }
 
 function Reported({ orderNo, guest, ordersHref }: { orderNo: string; guest: boolean; ordersHref: string | null }) {
+  const t = useSay();
   return (
     <div role="status" className="text-center">
       <div aria-hidden="true" className="text-[32px]">
         ✓
       </div>
-      <h2 className="mt-2 text-[18px] font-semibold tracking-[-0.01em] text-black/85">{TRANSFER_REPORTED}</h2>
+      <h2 className="mt-2 text-[18px] font-semibold tracking-[-0.01em] text-black/85">{t("Transfer reported. The shop will confirm it.", "已回報匯款，等店家確認")}</h2>
       <p className="mt-1.5 text-[13.5px] text-black/60">
-        訂單編號 <span className={CODE}>{orderNo}</span>
-        {guest && ordersHref ? "，查詢訂單時會用到，請記下來。" : null}
+        {t("Order number", "訂單編號")} <span className={CODE}>{orderNo}</span>
+        {guest && ordersHref ? t(". Please note it down: you need it to look up the order.", "，查詢訂單時會用到，請記下來。") : null}
       </p>
       <Link
         href={ordersHref ?? "/"}
         className="mt-6 inline-block text-[13.5px] text-black/70 underline underline-offset-4"
       >
-        {!ordersHref ? "返回網站" : guest ? "查詢訂單" : "查看我的訂單"}
+        {!ordersHref ? t("Back to the site", "返回網站") : guest ? t("Look up the order", "查詢訂單") : t("See my orders", "查看我的訂單")}
       </Link>
     </div>
   );
 }
 
 export function TransferReportForm({ spec, orderNo, email, guest = false, ordersHref, reported = false, onReported }: TransferReportFormProps) {
+  const t = useSay();
+  const locale = useSiteLocale();
   const fields = reportFields(spec);
   // 送出中再按、送成功之後再按都不會再送(reportOnce)。訂單在這個元件的一生裡不會換。
   const [submit] = useState(() =>
-    reportOnce((value) => sendTransferReport(transferReportRequest({ orderNo, email }, value))),
+    reportOnce((value) => sendTransferReport(transferReportRequest({ orderNo, email }, value), undefined, t)),
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -115,7 +130,7 @@ export function TransferReportForm({ spec, orderNo, email, guest = false, orders
     const read = checkTransferReport(spec, {
       reference: String(form.get("reference") ?? ""),
       payerName: String(form.get("payerName") ?? ""),
-    });
+    }, locale);
     if (!read.ok) {
       setError(read.error);
       return;
@@ -139,13 +154,13 @@ export function TransferReportForm({ spec, orderNo, email, guest = false, orders
   return (
     <form onSubmit={(e) => void onSubmit(e)} className="flex flex-col gap-3" aria-labelledby="shop-report-title">
       <h2 id="shop-report-title" className="text-[15px] font-semibold tracking-[-0.01em] text-black/85">
-        回報匯款
+        {t("Report the transfer", "回報匯款")}
       </h2>
       {fields.reference ? <ReferenceInput spec={spec} required={fields.reference.required} /> : null}
       {fields.payerName ? (
         <div>
           <label htmlFor="shop-payer" className={LABEL}>
-            匯款人姓名
+            {t("Payer name", "匯款人姓名")}
           </label>
           <input
             id="shop-payer"
@@ -156,14 +171,14 @@ export function TransferReportForm({ spec, orderNo, email, guest = false, orders
           />
         </div>
       ) : null}
-      {spec.ask === "either" ? <p className="text-[12.5px] text-black/60">填其中一項就可以。</p> : null}
+      {spec.ask === "either" ? <p className="text-[12.5px] text-black/60">{t("Either one is enough.", "填其中一項就可以。")}</p> : null}
       {error ? (
         <p role="alert" className="text-[13px] text-red-700">
           {error}
         </p>
       ) : null}
       <button type="submit" disabled={busy} className={PRIMARY_BTN}>
-        {busy ? "送出中…" : "送出回報"}
+        {busy ? t("Sending…", "送出中…") : t("Send the report", "送出回報")}
       </button>
       <Later orderNo={orderNo} guest={guest} ordersHref={ordersHref} />
     </form>

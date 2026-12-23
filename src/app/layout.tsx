@@ -20,6 +20,7 @@ import { Geist, Inter } from "next/font/google";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { DateTimeProvider } from "@/components/DateTimeProvider";
 import { CurrencyProvider } from "@/components/CurrencyProvider";
+import { SiteLocaleProvider } from "@/components/SiteLocaleProvider";
 import { getSiteShell } from "@/lib/site-shell";
 import { cn } from "@/lib/utils";
 
@@ -71,6 +72,7 @@ export default async function RootLayout({
   // 1.48.0:lang 跟著站台語系(core.locale)。原本寫死 "en",中文站的螢幕閱讀器會用
   // 英文念中文;宣告式插件的 script 也只能從這裡知道頁面是什麼語言。
   // 1.63.0:站台幣別(core.currency)同樣給所有 client component(useSiteCurrency / MoneyText)。
+  // 網站語言也給 client component(useSiteLocale / useSay):公開頁沒有 I18nProvider。
   const { timeZone, locale, currency } = await getSiteShell();
   return (
     <html
@@ -80,7 +82,9 @@ export default async function RootLayout({
       <body>
         <DateTimeProvider timeZone={timeZone}>
           <CurrencyProvider currency={currency}>
-            <TooltipProvider>{children}</TooltipProvider>
+            <SiteLocaleProvider locale={locale}>
+              <TooltipProvider>{children}</TooltipProvider>
+            </SiteLocaleProvider>
           </CurrencyProvider>
         </DateTimeProvider>
         {/* 在最後、不在 <head>:不擋第一次繪製,理由見 CHIRON_CSS。 */}

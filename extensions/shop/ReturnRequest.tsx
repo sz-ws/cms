@@ -2,12 +2,14 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useDateFormatter } from "@/components/DateTimeProvider";
+import { useSay, useSiteLocale } from "@/components/SiteLocaleProvider";
+import { say, type Say } from "@/lib/i18n/localized";
 import { RETURN_REASONS, type CustomerReturnView, type ReturnReason } from "@/ext/commerce-kit/returns";
 import { FIELD, LABEL } from "./checkout-styles";
 import {
-  CUSTOMER_REASON_LABELS,
-  CUSTOMER_RETURN_LABELS,
   callReturnRequest,
+  customerReasonLabels,
+  customerReturnLabels,
   defaultReturnQty,
   explainReturnRequestError,
   isStaleReturnError,
@@ -41,25 +43,28 @@ const DEFAULT_CLASSES: ReturnRequestClasses = {
 };
 
 /** 申請送出之後的那一句。 */
-export const RETURN_ASKED = "已送出退貨申請，您可以在這張訂單查看進度。";
-const PICK_ITEMS = "請選擇要退的商品和件數。";
+export const returnAskedText = (t: Say) => t("Your return request was sent. You can follow it on this order.", "已送出退貨申請，您可以在這張訂單查看進度。");
+/** 中文的那一句;要跟著語言走的用 returnAskedText。 */
+export const RETURN_ASKED = returnAskedText(say("zh-Hant"));
+const pickItemsText = (t: Say) => t("Please choose the items and quantities to return.", "請選擇要退的商品和件數。");
 
 const HINT = "text-[12.5px] text-black/55";
 
 function Requests({ returns }: { returns: CustomerReturnView["returns"] }) {
-  const dates = useDateFormatter("zh-Hant");
+  const t = useSay();
+  const dates = useDateFormatter(useSiteLocale());
   return (
     <div className="flex flex-col gap-1.5">
-      <p className={HINT}>退貨申請</p>
+      <p className={HINT}>{t("Return requests", "退貨申請")}</p>
       <ul className="flex flex-col gap-2">
         {returns.map((r) => (
           <li key={r.returnNo} className="flex flex-col gap-0.5 text-[13.5px] text-black/85">
             <span className="flex items-baseline justify-between gap-3">
-              <span className="min-w-0">{r.lines.map((line) => `${line.name} × ${line.qty}`).join("、")}</span>
-              <span className="shrink-0 font-medium">{CUSTOMER_RETURN_LABELS[r.status]}</span>
+              <span className="min-w-0">{r.lines.map((line) => `${line.name} × ${line.qty}`).join(t(", ", "、"))}</span>
+              <span className="shrink-0 font-medium">{customerReturnLabels(t)[r.status]}</span>
             </span>
             <span className={`${HINT} tabular-nums`}>
-              {dates.date(r.createdAt)} 申請 · <span className="font-mono">{r.returnNo}</span>
+              {t(`Requested ${dates.date(r.createdAt)}`, `${dates.date(r.createdAt)} 申請`)} · <span className="font-mono">{r.returnNo}</span>
             </span>
           </li>
         ))}
@@ -78,6 +83,7 @@ interface FormProps {
 }
 
 function RequestForm({ view, busy, error, classes, onCancel, onSubmit }: FormProps) {
+  const t = useSay();
   const id = useId();
   const initial = defaultReturnQty(view.lines);
   // 少選了商品的那一句寫在按鈕上面;改了欄位就收掉。
@@ -89,7 +95,7 @@ function RequestForm({ view, busy, error, classes, onCancel, onSubmit }: FormPro
     const qty = Object.fromEntries(view.lines.map((line) => [line.productId, Number(form.get(`qty:${line.productId}`))]));
     const lines = pickedLines(view.lines, qty);
     if (lines.length === 0) {
-      setProblem(PICK_ITEMS);
+      setProblem(pickItemsText(t));
       return;
     }
     setProblem("");
@@ -104,7 +110,7 @@ function RequestForm({ view, busy, error, classes, onCancel, onSubmit }: FormPro
           <li key={line.productId} className="grid grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-3">
             <label htmlFor={`${id}-${line.productId}`} className="min-w-0 text-[13.5px] text-black/85">
               <span className="block [overflow-wrap:anywhere]">{line.name}</span>
-              <span className={`${HINT} tabular-nums`}>最多 {line.returnable} 件</span>
+              <span className={`${HINT} tabular-nums`}>{t(`Up to ${line.returnable}`, `最多 ${line.returnable} 件`)}</span>
             </label>
             <input
               id={`${id}-${line.productId}`}
@@ -121,29 +127,29 @@ function RequestForm({ view, busy, error, classes, onCancel, onSubmit }: FormPro
         ))}
       </ul>
       <div>
-        <label htmlFor={`${id}-reason`} className={classes.label}>原因</label>
+        <label htmlFor={`${id}-reason`} className={classes.label}>{t("Reason", "原因")}</label>
         <select id={`${id}-reason`} name="reason" defaultValue={RETURN_REASONS[0]} className={classes.field}>
           {RETURN_REASONS.map((reason) => (
-            <option key={reason} value={reason}>{CUSTOMER_REASON_LABELS[reason]}</option>
+            <option key={reason} value={reason}>{customerReasonLabels(t)[reason]}</option>
           ))}
         </select>
       </div>
       <div>
-        <label htmlFor={`${id}-note`} className={classes.label}>說明（選填）</label>
+        <label htmlFor={`${id}-note`} className={classes.label}>{t("Details (optional)", "說明（選填）")}</label>
         <textarea
           id={`${id}-note`}
           name="note"
           rows={3}
           maxLength={500}
-          placeholder="例如：收到時外盒破損"
+          placeholder={t("For example: the box was damaged on arrival", "例如：收到時外盒破損")}
           className={`${classes.field} h-auto! min-h-[4.5rem] py-2 leading-relaxed`}
         />
       </div>
-      <p className={HINT}>送出後要等店家同意，退款金額由店家決定。</p>
+      <p className={HINT}>{t("The shop has to approve the request, and decides the refund amount.", "送出後要等店家同意，退款金額由店家決定。")}</p>
       {shown ? <p role="alert" className="text-[13px] text-red-700">{shown}</p> : null}
       <div className="flex flex-wrap justify-end gap-2">
-        <button type="button" className={classes.quiet} disabled={busy} onClick={onCancel}>先不要</button>
-        <button type="submit" className={classes.primary} disabled={busy}>{busy ? "送出中…" : "送出申請"}</button>
+        <button type="button" className={classes.quiet} disabled={busy} onClick={onCancel}>{t("Not now", "先不要")}</button>
+        <button type="submit" className={classes.primary} disabled={busy}>{busy ? t("Sending…", "送出中…") : t("Send the request", "送出申請")}</button>
       </div>
     </form>
   );
@@ -166,24 +172,25 @@ export interface ReturnRequestViewProps {
 
 /** 照伺服器回的 view 畫;沒有東西可說時回 null。(export 給渲染測試用) */
 export function ReturnRequestView({ view, asking, busy, error, notice, classes, className, onAsk, onCancel, onSubmit }: ReturnRequestViewProps) {
-  const dates = useDateFormatter("zh-Hant");
+  const t = useSay();
+  const dates = useDateFormatter(useSiteLocale());
   const look = { ...DEFAULT_CLASSES, ...classes };
   const late = !view.open && view.blocked === "window_passed" && view.deadline !== null;
   if (!view.open && view.returns.length === 0 && !late) return null;
   return (
-    <section aria-label="退貨" className={`flex flex-col gap-3${className ? ` ${className}` : ""}`}>
+    <section aria-label={t("Returns", "退貨")} className={`flex flex-col gap-3${className ? ` ${className}` : ""}`}>
       {view.returns.length > 0 ? <Requests returns={view.returns} /> : null}
       {notice ? <p role="status" className="text-[13px] text-black/70">{notice}</p> : null}
       {/* 表單開著時錯誤寫在它的按鈕上面;表單收起來了(例如剛好都被申請走了)就寫在這裡。 */}
       {error && !(view.open && asking) ? <p role="alert" className="text-[13px] text-red-700">{error}</p> : null}
       {view.open && !asking ? (
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          {view.deadline !== null ? <p className={`${HINT} tabular-nums`}>{dates.dateTime(view.deadline)} 前可以申請。</p> : null}
-          <button type="button" className={look.quiet} onClick={onAsk}>申請退貨</button>
+          {view.deadline !== null ? <p className={`${HINT} tabular-nums`}>{t(`You can request a return until ${dates.dateTime(view.deadline)}.`, `${dates.dateTime(view.deadline)} 前可以申請。`)}</p> : null}
+          <button type="button" className={look.quiet} onClick={onAsk}>{t("Request a return", "申請退貨")}</button>
         </div>
       ) : null}
       {view.open && asking ? <RequestForm view={view} busy={busy} error={error} classes={look} onCancel={onCancel} onSubmit={onSubmit} /> : null}
-      {late && view.deadline !== null ? <p className={`${HINT} tabular-nums`}>已超過申請退貨的期限（{dates.dateTime(view.deadline)}）。</p> : null}
+      {late && view.deadline !== null ? <p className={`${HINT} tabular-nums`}>{t(`The time limit for requesting a return has passed (${dates.dateTime(view.deadline)}).`, `已超過申請退貨的期限（${dates.dateTime(view.deadline)}）。`)}</p> : null}
     </section>
   );
 }
@@ -201,6 +208,7 @@ export interface ReturnRequestProps {
 
 /** 換一張訂單時呼叫端換 key,回到還沒按「申請退貨」。 */
 export function ReturnRequest({ orderNo, status, email, classes, className }: ReturnRequestProps) {
+  const t = useSay();
   const wanted = showsReturnRequest(status);
   const [loaded, setLoaded] = useState<{ orderNo: string; view: CustomerReturnView } | null>(null);
   const [asking, setAsking] = useState(false);
@@ -234,10 +242,10 @@ export function ReturnRequest({ orderNo, status, email, classes, className }: Re
       if (reply.ok) {
         setLoaded({ orderNo, view: reply.view });
         setAsking(false);
-        setNotice(RETURN_ASKED);
+        setNotice(returnAskedText(t));
         return;
       }
-      setError(explainReturnRequestError(reply.error));
+      setError(explainReturnRequestError(reply.error, t));
       // 畫面上的已經對不上了:重新拿一次,表單照新的件數畫(不能申請了就收起來,錯誤留在這一區)。
       if (isStaleReturnError(reply.error)) {
         const fresh = await callReturnRequest(returnRequestBody({ orderNo, email }));

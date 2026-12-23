@@ -1,4 +1,6 @@
 import { isSitePath } from "../site-path";
+import type { Locale } from "@/lib/i18n";
+import { say, type Say } from "@/lib/i18n/localized";
 
 // 金流把客人送回來(ReturnURL)、又沒有插件認得這筆訂單(PaymentReturn,return-page.ts)時,kit 自己回的那一頁
 // (1.79.0)。純靜態 HTML、沒有外部資源:上面是店名與標誌(core.siteTitle、core.brandLogo),中間是結果與這筆
@@ -19,6 +21,8 @@ export interface ResultPageInput {
   paymentType?: string;
   tradeNo?: string;
   payTime?: string;
+  /** 網站語言;沒給是中文。 */
+  locale?: Locale;
 }
 
 function escapeHtml(s: string): string {
@@ -30,11 +34,11 @@ function escapeHtml(s: string): string {
     .replaceAll("'", "&#39;");
 }
 
-const COPY: Record<ResultOutcome, { title: string; lead: string }> = {
-  paid: { title: "付款完成", lead: "我們已收到您的款項，謝謝您！" },
-  failed: { title: "付款未完成", lead: "交易未成功，未收取任何款項。可以回到網站再試一次。" },
-  unknown: { title: "付款結果確認中", lead: "還沒收到這筆付款的結果，請先不要重新付款。稍後查看訂單，或聯絡店家確認。" },
-};
+const copyOf = (t: Say): Record<ResultOutcome, { title: string; lead: string }> => ({
+  paid: { title: t("Payment complete", "付款完成"), lead: t("We received your payment. Thank you!", "我們已收到您的款項，謝謝您！") },
+  failed: { title: t("Payment not completed", "付款未完成"), lead: t("The payment did not go through and nothing was charged. You can go back to the site and try again.", "交易未成功，未收取任何款項。可以回到網站再試一次。") },
+  unknown: { title: t("Checking the payment", "付款結果確認中"), lead: t("We do not have the result of this payment yet. Please do not pay again. Check your order later, or contact the shop.", "還沒收到這筆付款的結果，請先不要重新付款。稍後查看訂單，或聯絡店家確認。") },
+});
 
 const ICON: Record<ResultOutcome, string> = {
   paid: '<path d="M5 12.5l4.5 4.5L19 7.5" />',
@@ -43,16 +47,16 @@ const ICON: Record<ResultOutcome, string> = {
 };
 
 /** 信用卡以外的代碼原樣不顯示(看不懂的代碼不給客人看)。 */
-const PAYMENT_TYPES: Record<string, string> = {
-  CREDIT: "信用卡",
-  WEBATM: "網路 ATM",
-  VACC: "ATM 轉帳",
-  CVS: "超商代碼",
-  BARCODE: "超商條碼",
+const paymentTypes = (t: Say): Record<string, string> => ({
+  CREDIT: t("Credit card", "信用卡"),
+  WEBATM: t("Web ATM", "網路 ATM"),
+  VACC: t("ATM transfer", "ATM 轉帳"),
+  CVS: t("Convenience store code", "超商代碼"),
+  BARCODE: t("Convenience store barcode", "超商條碼"),
   APPLEPAY: "Apple Pay",
   GOOGLEPAY: "Google Pay",
   LINEPAY: "LINE Pay",
-};
+});
 
 /** 標誌網址:https 或站內路徑(站內路徑接在 siteUrl 後面);其他(http、javascript: …)是 null。 */
 function logoSource(logoUrl: string, siteUrl: string): string | null {
@@ -67,17 +71,19 @@ function logoSource(logoUrl: string, siteUrl: string): string | null {
 }
 
 export function renderResultPage(input: ResultPageInput): string {
-  const copy = COPY[input.outcome];
+  const locale = input.locale ?? "zh-Hant";
+  const t = say(locale);
+  const copy = copyOf(t)[input.outcome];
   const name = input.siteName.trim();
   const logo = logoSource(input.logoUrl, input.siteUrl);
   const rows: [string, string][] = [];
   if (input.outcome !== "unknown") {
-    if (input.orderNo) rows.push(["訂單編號", input.orderNo]);
-    if (input.amount) rows.push(["金額", input.amount]);
-    const type = input.paymentType ? PAYMENT_TYPES[input.paymentType.toUpperCase()] : undefined;
-    if (type) rows.push(["付款方式", type]);
-    if (input.outcome === "paid" && input.tradeNo) rows.push(["交易序號", input.tradeNo]);
-    if (input.outcome === "paid" && input.payTime) rows.push(["付款時間", input.payTime]);
+    if (input.orderNo) rows.push([t("Order number", "訂單編號"), input.orderNo]);
+    if (input.amount) rows.push([t("Amount", "金額"), input.amount]);
+    const type = input.paymentType ? paymentTypes(t)[input.paymentType.toUpperCase()] : undefined;
+    if (type) rows.push([t("Payment method", "付款方式"), type]);
+    if (input.outcome === "paid" && input.tradeNo) rows.push([t("Transaction ID", "交易序號"), input.tradeNo]);
+    if (input.outcome === "paid" && input.payTime) rows.push([t("Paid at", "付款時間"), input.payTime]);
   }
   const brand = name || logo
     ? `<header class="brand">${logo ? `<img src="${escapeHtml(logo)}" alt="" />` : ""}${name ? `<span>${escapeHtml(name)}</span>` : ""}</header>`
@@ -85,14 +91,14 @@ export function renderResultPage(input: ResultPageInput): string {
   const summary = rows.length > 0
     ? `<dl class="summary">${rows.map(([k, v]) => `<div class="row"><dt>${k}</dt><dd>${escapeHtml(v)}</dd></div>`).join("")}</dl>`
     : "";
-  const actions = input.siteUrl ? `<a class="btn primary" href="${escapeHtml(input.siteUrl)}">返回網站</a>` : "";
+  const actions = input.siteUrl ? `<a class="btn primary" href="${escapeHtml(input.siteUrl)}">${t("Back to the site", "返回網站")}</a>` : "";
   return `<!doctype html>
-<html lang="zh-Hant">
+<html lang="${locale}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>${copy.title}${name ? `｜${escapeHtml(name)}` : ""}</title>
+<title>${copy.title}${name ? `${t(" | ", "｜")}${escapeHtml(name)}` : ""}</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;

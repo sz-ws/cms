@@ -12,6 +12,7 @@ import type { CoreServices } from "../services";
 import type { GatewayUrls, PaymentGatewayAdapter } from "./types";
 import { settlePayment, TABLE_RE } from "./settle";
 import { paymentReturnPath } from "./return-page";
+import { getLocale } from "@/lib/i18n/server";
 import { renderResultPage, type ResultOutcome } from "./result-page";
 import { formatMoney } from "../commerce-kit/money";
 
@@ -165,10 +166,11 @@ class KitPaymentProvider implements PaymentProvider, CallbackReceiver {
     siteUrl: string,
     parsed?: { orderNo: string; tradeNo?: string; paymentType?: string; payTime?: string },
   ): Promise<Response> {
-    const [siteName, logoUrl, currency] = await Promise.all([
+    const [siteName, logoUrl, currency, locale] = await Promise.all([
       getSetting<string>("core.siteTitle", ""),
       getSetting<string>("core.brandLogo", ""),
       getSetting<string>("core.currency", ""),
+      getLocale(),
     ]);
     const orderNo = parsed?.orderNo ?? "";
     const row = orderNo
@@ -184,6 +186,7 @@ class KitPaymentProvider implements PaymentProvider, CallbackReceiver {
       paymentType: parsed?.paymentType,
       tradeNo: parsed?.tradeNo,
       payTime: parsed?.payTime,
+      locale,
     });
     return new Response(html, {
       status: 200,

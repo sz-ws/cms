@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { draftMode } from "next/headers";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { toTypeDef } from "../runtime";
 import { publicEntryBySlug } from "../public-entry";
 import type { DeclarativeContentType, DeclarativeField } from "../manifest";
@@ -18,6 +19,9 @@ import { currentAddress } from "@/lib/forwarding-address";
 import { siteOrigins } from "@/lib/site-origins";
 import { detailPath } from "../route-matcher";
 import { PreviewBar } from "./lazy";
+import { Slot } from "@/components/Slot";
+import type { PublicDetailFieldProps } from "@/ext/core-slots";
+import type { ViewSlot } from "@/ext/slots";
 import { publicAuthorName } from "../public-author";
 
 const STRUCTURAL_TYPES = new Set<DeclarativeField["type"]>([
@@ -35,6 +39,8 @@ export interface DetailViewProps {
   slug: string;
   /** 這個 detail 路由去掉 :slug 段的前綴(例 "/gallery"),舊網址轉去現在的網址用。 */
   detailBase?: string;
+  /** 每一個欄位的插槽(core-slots.ts 的 publicDetailFieldSlot)。這一頁被站台換掉時核心不給。 */
+  fieldSlot?: ViewSlot<PublicDetailFieldProps>;
 }
 
 /**
@@ -87,6 +93,7 @@ export async function DetailView({
   contentType,
   slug,
   detailBase,
+  fieldSlot,
 }: DetailViewProps) {
   const [locale, timeZone] = await Promise.all([getLocale(), getSiteTimeZone()]);
   const def = toTypeDef(extId, contentType);
@@ -134,6 +141,9 @@ export async function DetailView({
   // author 只顯示解析出的使用者名稱,查不到就整欄不渲染(理由見 publicAuthorName)。
   const authorName = await publicAuthorName(entry.data["author"]);
 
+  const withSlot = (field: string, value: ReactNode): ReactNode =>
+    fieldSlot ? <Slot of={fieldSlot} props={{ entry, field }}>{value}</Slot> : value;
+
   return (
     <main className="mx-auto flex max-w-2xl flex-col gap-6 px-6 py-12">
       <h1 className="text-3xl font-semibold text-gray-900">{title}</h1>
@@ -162,7 +172,7 @@ export async function DetailView({
                 <dt className="text-sm font-medium text-gray-500">
                   {fieldLabel(f, locale)}
                 </dt>
-                <dd className="text-base text-gray-800">{authorName}</dd>
+                <dd className="text-base text-gray-800">{withSlot(f.key, authorName)}</dd>
               </div>
             );
           }
@@ -172,7 +182,7 @@ export async function DetailView({
                 {fieldLabel(f, locale)}
               </dt>
               <dd className="text-base text-gray-800">
-                {f.type === "richtext" ? (
+                {withSlot(f.key, f.type === "richtext" ? (
                   // C.5b §3: safe React-element render of Tiptap JSON (no
                   // dangerouslySetInnerHTML). prose spacing via child styles.
                   <div className="richtext-content flex flex-col gap-3 [&_a]:text-indigo-600 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-gray-200 [&_blockquote]:pl-4 [&_blockquote]:text-gray-600 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:text-lg [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6">
@@ -242,7 +252,7 @@ export async function DetailView({
                   renderStructural(f, value, locale, mediaDims, origins, timeZone)
                 ) : (
                   displayValue(f, value, timeZone, locale)
-                )}
+                ))}
               </dd>
             </div>
           );

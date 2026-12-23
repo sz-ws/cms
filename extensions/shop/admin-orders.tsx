@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { getSetting } from "@/lib/settings";
+import { getLocale } from "@/lib/i18n/server";
+import { say } from "@/lib/i18n/localized";
 import { requireAuth } from "@/lib/auth";
 import { canEditCurrentPage } from "@/lib/access-guards";
 import { adminPageLevels } from "@/lib/access-api";
@@ -8,7 +10,7 @@ import {
   PILL,
   PILL_AMBER,
   PILL_NEUTRAL,
-  ORDER_STATUS_LABEL,
+  orderStatusLabels,
   CommerceOrdersTable,
   loadFullyReturned,
   loadOrderCount,
@@ -107,16 +109,22 @@ export async function ShopOrdersPage({
     return query ? `${ORDERS_PAGE}?${query}` : ORDERS_PAGE;
   };
   const awaiting = counts.awaiting_verify ?? 0;
+  const locale = await getLocale();
+  const t = say(locale);
+  const statusLabels = orderStatusLabels(t);
 
   return (
     <div className="flex max-w-5xl flex-col gap-5">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-black/85">
-            <AdminPageTitle fallback="訂單" />
+            <AdminPageTitle fallback={t("Orders", "訂單")} />
           </h1>
           <p className="mt-1 text-[13.5px] leading-relaxed text-black/55">
-            共 {total} 筆。刷卡付款會自動更新；匯款訂單請到對帳佇列核可。
+            {t(
+              `${total} ${total === 1 ? "order" : "orders"}. Card payments update by themselves; approve bank transfers under Transfers to verify.`,
+              `共 ${total} 筆。刷卡付款會自動更新；匯款訂單請到對帳佇列核可。`,
+            )}
           </p>
         </div>
         {levels.verify === "none" ? null : (
@@ -124,20 +132,20 @@ export async function ShopOrdersPage({
             href="/admin/ext/shop/verify"
             className={`${PILL} ${awaiting > 0 ? PILL_AMBER : PILL_NEUTRAL}`}
           >
-            待對帳 {awaiting}
+            {t("To verify", "待對帳")} {awaiting}
           </Link>
         )}
       </header>
 
-      <PaymentIssueList {...issues} actionsEndpoint={canEdit ? "/api/ext/shop" : undefined} />
+      <PaymentIssueList {...issues} locale={locale} actionsEndpoint={canEdit ? "/api/ext/shop" : undefined} />
 
       {/* 狀態 filter pills(URL 即狀態)。 */}
-      <nav className="flex flex-wrap gap-1.5" aria-label="訂單狀態篩選">
+      <nav className="flex flex-wrap gap-1.5" aria-label={t("Filter by order status", "訂單狀態篩選")}>
         <Link
           href={withSearch("")}
           className={`${PILL} ${!status ? PILL_AMBER : PILL_NEUTRAL}`}
         >
-          全部 {total}
+          {t("All", "全部")} {total}
         </Link>
         {ORDER_STATUSES.map((s) => (
           <Link
@@ -145,7 +153,7 @@ export async function ShopOrdersPage({
             href={withSearch(s)}
             className={`${PILL} ${status === s ? PILL_AMBER : PILL_NEUTRAL}`}
           >
-            {ORDER_STATUS_LABEL[s]} {counts[s] ?? 0}
+            {statusLabels[s]} {counts[s] ?? 0}
           </Link>
         ))}
       </nav>
@@ -153,7 +161,7 @@ export async function ShopOrdersPage({
       <section className={CARD}>
         {searching ? (
           <p className="mb-3 text-[12.5px] text-black/45">
-            符合搜尋條件 {matching} 筆
+            {t(`${matching} matching your search`, `符合搜尋條件 ${matching} 筆`)}
           </p>
         ) : null}
         <OrderDesk
@@ -170,10 +178,11 @@ export async function ShopOrdersPage({
             returned={returned}
             metaLabels={metaLabels}
             packing
-            emptyText={total > 0 ? "沒有符合的訂單。" : undefined}
+            locale={locale}
+            emptyText={total > 0 ? t("No matching orders.", "沒有符合的訂單。") : undefined}
           />
         </OrderDesk>
-        <QueuePager label="訂單分頁" total={matching} {...current} href={(page) => withSearch(status ?? "", page)} />
+        <QueuePager locale={locale} label={t("Order pages", "訂單分頁")} total={matching} {...current} href={(page) => withSearch(status ?? "", page)} />
       </section>
     </div>
   );

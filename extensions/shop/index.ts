@@ -3,6 +3,7 @@ import { recentPurchases } from "./public-feeds";
 import { SHOP_CHECKOUT_SETTINGS } from "./checkout-options";
 import { defineExtension } from "@/ext/types";
 import { AdminAttention } from "@/ext/admin-attention";
+import { publicDetailFieldSlot } from "@/ext/core-slots";
 import { fill } from "@/ext/slots";
 import type { ApiCtx } from "@/ext/types";
 import { db } from "@/lib/db";
@@ -40,6 +41,7 @@ import { ShopReturnsPage } from "./admin-returns";
 import { ShopCartLinkPage } from "./admin-cart-link";
 import { CUSTOMER_RETURN_DAYS_KEY, SHOP_RETURNS, SHOP_RETURNS_SEARCH, SHOP_RETURN_SETTINGS } from "./returns-config";
 import { ShopCartPage, ShopCheckoutPage } from "./public-pages";
+import { ProductBuy } from "./product-buy";
 import { checkoutVisitorHandler } from "./checkout-visitor";
 import { shopSkills } from "./skills";
 
@@ -90,7 +92,7 @@ async function resolveProvider(
 
 export const shop = defineExtension({
   id: "shop",
-  name: "商店",
+  name: { en: "Shop", "zh-Hant": "商店" },
   // 0.8.0:受管訂單的匯款結局頁直接回報(TransferReportForm、transfer-report.ts),欄位照
   // `commerce:orders` provider 的 transferReport();沒有 core 的新需求。
   // 0.9.0(core 1.63.0):訂單管理插件看 `commerce:orders` provider 與它的 storefront();結帳欄位
@@ -130,7 +132,10 @@ export const shop = defineExtension({
   // 匯款訂單、可以翻頁。
   // 0.15.0:四個給 AI 助理的技能(skills.ts:核對匯款、出貨、取消與退款、回覆客人)。core 沒有 agentSkills 的版本會忽略。
   // 0.16.0:價格或運費變了先請客人確認(expectedTotal);運費看地區時地區必選;訂單頁分頁;換過匯款方式的舊訂單核得了帳。
-  version: "0.16.0",
+  // 0.17.0(core 2.4.0):預設的商品頁有數量、「加入購物車」與「查看購物車」,裝好就能賣;站台有自己的商品頁就不會
+  // 出現,要換掉或拿掉用插槽 ShopProductBuy。前台與後台的文字照網站語言(core.locale):多了英文,中文一個字都沒改。
+  // 還沒設定語言的站是英文(核心的預設),購物車與結帳頁會從中文變成英文;要中文就在「設定 → 一般」選繁體中文。
+  version: "0.17.0",
   // ^1.31.0:宣告了 agentTools(1.30.0 的新表面),而那批 tool 的 write 動詞用了
   // 1.31.0 的 AgentTool.summarize(確認卡的中文摘要)。舊 core 會安靜地忽略這兩個
   // 欄位 —— agentTools 整個不見、摘要退回英文,兩者都沒有錯誤訊息,所以版號要標到
@@ -156,9 +161,10 @@ export const shop = defineExtension({
   // ^1.76.0(0.13.0):優惠碼的期間、表單插槽 AdminPromoFormFields、優惠碼目錄(commerce:promos)與 ?promo= 連結;
   // 客人自己申請退貨(createCustomerReturnRoutes)。
   // ^2.0.0:core 2.0(公開頁整頁存起來)。只換範圍,插件版本不變。
-  coreApi: "^2.0.0",
+  // ^2.4.0(0.17.0):商品頁的插槽 publicDetailFieldSlot、say / useSay。
+  coreApi: "^2.4.0",
   description:
-    "商品目錄、購物車、結帳、訂單與退貨管理：刷卡或匯款收款，匯款由後台人工對帳。",
+    { en: "Catalog, cart, checkout, orders and returns. Take cards or bank transfers; transfers are checked by hand in the admin.", "zh-Hant": "商品目錄、購物車、結帳、訂單與退貨管理：刷卡或匯款收款，匯款由後台人工對帳。" },
   icon: "shopping-cart",
   // 1.39.0:側欄「商務」一區;付款方式(banktransfer、newebpay)掛在這個資料夾底下。
   menu: { section: "commerce", order: 20 },
@@ -167,15 +173,15 @@ export const shop = defineExtension({
     ...CATALOG_SETTINGS,
     {
       key: "cardProvider",
-      label: "信用卡付款",
-      description: "輸入插件代號，例如 newebpay。不提供刷卡就留空。",
+      label: { en: "Card payments", "zh-Hant": "信用卡付款" },
+      description: { en: "The plugin ID, for example newebpay. Leave empty if you do not take cards.", "zh-Hant": "輸入插件代號，例如 newebpay。不提供刷卡就留空。" },
       type: "text",
       default: "",
     },
     {
       key: "transferProvider",
-      label: "匯款付款",
-      description: "輸入插件代號，預設是 banktransfer（銀行轉帳）。不提供匯款就留空。",
+      label: { en: "Bank transfer payments", "zh-Hant": "匯款付款" },
+      description: { en: "The plugin ID. The default is banktransfer (Bank transfer). Leave empty if you do not take transfers.", "zh-Hant": "輸入插件代號，預設是 banktransfer（銀行轉帳）。不提供匯款就留空。" },
       type: "text",
       default: "banktransfer",
     },
@@ -217,15 +223,15 @@ export const shop = defineExtension({
   adminPages: [
     {
       slug: "",
-      title: "訂單",
+      title: { en: "Orders", "zh-Hant": "訂單" },
       component: ShopOrdersPage,
       // 1.40.0:頂欄搜尋框(名字、電話、Email、訂單編號、下單期間),⌘K 也找得到訂單。
       search: {
-        placeholder: "姓名、電話、Email 或訂單編號",
+        placeholder: { en: "Name, phone, email or order number", "zh-Hant": "姓名、電話、Email 或訂單編號" },
         fields: ORDER_SEARCH_FIELDS,
         global: {
           id: "orders",
-          label: "訂單",
+          label: { en: "Orders", "zh-Hant": "訂單" },
           table: ORDERS_TABLE,
           key: "order_no",
           title: "customer_name",
@@ -233,7 +239,7 @@ export const shop = defineExtension({
         },
       },
     },
-    { slug: "verify", title: "對帳佇列", component: ShopVerifyPage },
+    { slug: "verify", title: { en: "Transfers to verify", "zh-Hant": "對帳佇列" }, component: ShopVerifyPage },
     {
       // 0.6.0:退貨管理。頂欄搜尋與 ⌘K 的宣告在 returns-config.ts。
       slug: "returns",
@@ -241,8 +247,8 @@ export const shop = defineExtension({
       component: ShopReturnsPage,
       search: SHOP_RETURNS_SEARCH,
     },
-    { slug: "shipping", title: "運費", component: ShopShippingPage },
-    { slug: "promos", title: "優惠碼", component: ShopPromosPage },
+    { slug: "shipping", title: { en: "Shipping", "zh-Hant": "運費" }, component: ShopShippingPage },
+    { slug: "promos", title: { en: "Promo codes", "zh-Hant": "優惠碼" }, component: ShopPromosPage },
     // 0.15.0:挑商品組購物車連結。
     { slug: "cart-links", title: { en: "Cart links", "zh-Hant": "購物車連結" }, component: ShopCartLinkPage },
   ],
@@ -364,7 +370,9 @@ export const shop = defineExtension({
     promoTable: PROMOS_TABLE,
   }),
   // 0.15.0:有付款問題等著處理時,側欄的「訂單」旁邊有點。
+  // 0.17.0:預設的商品頁在價格底下有數量與「加入購物車」(product-buy.tsx)。
   fills: [
+    fill(publicDetailFieldSlot("catalog.product"), { after: ProductBuy }),
     fill(AdminAttention, (sources) => [
       ...sources,
       { href: "/admin/ext/shop", count: () => countPaymentIssues({ db: db() }, ORDERS_TABLE) },

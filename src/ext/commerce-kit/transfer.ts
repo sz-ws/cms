@@ -4,8 +4,10 @@ import { hitRateLimit } from "@/lib/rate-limit";
 import { lazySchema } from "@/lib/lazy-schema";
 import { timingSafeEqualString } from "@/lib/security";
 import { isManualPaymentProvider, transferReportSpec } from "../payment-kit/manual";
-import { checkTransferReport, type TransferReportSpec } from "../payment-kit/report-spec";
+import { checkTransferReport, localizedReportSpec, type TransferReportSpec } from "../payment-kit/report-spec";
 import { reportedReference } from "./transfer-legacy";
+import { say } from "@/lib/i18n/localized";
+import { siteLocale } from "./site-say";
 import type { ApiCtx } from "../types";
 import {
   getOrder,
@@ -110,13 +112,15 @@ export function createTransferReportHandler(opts: {
       );
     }
     // 給客人看的回應:不寫接手的插件是誰、要誰去啟用它(那是後台的事)。
-    if (owner.kind !== "core") return customerOrderManagedResponse();
+    if (owner.kind !== "core") return customerOrderManagedResponse(await siteLocale());
 
-    const spec = await reportSpecFor(_ctx, opts.resolveTransferProvider);
+    const locale = await siteLocale();
+    const t = say(locale);
+    const spec = localizedReportSpec(await reportSpecFor(_ctx, opts.resolveTransferProvider), locale);
     const checked = checkTransferReport(spec, {
       reference: reportedReference(body),
       payerName: body.payerName,
-    });
+    }, locale);
     if (!checked.ok) {
       return Response.json(
         { ok: false, error: "invalid_input", message: checked.error },
@@ -133,7 +137,7 @@ export function createTransferReportHandler(opts: {
     // 刷卡的訂單沒有匯款可以對:收下回報只會讓它卡在對帳佇列,怎麼核可都不會成功。
     const chosen = _ctx.services.providers.getById<unknown>("payment", order.paymentProvider);
     if (chosen && !isManualPaymentProvider(chosen)) {
-      return Response.json({ ok: false, error: "not_transfer", message: "這筆訂單不是用匯款付款，不用回報匯款。" }, { status: 409 });
+      return Response.json({ ok: false, error: "not_transfer", message: t("This order is not paid by bank transfer, so there is nothing to report.", "這筆訂單不是用匯款付款，不用回報匯款。") }, { status: 409 });
     }
 
     // 一次回報取代上一次;這個付款方式不問匯款人姓名時,不碰那一欄。表還沒有 transfer_payer 欄(還沒套用
@@ -202,7 +206,7 @@ export function createTransferVerifyHandler(opts: {
 
     const orderNo = params.orderNo ?? "";
     const owner = await resolveOrderOwner(ctx.services, opts.table, orderNo);
-    if (owner.kind !== "core") return orderManagedResponse(owner);
+    if (owner.kind !== "core") return orderManagedResponse(owner, false, await siteLocale());
     const order = await getOrder(ctx.services, opts.table, orderNo);
     if (!order) {
       return Response.json({ ok: false, error: "not_found" }, { status: 404 });
@@ -230,11 +234,13 @@ export function createTransferVerifyHandler(opts: {
       return Response.json({ ok: false, error: "not_available" }, { status: 503 });
     }
 
-    const { reference } = await transferReportSpec(provider);
-    const stamp = `${body.approve ? "核可" : "退回"} by ${ctx.user.email}` +
+    const locale = await siteLocale();
+    const t = say(locale);
+    const { reference } = localizedReportSpec(await transferReportSpec(provider), locale);
+    const stamp = `${body.approve ? t("Approved", "核可") : t("Sent back", "退回")} by ${ctx.user.email}` +
       (order.transferReference ? ` ${reference.label} ${order.transferReference}` : "") +
-      (order.transferPayer ? ` 匯款人 ${order.transferPayer}` : "") +
-      (order.status === "pending_payment" ? "（未經回報，後台直接核帳）" : "") +
+      (order.transferPayer ? t(` payer ${order.transferPayer}`, t(` payer ${order.transferPayer}`, ` 匯款人 ${order.transferPayer}`)) : "") +
+      (order.status === "pending_payment" ? t(" (not reported; approved directly in the admin)", t(" (not reported; approved directly in the admin)", "（未經回報，後台直接核帳）")) : "") +
       (body.note ? ` — ${body.note}` : "");
 
     if (body.approve) {
@@ -321,7 +327,7 @@ export function createOrderStatusHandler(opts: {
       moved = await transitionOrder(ctx.services, opts.table, params.orderNo ?? "", to, { note }, { promoTable: opts.promoTable });
     } catch (error) {
       if (error instanceof OrderManagedError) {
-        return orderManagedResponse({ kind: "unavailable", name: error.managerName });
+        return orderManagedResponse({ kind: "unavailable", name: error.managerName }, false, await siteLocale());
       }
       throw error;
     }

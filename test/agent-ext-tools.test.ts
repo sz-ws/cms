@@ -12,6 +12,8 @@ import { z } from "zod";
 //   3. commerce tools 對真 D1:list/get 的形狀,verify 走的是**與 admin 對帳佇列
 //      同一條**核可路徑(settleManual → hook 翻單),transition 吃狀態機。
 
+// 這個站是中文的(下面比對的是中文字)。
+vi.mock("@/lib/i18n/server", async (importOriginal) => ({ ...(await importOriginal<object>()), getLocale: async () => "zh-Hant" }));
 vi.mock("@/lib/cf", () => ({
   getEnv: () => env,
   getDB: () => (env as { DB: unknown }).DB,

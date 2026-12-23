@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({
   sources: [] as unknown[],
 }));
 
+// 這個站是中文的(下面比對的是中文字)。
+vi.mock("@/lib/i18n/server", async (importOriginal) => ({ ...(await importOriginal<object>()), getLocale: async () => "zh-Hant" }));
 vi.mock("next/link", () => ({ default: ({ children, href }: { children: unknown; href: string }) => createElement("a", { href }, children as never) }));
 vi.mock("@/lib/auth", () => ({ getSessionUser: async () => null }));
 vi.mock("@/lib/settings", () => ({ getSetting: async (_key: string, fallback?: unknown) => fallback }));

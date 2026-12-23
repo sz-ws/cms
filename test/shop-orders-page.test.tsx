@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 // 訂單頁:超過一頁的訂單到得了。真 D1。等最久的那幾張在最後一頁,列不出來就是漏寄。
 
+// 這個站是中文的(下面比對的是中文字)。
+vi.mock("@/lib/i18n/server", async (importOriginal) => ({ ...(await importOriginal<object>()), getLocale: async () => "zh-Hant" }));
 vi.mock("@/lib/cf", () => ({ getEnv: () => env, getDB: () => (env as { DB: unknown }).DB }));
 vi.mock("@/lib/settings", () => ({ getSetting: async (_key: string, fallback?: unknown) => fallback }));
 vi.mock("@/lib/auth", () => ({ requireAuth: async () => ({ id: "u1", role: "admin" }) }));

@@ -13,6 +13,8 @@ const MERCHANT_ID = "MS300000001";
 const ORDER_NO = "SM57E5373312B74BC2B168096F28A7";
 const OTHER_ORDER = "SM57E5373312B74BC2B1FFFFFFFFFF";
 
+// 這個站是中文的(下面比對的是中文字)。
+vi.mock("@/lib/i18n/server", async (importOriginal) => ({ ...(await importOriginal<object>()), getLocale: async () => "zh-Hant" }));
 vi.mock("@/lib/cf", () => ({
   getEnv: () => env,
   getDB: () => (env as { DB: unknown }).DB,

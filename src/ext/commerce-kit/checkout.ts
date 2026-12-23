@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { Locale } from "@/lib/i18n";
+import { say } from "@/lib/i18n/localized";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { lazySchema } from "@/lib/lazy-schema";
 import type { ApiCtx } from "../types";
@@ -18,6 +20,7 @@ import {
 } from "./order-request";
 import { reconcilePayment } from "./payment-issues";
 import { normalizePromoCode, quotePromo, type PromoQuote } from "./promo";
+import { siteLocale } from "./site-say";
 import { computeShippingOptions, regionNeeded, shippingRegions, type ShippingConfig } from "./shipping";
 import type { OrderAmounts, OrderLine } from "./types";
 import {
@@ -130,10 +133,10 @@ function contentOf(body: z.infer<ReturnType<typeof bodySchema>>, qtyById: Readon
 }
 
 /** gateway 商品描述:首件品名 + 件數,截到 50 字(newebpay 上限)。 */
-function orderDescription(lines: OrderLine[]): string {
+function orderDescription(lines: OrderLine[], locale: Locale): string {
   const count = lines.reduce((n, l) => n + l.qty, 0);
   const first = lines[0].name;
-  const label = lines.length === 1 && count === 1 ? first : `${first} 等 ${count} 件`;
+  const label = lines.length === 1 && count === 1 ? first : say(locale)(`${first}${lines.length > 1 ? " and more" : ""} (${count} items)`, `${first} 等 ${count} 件`);
   if (label.length <= 50) return label;
   // 不切在一個字(例如 emoji)的兩半中間:半個字存進資料庫會變成別的字,付款那邊比對描述就對不上,結不了帳。
   return `${label.slice(0, 47).replace(/[\uD800-\uDBFF]$/, "")}…`;
@@ -150,13 +153,12 @@ async function checkFields(
   if (declared.length === 0) return { ok: true, meta: {} };
   const { getSessionUser } = await import("@/lib/auth");
   const user = await getSessionUser();
-  // 語言:商店的結帳頁只有繁中(頁面的字與它畫的欄位名稱,shop-providers.ts 的 loadCheckoutFields 用 "zh-Hant"),
-  // 這個 body 也不帶語言,所以錯誤訊息用預設的 zh-Hant。別種語言的結帳頁要把它的 locale 傳進 options。
+  // 錯誤訊息用網站語言,和結帳頁畫的欄位名稱(shop-providers.ts 的 loadCheckoutFields)一樣。
   return validateCheckoutFields(
     ctx.services.providers,
     body.fields,
     { lines, amounts, email: body.email, userId: user?.id ?? null },
-    { declared },
+    { declared, locale: await siteLocale() },
   );
 }
 
@@ -222,12 +224,16 @@ async function replayCheckout(ctx: ApiCtx, table: string, claim: CheckoutRequest
       return paid();
     }
     if (!(await holdForPayment(ctx.services, table, order.orderNo))) continue;
-    const session = await provider.createCheckout({
+    const again = (locale: Locale) => provider.createCheckout({
       orderNo: order.orderNo,
       amount: order.amounts.total,
-      description: orderDescription(order.lines),
+      description: orderDescription(order.lines, locale),
       email: order.customerEmail,
     });
+    const locale = await siteLocale();
+    let session = await again(locale);
+    // 付款那邊比對描述:網站語言在這之間改過的話,第一次寫的是另一種語言的描述。
+    if (!session.ok && session.error === "idempotency_conflict") session = await again(locale === "en" ? "zh-Hant" : "en");
     if (!session.ok) return Response.json(session, { status: 422 });
     const res: CheckoutSuccessBody = { ok: true, orderNo: order.orderNo, amounts: order.amounts, session };
     return Response.json(res);
@@ -249,7 +255,7 @@ export function createCommerceCheckoutHandler(opts: CommerceCheckoutOptions) {
     // (fail closed:不讓一半的訂單走 core、一半等插件回來)。
     const manager = ctx.services.providers.getById<OrderManager>(ORDERS_CAPABILITY, opts.table);
     if (manager) return manager.checkout(req, ctx);
-    if (await hasManagedOrders(ctx.services, opts.table)) return checkoutPausedResponse();
+    if (await hasManagedOrders(ctx.services, opts.table)) return checkoutPausedResponse(await siteLocale());
 
     // 公開端點,session 不存在 → 以 IP 為 rate-limit key(callback route 前例)。
     const ip = req.headers.get("cf-connecting-ip") ?? "local";
@@ -444,7 +450,7 @@ export function createCommerceCheckoutHandler(opts: CommerceCheckoutOptions) {
       session = await provider.createCheckout({
         orderNo,
         amount: amounts.total,
-        description: orderDescription(lines),
+        description: orderDescription(lines, await siteLocale()),
         email: body.email,
       });
     } catch (error) {

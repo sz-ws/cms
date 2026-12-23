@@ -1,3 +1,4 @@
+import type { CartProduct } from "@/ext/commerce-kit/cart-items";
 import { defineSlot } from "@/ext/slots";
 import type { CheckoutViewProps } from "./public-pages";
 
@@ -13,6 +14,13 @@ export const ShopCart = defineSlot<{
   /** 空的購物車「繼續購物」連去哪;沒有 = 回首頁。 */
   shopHref?: string;
 }>("shop.cart");
+
+/**
+ * 預設商品頁價格底下的購買區(0.17.0;數量、加入購物車、查看購物車),只在商品買得到時出現。預設是 ProductBuyBox。
+ * 例:管庫存的插件賣完時換成「售完」(replace);站台自己另外放了按鈕,就換成什麼都不畫的元件:
+ * `fill(ShopProductBuy, { replace: () => null })`。那一頁存起來給每個訪客,填的元件不能照訪客換內容。
+ */
+export const ShopProductBuy = defineSlot<CartProduct>("shop.product-buy");
 
 /**
  * 結帳頁(/shop/checkout)的表單。預設是 <CheckoutView {...props} />,props 就是它收到的那一包

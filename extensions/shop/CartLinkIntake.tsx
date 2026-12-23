@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { MoneyText } from "@/components/CurrencyProvider";
+import { useSay } from "@/components/SiteLocaleProvider";
+import type { Say } from "@/lib/i18n/localized";
 import { parseCartLink, withoutCartLink, type CartLinkRequest } from "@/ext/commerce-kit/cart-link";
 import { rememberPromoLink } from "@/ext/commerce-kit/promo-link";
 import { readCart, replaceCart, type CartItem } from "./cart-store";
@@ -25,23 +27,23 @@ type State =
   | { step: "done"; text: string; skipped: number }
   | { step: "failed"; text: string };
 
-const FAILED = "沒有讀到連結裡的商品，請再試一次。";
-const BUSY = "開啟太多次了，請過幾分鐘再試。";
-const NO_STORAGE = "這個瀏覽器不讓網站存資料，沒辦法放進購物車。";
+const failedText = (t: Say) => t("We could not load the items in this link. Please try again.", "沒有讀到連結裡的商品，請再試一次。");
+const busyText = (t: Say) => t("This link was opened too many times. Please try again in a few minutes.", "開啟太多次了，請過幾分鐘再試。");
+const noStorageText = (t: Say) => t("This browser does not let the site store data, so nothing can be added to the cart.", "這個瀏覽器不讓網站存資料，沒辦法放進購物車。");
 
 // state 給 null:Next 才會跟著記住新網址,之後重新整理資料時不會把舊的查詢字串放回來。
 function cleanUrl(): void {
   window.history.replaceState(null, "", withoutCartLink(window.location.href));
 }
 
-function fill(items: CartItem[], skipped: number): State {
+function fill(items: CartItem[], skipped: number, t: Say): State {
   try {
     replaceCart(items);
   } catch {
-    return { step: "failed", text: NO_STORAGE };
+    return { step: "failed", text: noStorageText(t) };
   }
   cleanUrl();
-  return { step: "done", text: "已放進連結裡的商品。", skipped };
+  return { step: "done", text: t("The items in the link are in your cart.", "已放進連結裡的商品。"), skipped };
 }
 
 /** 問伺服器連結裡的商品。只讀,不動購物車。 */
@@ -57,17 +59,18 @@ async function askItems(link: CartLinkRequest): Promise<CartItemsReply | null> {
 }
 
 /** 照伺服器回的做:放進去、先問、或說沒有東西可放。 */
-function settle(link: CartLinkRequest, reply: CartItemsReply | null): State {
-  if (!reply) return { step: "failed", text: FAILED };
-  if (!reply.ok) return { step: "failed", text: reply.error === "rate_limited" ? BUSY : FAILED };
+function settle(link: CartLinkRequest, reply: CartItemsReply | null, t: Say): State {
+  if (!reply) return { step: "failed", text: failedText(t) };
+  if (!reply.ok) return { step: "failed", text: reply.error === "rate_limited" ? busyText(t) : failedText(t) };
   const plan = planIntake(link, reply.items, readCart());
   if (plan.kind === "ask") return { step: "ask", items: plan.items, skipped: plan.skipped };
-  if (plan.kind === "fill") return fill(plan.items, plan.skipped);
+  if (plan.kind === "fill") return fill(plan.items, plan.skipped, t);
   cleanUrl();
-  return { step: "done", text: plan.skipped > 0 ? "" : "這個連結裡沒有商品。", skipped: plan.skipped };
+  return { step: "done", text: plan.skipped > 0 ? "" : t("There are no items in this link.", "這個連結裡沒有商品。"), skipped: plan.skipped };
 }
 
 export function CartLinkIntake() {
+  const t = useSay();
   const [state, setState] = useState<State>({ step: "idle" });
   const [attempt, setAttempt] = useState(0);
 
@@ -84,21 +87,21 @@ export function CartLinkIntake() {
         setState({ step: "loading" });
         return askItems(link);
       })
-      .then((reply) => { if (live) setState(settle(link, reply)); });
+      .then((reply) => { if (live) setState(settle(link, reply, t)); });
     return () => { live = false; };
-  }, [attempt]);
+  }, [attempt, t]);
 
   if (state.step === "idle") return null;
-  if (state.step === "loading") return <p role="status" className={PANEL}>正在放進連結裡的商品…</p>;
+  if (state.step === "loading") return <p role="status" className={PANEL}>{t("Adding the items in the link…", "正在放進連結裡的商品…")}</p>;
   if (state.step === "failed") {
     return (
       <div role="alert" className={PANEL}>
         <p>{state.text}</p>
-        <button type="button" className={`${QUIET} self-start`} onClick={() => setAttempt((n) => n + 1)}>再試一次</button>
+        <button type="button" className={`${QUIET} self-start`} onClick={() => setAttempt((n) => n + 1)}>{t("Try again", "再試一次")}</button>
       </div>
     );
   }
-  const skipped = skippedText(state.skipped);
+  const skipped = skippedText(state.skipped, t);
   if (state.step === "done") {
     return (
       <div role="status" className={PANEL}>
@@ -108,8 +111,8 @@ export function CartLinkIntake() {
     );
   }
   return (
-    <section aria-label="購物車連結" className={PANEL}>
-      <p className="font-medium text-black/85">購物車裡已經有商品，要換成連結裡的這些嗎？</p>
+    <section aria-label={t("Cart link", "購物車連結")} className={PANEL}>
+      <p className="font-medium text-black/85">{t("Your cart already has items. Replace them with the ones in this link?", "購物車裡已經有商品，要換成連結裡的這些嗎？")}</p>
       <ul className="flex flex-col gap-1">
         {state.items.map((item) => (
           <li key={item.productId} className="flex items-baseline justify-between gap-3">
@@ -120,8 +123,8 @@ export function CartLinkIntake() {
       </ul>
       {skipped ? <p>{skipped}</p> : null}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={PRIMARY} onClick={() => setState(fill(state.items, state.skipped))}>換成這些商品</button>
-        <button type="button" className={QUIET} onClick={() => { cleanUrl(); setState({ step: "idle" }); }}>保留原本的購物車</button>
+        <button type="button" className={PRIMARY} onClick={() => setState(fill(state.items, state.skipped, t))}>{t("Use these items", "換成這些商品")}</button>
+        <button type="button" className={QUIET} onClick={() => { cleanUrl(); setState({ step: "idle" }); }}>{t("Keep my cart", "保留原本的購物車")}</button>
       </div>
     </section>
   );

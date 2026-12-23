@@ -1994,3 +1994,14 @@
 // Unversioned (2026-12-23): Settings can restore entries from an export file (POST /api/export/restore, full admin). It
 // writes entries without firing `content:*` hooks or webhooks. `meta.excludes` of the export names three more things.
 export const CORE_API_VERSION = "2.3.0";
+// 2.4.0: a plugin can add to another plugin's public detail page, and code plugins can follow the site language.
+//   `publicDetailFieldSlot(contentType)` (core-slots.ts, slot `public.detail-field.<extId>.<type>`): every field the
+//   generic public detail page shows is the default content of the slot; a fill gets `{ entry, field }`, so it needs no
+//   query. The core passes the slot only while the page is the generic one, so nothing is added to a page a site
+//   replaced. The shop uses it for quantity and "Add to cart".
+//   `say(locale)` (lib/i18n/localized.ts) returns `t(en, zhHant)`; client components use `useSay()` / `useSiteLocale()`
+//   (components/SiteLocaleProvider.tsx), which also work on public pages. commerce-kit and payment-kit are in English
+//   and Chinese: client components follow the site language by themselves; server components and pure functions take an
+//   optional `locale` and stay Chinese without it (`orderStatusLabels`, `localizedReportSpec` are new). Answers of the
+//   checkout, transfer and order routes, and the notes they write on an order, use the site language.
+export const CORE_API_VERSION = "2.4.0";

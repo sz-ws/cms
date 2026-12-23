@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { useSay } from "@/components/SiteLocaleProvider";
 import type { PublicCheckoutField } from "@/ext/commerce-kit/checkout-fields";
 import type { ShippingOption } from "@/ext/commerce-kit/shipping-engine";
 import type { CartItem } from "./cart-store";
@@ -38,6 +39,7 @@ export function OrderSummary({
   total: number;
   money: Money;
 }) {
+  const t = useSay();
   return (
     <div className={CARD}>
       <ul className="space-y-2">
@@ -52,27 +54,27 @@ export function OrderSummary({
       </ul>
       <div className="mt-3 space-y-1.5 border-t border-black/[0.08] pt-3 text-[13.5px]">
         <div className="flex justify-between">
-          <span className="text-black/55">小計</span>
+          <span className="text-black/55">{t("Subtotal", "小計")}</span>
           <span className="tabular-nums text-black/80">{money(subtotal)}</span>
         </div>
         {promo ? (
           <div className="flex justify-between gap-3">
             <span className="min-w-0 text-black/55">
-              優惠碼 <span className={CODE}>{promo.code}</span>
+              {t("Promo code", "優惠碼")} <span className={CODE}>{promo.code}</span>
             </span>
             <span className="shrink-0 tabular-nums text-emerald-700">
-              {promo.discount > 0 ? `− ${money(promo.discount)}` : "免運"}
+              {promo.discount > 0 ? `− ${money(promo.discount)}` : t("Free shipping", "免運")}
             </span>
           </div>
         ) : null}
         {shipping ? (
           <div className="flex justify-between">
-            <span className="text-black/55">運費（{shipping.name}）</span>
-            <span className="tabular-nums text-black/80">{shipping.fee === 0 ? "免運" : money(shipping.fee)}</span>
+            <span className="text-black/55">{t(`Shipping (${shipping.name})`, `運費（${shipping.name}）`)}</span>
+            <span className="tabular-nums text-black/80">{shipping.fee === 0 ? t("Free shipping", "免運") : money(shipping.fee)}</span>
           </div>
         ) : null}
         <div className="flex justify-between pt-1 text-[14.5px]">
-          <span className="text-black/55">合計</span>
+          <span className="text-black/55">{t("Total", "合計")}</span>
           <span className="font-semibold tabular-nums text-black/85">{money(total)}</span>
         </div>
       </div>
@@ -85,10 +87,11 @@ export function OrderSummary({
  * 登入連結帶著回結帳頁的 ?next=,登入完回來才填資料,不會填到一半被擋、回來又得重填。
  */
 export function SignInFirst({ signIn }: { signIn: ReactNode }) {
+  const t = useSay();
   return (
     <section aria-labelledby="shop-sign-in-first" className={CARD}>
       <p id="shop-sign-in-first" className="text-[14px] leading-relaxed text-black/75">
-        請先登入會員，登入後就能繼續結帳。
+        {t("Please sign in first. You can continue to check out after that.", "請先登入會員，登入後就能繼續結帳。")}
       </p>
       <div className="mt-4">{signIn}</div>
     </section>
@@ -107,10 +110,11 @@ export function ShippingChoices({
   onSelect: (id: string) => void;
   money: Money;
 }) {
+  const t = useSay();
   if (options.length === 0) return null;
   return (
     <fieldset>
-      <legend className={LABEL}>配送方式</legend>
+      <legend className={LABEL}>{t("Shipping method", "配送方式")}</legend>
       <div className="flex flex-col gap-2">
         {options.map((o) => {
           const active = selected === o.id;
@@ -131,11 +135,11 @@ export function ShippingChoices({
                 <span>{o.name}</span>
                 {o.applied.length > 0 ? (
                   <span className={`truncate text-[11.5px] ${active ? "text-white/60" : "text-black/60"}`}>
-                    {o.applied.join("、")}
+                    {o.applied.join(t(", ", "、"))}
                   </span>
                 ) : null}
               </span>
-              <span className="shrink-0 tabular-nums">{o.fee === 0 ? "免運" : money(o.fee)}</span>
+              <span className="shrink-0 tabular-nums">{o.fee === 0 ? t("Free shipping", "免運") : money(o.fee)}</span>
             </label>
           );
         })}
@@ -164,19 +168,20 @@ export function PromoField({
   onRemove: () => void;
   money: Money;
 }) {
+  const t = useSay();
   return (
     <div>
       <label htmlFor="shop-promo" className={LABEL}>
-        優惠碼（選填）
+        {t("Promo code (optional)", "優惠碼（選填）")}
       </label>
       {promo ? (
         <div className="flex min-h-11 items-center justify-between gap-3 rounded-[10px] bg-emerald-50 px-3.5 py-2 text-[13.5px] text-emerald-800 shadow-[inset_0_0_0_1px_rgba(4,120,87,0.25)]">
           <span className="min-w-0">
-            <span className={CODE}>{promo.code}</span> 已套用
-            {promo.discount > 0 ? ` — 折 ${money(promo.discount)}` : " — 免運"}
+            <span className={CODE}>{promo.code}</span> {t("applied", "已套用")}
+            {promo.discount > 0 ? t(` — ${money(promo.discount)} off`, ` — 折 ${money(promo.discount)}`) : t(" — free shipping", " — 免運")}
           </span>
           <button type="button" className="shrink-0 text-[12.5px] underline underline-offset-2" onClick={onRemove}>
-            移除
+            {t("Remove", "移除")}
           </button>
         </div>
       ) : (
@@ -195,7 +200,7 @@ export function PromoField({
             onClick={onApply}
             className="h-11 shrink-0 rounded-[10px] px-4 text-[13.5px] text-black/70 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.14)] hover:bg-black/[0.04] disabled:opacity-40"
           >
-            套用
+            {t("Apply", "套用")}
           </button>
         </div>
       )}
@@ -214,6 +219,7 @@ export function ExtraFields({
   values: Readonly<Record<string, string>>;
   onChange: (name: string, value: string) => void;
 }) {
+  const t = useSay();
   return (
     <>
       {fields.map((field, index) => {
@@ -230,7 +236,7 @@ export function ExtraFields({
         return (
           <div key={field.name}>
             <label htmlFor={id} className={LABEL}>
-              {field.required ? field.label : `${field.label}（選填）`}
+              {field.required ? field.label : t(`${field.label} (optional)`, `${field.label}（選填）`)}
             </label>
             {field.input === "textarea" ? (
               <textarea
@@ -260,6 +266,7 @@ export function PaymentMethods({
   method: "card" | "transfer";
   onSelect: (method: "card" | "transfer") => void;
 }) {
+  const t = useSay();
   const choice = (value: "card" | "transfer", label: string) => (
     <label
       className={`flex-1 cursor-pointer rounded-[10px] px-4 py-3 text-center text-[14px] ${CHOICE(method === value)}`}
@@ -277,10 +284,10 @@ export function PaymentMethods({
   );
   return (
     <fieldset>
-      <legend className={LABEL}>付款方式</legend>
+      <legend className={LABEL}>{t("Payment method", "付款方式")}</legend>
       <div className="flex gap-2">
-        {cardEnabled ? choice("card", "線上刷卡") : null}
-        {transferEnabled ? choice("transfer", "銀行轉帳") : null}
+        {cardEnabled ? choice("card", t("Card", "線上刷卡")) : null}
+        {transferEnabled ? choice("transfer", t("Bank transfer", "銀行轉帳")) : null}
       </div>
     </fieldset>
   );

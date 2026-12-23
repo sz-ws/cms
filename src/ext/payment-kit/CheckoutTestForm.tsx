@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useSiteCurrency } from "@/components/CurrencyProvider";
+import { useSay } from "@/components/SiteLocaleProvider";
+import type { Say } from "@/lib/i18n/localized";
 import { currencySymbol } from "@/lib/units";
 import type { CheckoutSession } from "../capabilities";
 
@@ -11,13 +13,13 @@ import type { CheckoutSession } from "../capabilities";
 //
 // 按鈕忙碌狀態為靜態文字(無 pulsing / 呼吸動效 —— 專案紅線)。
 
-const ERROR_HINT: Record<string, string> = {
-  not_configured: "商店金鑰未設定或格式不對，先到設定頁補齊。",
-  invalid_input: "輸入不合法：金額需為正整數，描述 1–50 字。",
-  invalid_amount: "金額不合法（1–99,999,999 的整數）。",
-  invalid_description: "描述長度需在 1–50 字之間。",
-  invalid_order_no: "訂單編號不符金流的規則，請回報這個問題。",
-};
+const errorHints = (t: Say): Record<string, string> => ({
+  not_configured: t("The merchant keys are missing or in the wrong format. Fill them in on the settings page first.", "商店金鑰未設定或格式不對，先到設定頁補齊。"),
+  invalid_input: t("Invalid input: the amount must be a positive whole number, and the description 1–50 characters.", "輸入不合法：金額需為正整數，描述 1–50 字。"),
+  invalid_amount: t("Invalid amount (a whole number from 1 to 99,999,999).", "金額不合法（1–99,999,999 的整數）。"),
+  invalid_description: t("The description must be 1–50 characters.", "描述長度需在 1–50 字之間。"),
+  invalid_order_no: t("The order number does not fit the payment provider’s rules. Please report this problem.", "訂單編號不符金流的規則，請回報這個問題。"),
+});
 
 /** 以 session 的 fields 建立 hidden form 並送出(離開本頁,前往 gateway 付款頁)。 */
 function submitToGateway(
@@ -46,9 +48,10 @@ export function CheckoutTestForm({
   endpoint: string;
   disabled: boolean;
 }) {
+  const t = useSay();
   const symbol = currencySymbol(useSiteCurrency());
   const [amount, setAmount] = useState("100");
-  const [description, setDescription] = useState("測試訂單");
+  const [description, setDescription] = useState(t("Test order", "測試訂單"));
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,12 +82,12 @@ export function CheckoutTestForm({
       }
       if (session.ok) {
         // kind:"manual"(1.28.0)不該出現在 gateway 測試表單;守住 union 完整性。
-        setError("這個付款方式是人工收款，沒有測試付款流程。");
+        setError(t("This payment method is handled by hand and has no test payment.", "這個付款方式是人工收款，沒有測試付款流程。"));
         return;
       }
-      setError(ERROR_HINT[session.error] ?? `建立失敗：${session.error}`);
+      setError(errorHints(t)[session.error] ?? t(`Could not create it: ${session.error}`, `建立失敗：${session.error}`));
     } catch {
-      setError("網路錯誤，請重試。");
+      setError(t("Network error. Please try again.", "網路錯誤，請重試。"));
     } finally {
       setBusy(false);
     }
@@ -97,7 +100,7 @@ export function CheckoutTestForm({
     <form onSubmit={submit} className="flex flex-col gap-3">
       <div className="grid gap-3 sm:grid-cols-[8rem_1fr_1fr]">
         <label className="flex flex-col gap-1.5">
-          <span className="text-[12px] text-black/45">金額（{symbol}）</span>
+          <span className="text-[12px] text-black/45">{t(`Amount (${symbol})`, `金額（${symbol}）`)}</span>
           <input
             type="number"
             min={1}
@@ -111,7 +114,7 @@ export function CheckoutTestForm({
           />
         </label>
         <label className="flex flex-col gap-1.5">
-          <span className="text-[12px] text-black/45">商品描述</span>
+          <span className="text-[12px] text-black/45">{t("Item description", "商品描述")}</span>
           <input
             type="text"
             maxLength={50}
@@ -123,7 +126,7 @@ export function CheckoutTestForm({
           />
         </label>
         <label className="flex flex-col gap-1.5">
-          <span className="text-[12px] text-black/45">Email（選填）</span>
+          <span className="text-[12px] text-black/45">{t("Email (optional)", "Email（選填）")}</span>
           <input
             type="email"
             value={email}
@@ -140,11 +143,11 @@ export function CheckoutTestForm({
           disabled={disabled || busy}
           className="rounded-[8px] bg-black/85 px-4 py-2 text-[13px] font-medium text-white transition-[transform,opacity] active:scale-[0.96] disabled:opacity-40"
         >
-          {busy ? "前往付款頁…" : "建立測試付款"}
+          {busy ? t("Going to the payment page…", "前往付款頁…") : t("Create a test payment", "建立測試付款")}
         </button>
         {disabled && (
           <span className="text-[12.5px] text-black/45">
-            先完成商店金鑰設定。
+            {t("Set up the merchant keys first.", "先完成商店金鑰設定。")}
           </span>
         )}
       </div>

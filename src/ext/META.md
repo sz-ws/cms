@@ -17,7 +17,7 @@
     `ExtRuntime.slots` resolves it. Order follows `Extension.layer`: plain plugins, then "agency", then
     "site"; a layer is on when compiled in, without being enabled. `account-entries.ts` is the slot for the entries of a signed-in person's account area (plus how to read them: `accountEntriesFor()` on the server, or `GET /api/account/entries?locale=` from the browser for a stored page, 2.x), `after-sign-in.ts` is the slot through which a plugin asks a member for one more step right after sign-in (read by `/api/auth/continue`; staff are never detoured), `admin-attention.ts` is the slot through which a plugin says which admin pages have something waiting (the dot in the sidebar; see its own entry below), `site-path.ts` checks a supplied address; `core-slots.ts` holds core's own slots
     (admin sidebar sections and items, admin status sets, one slot per admin content list and edit
-    page, and the public-page slots `PublicMetadata`, `PublicViewport`, `PublicFrame`, `PublicNotFound`); UI slots are placed with `components/Slot.tsx` (server) and `components/SlotRegion.tsx`
+    page, one slot per public detail page for what goes around its fields (`publicDetailFieldSlot`, generic page only), and the public-page slots `PublicMetadata`, `PublicViewport`, `PublicFrame`, `PublicNotFound`); UI slots are placed with `components/Slot.tsx` (server) and `components/SlotRegion.tsx`
     (client). `services.slots` is the same registry for jobs and API handlers; `slots.explain(slot)` says
     who filled what. Slots are for changing a lower layer; services (payment, stock, checkout fields)
     stay capabilities. `CMS_LAYER_FILLS=off` (Worker variable) skips the fills of both layers.

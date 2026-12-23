@@ -4,6 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 // 對帳佇列的分頁(等待匯款在 SQL 就只挑匯款訂單),與訂單頁上「付款需要處理」那一區。真 D1。
 
+// 這個站是中文的(下面比對的是中文字)。
+vi.mock("@/lib/i18n/server", async (importOriginal) => ({ ...(await importOriginal<object>()), getLocale: async () => "zh-Hant" }));
 vi.mock("@/lib/cf", () => ({ getEnv: () => env, getDB: () => (env as { DB: unknown }).DB }));
 vi.mock("@/lib/settings", () => ({
   getSetting: async (key: string, fallback?: unknown) => (key === "ext.shop.transferProvider" ? "banktransfer" : fallback),

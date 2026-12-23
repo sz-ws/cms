@@ -56,7 +56,7 @@ rebuild + deploy 後在 `/admin/extensions` 啟用,到設定頁填銀行帳戶�
 ## 動線
 
 ```
-訪客:catalog 商品頁(AddToCartButton)→ /shop/cart → /shop/checkout
+訪客:catalog 商品頁(價格底下的數量與「加入購物車」,見「商品頁的加入購物車」)→ /shop/cart → /shop/checkout
   刷卡:form-post/redirect 跳轉 gateway → 回呼 → 訂單 paid
   匯款:出示帳號(kind:"manual")→ 客人回報匯款 → 訂單 awaiting_verify
 店家:/admin/ext/shop(訂單)· /admin/ext/shop/verify(對帳佇列)
@@ -386,12 +386,33 @@ core 看這一欄決定一筆訂單歸誰:
 - 0.11.0 起結帳頁的標題(h1)由 `CheckoutView` 畫(`PageHeader.tsx`):填表時「結帳」+「回購物車」,成立訂單
   之後「訂單已成立」。自己的殼不要再放一個標題。
 
-## 商品頁掛加入購物車鈕
+## 商品頁的加入購物車(0.17.0,core 2.4.0)
 
-`AddToCartButton` 是 client 元件,給站台自己的商品頁使用
-(照 `extensions/gallery-enhance/` 的 override 模式,對
-`public:catalog.product:detail` 註冊自訂 detail,內嵌
-`<AddToCartButton productId={entry.id} name={…} unitPrice={…} />`)。
+商店和商品目錄都啟用就能賣:預設的商品頁(`/products/<slug>`)在價格底下有數量(1–99)、「加入購物車」,
+按下去之後多一個「查看購物車」。
+
+- **誰有**:和結帳同一個規則(commerce-kit `cartProduct`:已發布、有名字、價格是不小於 0 的整數)。沒有價格的
+  商品、草稿預覽都不畫。用的是那一頁已經讀好的商品,不多查資料庫;那一頁存起來給每個訪客,所以不顯示購物車裡
+  已經有什麼。
+- **怎麼掛上的**:`index.ts` 填核心的插槽 `publicDetailFieldSlot("catalog.product")`,畫面是 `product-buy.tsx`
+  與 `ProductBuyBox.tsx`。
+- **不會有兩個**:站台有自己的商品頁(`overrideRegistry` 對 `public:catalog.product:detail` 登記,或自己的
+  publicRoutes)時核心不放這個插槽,就算裡面畫的是 `<DetailView {...props} />`。自己的頁面放
+  `<AddToCartButton productId={entry.id} name={…} unitPrice={…} />`(選填 `qty`、`onAdded`),或整塊用
+  `ProductBuyBox`。
+- **用預設的商品頁、又從別的地方加了自己的按鈕**(例如全站的 widget):這個核心看不出來,拿掉商店的:
+  `fill(ShopProductBuy, { replace: () => null })`。
+- **售完**:商店不管庫存。管庫存的插件用同一個插槽 `ShopProductBuy`(`slots.ts`)換成自己的說法。
+
+## 語言(0.17.0)
+
+後台頁、購物車、結帳、匯款回報與退貨照網站語言(`core.locale`):繁體中文或英文。伺服器端用
+`say(await getLocale())`,client 元件用 `useSay()`,兩種語言寫在一起:`t("Subtotal", "小計")`。
+匯出的中文常數(`PROMO_REASON`、`RETURN_ASKED`、`CUSTOMER_RETURN_LABELS`…)照舊,要跟著語言走的用同一個檔裡
+收 `t` 的函式。店家自己打的字(運送方式、結帳說明、銀行名稱)不翻譯;縣市名是資料,也不翻譯。
+
+**從 0.16 升級**:還沒選過語言的站是英文(核心的預設),購物車與結帳頁會從中文變成英文。要中文就到
+「設定 → 一般」把語言選成繁體中文。
 
 ## 刻意不做
 
@@ -414,6 +435,10 @@ core 看這一欄決定一筆訂單歸誰:
 
 ## 版本
 
+- **0.17.0**(core 2.4.0):
+  - 預設的商品頁有數量、「加入購物車」與「查看購物車」(見上面「商品頁的加入購物車」);新的插槽 `ShopProductBuy`。
+  - 前台與後台的文字有英文,照網站語言(見上面「語言」);中文沒有改。
+  - 沒有 migration,沒有新的設定。
 - **0.15.0**:
   - 訂單頁點一列看明細(收件地址、電話、地區、配送方式…),勾選已付款的訂單印出貨單與揀貨清單
     (見上面「訂單明細與出貨單」)。

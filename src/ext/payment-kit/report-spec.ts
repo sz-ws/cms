@@ -1,3 +1,6 @@
+import type { Locale } from "@/lib/i18n";
+import { say, type Say } from "@/lib/i18n/localized";
+
 // payment-kit 1.63.0:人工收款的「回報匯款要填什麼」。純函式、沒有 server 相依 —— 結帳頁(client)、
 // 回報 API 與接管訂單的插件用同一份規則檢查,錯誤訊息也是同一句。
 //
@@ -54,6 +57,15 @@ export function normalizeReportSpec(raw: unknown): TransferReportSpec {
   };
 }
 
+/**
+ * 顯示用:店家沒改過的參考碼名稱(內建的「帳號末五碼」)在英文網站寫成「Last 5 digits」。店家自己寫的名稱不動。
+ * 只在顯示與檢查時用;存起來的設定不變。
+ */
+export function localizedReportSpec(spec: TransferReportSpec, locale: Locale): TransferReportSpec {
+  if (locale === "zh-Hant" || spec.reference.label !== DEFAULT_TRANSFER_REPORT_SPEC.reference.label) return spec;
+  return { ...spec, reference: { ...spec.reference, label: "Last 5 digits" } };
+}
+
 /** 這個 spec 有哪幾格、哪幾格必填(null = 不出現)。 */
 export function reportFields(spec: TransferReportSpec): {
   reference: { required: boolean } | null;
@@ -67,11 +79,12 @@ export function reportFields(spec: TransferReportSpec): {
 }
 
 /** 對帳時要看的東西(店家的說明文字用):「帳號末五碼」、「匯款人姓名」、「帳號末五碼或匯款人姓名」。 */
-export function reportSubject(spec: TransferReportSpec): string {
+export function reportSubject(spec: TransferReportSpec, locale: Locale = "zh-Hant"): string {
+  const t = say(locale);
   const { label } = spec.reference;
   if (spec.ask === "reference") return label;
-  if (spec.ask === "payerName") return "匯款人姓名";
-  return `${label}${spec.ask === "either" ? "或" : "與"}匯款人姓名`;
+  if (spec.ask === "payerName") return t("Payer name", "匯款人姓名");
+  return spec.ask === "either" ? t(`${label} or payer name`, `${label}或匯款人姓名`) : t(`${label} and payer name`, `${label}與匯款人姓名`);
 }
 
 export interface TransferReportValue {
@@ -87,11 +100,11 @@ export type TransferReportCheck = { ok: true; value: TransferReportValue } | { o
  */
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
-function referenceProblem(spec: TransferReportSpec, reference: string): string | null {
+function referenceProblem(spec: TransferReportSpec, reference: string, t: Say): string | null {
   const { label, digits } = spec.reference;
-  if (CONTROL_RE.test(reference)) return `${label}有無法使用的字元。`;
-  if (digits > 0) return new RegExp(`^\\d{${digits}}$`).test(reference) ? null : `${label}要填 ${digits} 位數字。`;
-  return reference.length <= REPORT_LIMITS.freeText ? null : `${label}最多 ${REPORT_LIMITS.freeText} 字。`;
+  if (CONTROL_RE.test(reference)) return t(`${label} has characters that cannot be used.`, `${label}有無法使用的字元。`);
+  if (digits > 0) return new RegExp(`^\\d{${digits}}$`).test(reference) ? null : t(`${label} must be ${digits} digits.`, `${label}要填 ${digits} 位數字。`);
+  return reference.length <= REPORT_LIMITS.freeText ? null : t(`${label} can have at most ${REPORT_LIMITS.freeText} characters.`, `${label}最多 ${REPORT_LIMITS.freeText} 字。`);
 }
 
 /**
@@ -101,19 +114,21 @@ function referenceProblem(spec: TransferReportSpec, reference: string): string |
 export function checkTransferReport(
   spec: TransferReportSpec,
   raw: { reference?: string | null; payerName?: string | null },
+  locale: Locale = "zh-Hant",
 ): TransferReportCheck {
+  const t = say(locale);
   const fields = reportFields(spec);
   const reference = fields.reference ? (raw.reference ?? "").trim() : "";
   const payerName = fields.payerName ? (raw.payerName ?? "").trim() : "";
   const { label } = spec.reference;
-  const problem = reference ? referenceProblem(spec, reference) : null;
+  const problem = reference ? referenceProblem(spec, reference, t) : null;
   if (problem) return { ok: false, error: problem };
-  if (CONTROL_RE.test(payerName)) return { ok: false, error: "匯款人姓名有無法使用的字元。" };
+  if (CONTROL_RE.test(payerName)) return { ok: false, error: t("The payer name has characters that cannot be used.", "匯款人姓名有無法使用的字元。") };
   if (payerName.length > REPORT_LIMITS.payerName) {
-    return { ok: false, error: `匯款人姓名最多 ${REPORT_LIMITS.payerName} 字。` };
+    return { ok: false, error: t(`The payer name can have at most ${REPORT_LIMITS.payerName} characters.`, `匯款人姓名最多 ${REPORT_LIMITS.payerName} 字。`) };
   }
-  if (fields.reference?.required && !reference) return { ok: false, error: `請填${label}。` };
-  if (fields.payerName?.required && !payerName) return { ok: false, error: "請填匯款人姓名。" };
-  if (!reference && !payerName) return { ok: false, error: `請填${label}或匯款人姓名。` };
+  if (fields.reference?.required && !reference) return { ok: false, error: t(`Please fill in ${label}.`, `請填${label}。`) };
+  if (fields.payerName?.required && !payerName) return { ok: false, error: t("Please fill in the payer name.", "請填匯款人姓名。") };
+  if (!reference && !payerName) return { ok: false, error: t(`Please fill in ${label} or the payer name.`, `請填${label}或匯款人姓名。`) };
   return { ok: true, value: { ...(reference ? { reference } : {}), ...(payerName ? { payerName } : {}) } };
 }

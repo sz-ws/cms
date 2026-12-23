@@ -1,5 +1,8 @@
 import Link from "next/link";
 import { canEditCurrentPage } from "@/lib/access-guards";
+import type { Locale } from "@/lib/i18n";
+import { getLocale } from "@/lib/i18n/server";
+import { say } from "@/lib/i18n/localized";
 import {
   TransferVerifyQueue,
   loadOrderCount,
@@ -30,20 +33,22 @@ export function currentPage(raw: string | undefined, total: number, size = PAGE_
 }
 
 /** 一頁裝得下就不畫。訂單頁也用這一個。 */
-export function QueuePager({ label, total, page, pages, href }: {
+export function QueuePager({ label, total, page, pages, href, locale = "zh-Hant" }: {
   label: string;
   total: number;
   page: number;
   pages: number;
   href: (page: number) => string;
+  locale?: Locale;
 }) {
   if (pages <= 1) return null;
+  const t = say(locale);
   const link = "underline underline-offset-4";
   return (
     <nav aria-label={label} className="mt-3 flex flex-wrap items-center gap-3 text-[12.5px] text-black/55">
-      <span className="tabular-nums">共 {total} 筆，第 {page}／{pages} 頁</span>
-      {page > 1 ? <Link href={href(page - 1)} className={link}>上一頁</Link> : null}
-      {page < pages ? <Link href={href(page + 1)} className={link}>下一頁</Link> : null}
+      <span className="tabular-nums">{t(`${total} in total, page ${page} of ${pages}`, `共 ${total} 筆，第 ${page}／${pages} 頁`)}</span>
+      {page > 1 ? <Link href={href(page - 1)} className={link}>{t("Previous", "上一頁")}</Link> : null}
+      {page < pages ? <Link href={href(page + 1)} className={link}>{t("Next", "下一頁")}</Link> : null}
     </nav>
   );
 }
@@ -64,6 +69,8 @@ export async function ShopVerifyPage({ searchParams = {} }: { searchParams?: Rec
     loadOrders(ORDERS_TABLE, { ...reportedFilter, limit: PAGE_SIZE, offset: (reported.page - 1) * PAGE_SIZE }),
     loadOrders(ORDERS_TABLE, { ...waitingFilter, limit: PAGE_SIZE, offset: (waiting.page - 1) * PAGE_SIZE }),
   ]);
+  const locale = await getLocale();
+  const t = say(locale);
   const actionsEndpoint = canEdit ? "/api/ext/shop" : undefined;
   const pageHref = (reportedPage: number, waitingPage: number) =>
     `/admin/ext/shop/verify?${new URLSearchParams({ reported: String(reportedPage), waiting: String(waitingPage) })}`;
@@ -72,40 +79,44 @@ export async function ShopVerifyPage({ searchParams = {} }: { searchParams?: Rec
     <div className="flex max-w-3xl flex-col gap-5">
       <header>
         <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-black/85">
-          對帳佇列
+          {t("Transfers to verify", "對帳佇列")}
         </h1>
         <p className="mt-1 text-[13.5px] leading-relaxed text-black/55">
-          客人回報匯款後在這裡對帳：以{reportSubject(spec)}比對銀行入帳紀錄，核可即入帳（訂單標記已付款），對不到就退回（訂單回到待付款，客人可重新回報）。收款帳戶設定在
+          {t(
+            `Check the transfers customers report here: look up the ${reportSubject(spec, locale)} in your bank account. Approving marks the order as paid. If you cannot find the transfer, send it back: the order returns to awaiting payment and the customer can report again. The account is set under `,
+            `客人回報匯款後在這裡對帳：以${reportSubject(spec)}比對銀行入帳紀錄，核可即入帳（訂單標記已付款），對不到就退回（訂單回到待付款，客人可重新回報）。收款帳戶設定在`,
+          )}
           <Link href="/admin/ext/banktransfer" className="underline underline-offset-4">
-            銀行轉帳
+            {t("Bank transfer", "銀行轉帳")}
           </Link>
-          。
+          {t(".", "。")}
         </p>
       </header>
 
       <section>
         <h2 className="mb-3 text-[15px] font-semibold tracking-[-0.01em] text-black/85">
-          待對帳（已回報）
+          {t("To verify (reported)", "待對帳（已回報）")}
         </h2>
-        <TransferVerifyQueue orders={orders} actionsEndpoint={actionsEndpoint} referenceLabel={spec.reference.label} />
-        <QueuePager label="待對帳分頁" total={reportedTotal} {...reported} href={(page) => pageHref(page, waiting.page)} />
+        <TransferVerifyQueue locale={locale} orders={orders} actionsEndpoint={actionsEndpoint} referenceLabel={spec.reference.label} />
+        <QueuePager locale={locale} label={t("Pages of transfers to verify", "待對帳分頁")} total={reportedTotal} {...reported} href={(page) => pageHref(page, waiting.page)} />
       </section>
 
       <section>
         <h2 className="mb-1 text-[15px] font-semibold tracking-[-0.01em] text-black/85">
-          等待匯款（未回報）
+          {t("Waiting for the transfer (not reported)", "等待匯款（未回報）")}
         </h2>
         <p className="mb-3 text-[12.5px] leading-relaxed text-black/50">
-          客人還沒回報的匯款訂單。銀行對到入帳可直接標記已收款，不必等回報。
+          {t("Transfer orders the customer has not reported yet. If the money is in your bank account, mark it as received without waiting for a report.", "客人還沒回報的匯款訂單。銀行對到入帳可直接標記已收款，不必等回報。")}
         </p>
         <TransferVerifyQueue
+          locale={locale}
           orders={waitingTransfer}
           actionsEndpoint={actionsEndpoint}
           directPaid
-          emptyText="目前沒有等待匯款的訂單。"
+          emptyText={t("No orders are waiting for a transfer.", "目前沒有等待匯款的訂單。")}
           referenceLabel={spec.reference.label}
         />
-        <QueuePager label="等待匯款分頁" total={waitingTotal} {...waiting} href={(page) => pageHref(reported.page, page)} />
+        <QueuePager locale={locale} label={t("Pages of orders waiting for a transfer", "等待匯款分頁")} total={waitingTotal} {...waiting} href={(page) => pageHref(reported.page, page)} />
       </section>
     </div>
   );

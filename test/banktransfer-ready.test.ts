@@ -4,6 +4,8 @@ import { env } from "cloudflare:test";
 // 銀行轉帳 0.3.0(core 2.1.0 PaymentProvider.checkReady):收款帳戶(銀行名稱、帳號、戶名)沒填好時,
 // 在訂單成立之前就回答 not_configured。和 createCheckout 的付款指示讀同一份帳戶,兩邊的答案不會不一樣。
 
+// 這個站是中文的(下面比對的是中文字)。
+vi.mock("@/lib/i18n/server", async (importOriginal) => ({ ...(await importOriginal<object>()), getLocale: async () => "zh-Hant" }));
 vi.mock("@/lib/cf", () => ({
   getEnv: () => env,
   getDB: () => (env as { DB: unknown }).DB,

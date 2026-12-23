@@ -17,6 +17,8 @@ import {
   type PaymentEvent,
 } from "./orders";
 import { promoTakeAgain } from "./promo-use";
+import type { Say } from "@/lib/i18n/localized";
+import { siteSay } from "./site-say";
 import { batchSql } from "./sql-batch";
 import type { CommerceOrder } from "./types";
 import { kitTableWritten } from "./visitor-facing";
@@ -83,7 +85,11 @@ async function reconcile(deps: CommerceDb, table: string, event: PaymentEvent, n
     });
   }
   if (!tradeNo || !event.firstTradeNo || tradeNo === event.firstTradeNo) return;
-  const second = { orderNo, providerId, tradeNo, duplicate: true, note: `收到第二筆付款（${paymentLabel(event)}）` };
+  const t = await siteSay();
+  const paid = paymentLabel(event, t);
+  const second = {
+    orderNo, providerId, tradeNo, duplicate: true, note: t(`Second payment received (${paid})`, `收到第二筆付款（${paid}）`),
+  };
   // 取消的訂單維持 cancelled 那一種(店家要能重新成立它);其他的是重複付款。
   const cancelled = await recordPaymentIssue(deps, table, {
     ...second, kind: "cancelled", when: sql`status = 'cancelled' AND managed_by IS NULL`,
@@ -119,7 +125,9 @@ export async function sweepPayments(
       const provider = services.providers.getById<PaymentProvider>("payment", providerId);
       if ((await provider?.getStatus?.(orderNo))?.status !== "paid") continue;
       found++;
-      await reconcile(services, table, { orderNo, providerId, tradeNo: null, firstTradeNo: null }, `系統補記：已收到付款（${providerId}）`);
+      const t = await siteSay();
+      const note = t(`Recorded by the system: payment received (${providerId})`, `系統補記：已收到付款（${providerId}）`);
+      await reconcile(services, table, { orderNo, providerId, tradeNo: null, firstTradeNo: null }, note);
     } catch (error) {
       // 一張出錯不擋其他張;下一輪再對。
       console.error(`[commerce-kit] payment sweep: order ${orderNo}`, error);
@@ -136,11 +144,11 @@ export type PaymentIssueAction =
   /** 重複付款、或別的插件的訂單:店家處理好了,只收起提示。 */
   | "handled";
 
-const ACTION_LABEL: Record<PaymentIssueAction, string> = {
-  reopen: "重新成立訂單（取消後收到付款）",
-  refunded: "已人工退款（取消後收到付款）",
-  handled: "付款問題已處理",
-};
+const actionLabels = (t: Say): Record<PaymentIssueAction, string> => ({
+  reopen: t("Order reopened (paid after cancelling)", "重新成立訂單（取消後收到付款）"),
+  refunded: t("Refunded by hand (paid after cancelling)", "已人工退款（取消後收到付款）"),
+  handled: t("Payment problem handled", "付款問題已處理"),
+});
 
 /**
  * 店家處理一件對不上的事。回 false = 已經不是那個狀態(別人先處理了,或這個動作不適用)。
@@ -158,7 +166,7 @@ export async function resolvePaymentIssue(
   if (!(await recordsIssues(deps, table))) return false;
   const now = Date.now();
   const orders = sql.raw(table);
-  const stamp = `${ACTION_LABEL[action]} by ${opts.by}${opts.note ? ` — ${opts.note}` : ""}`;
+  const stamp = `${actionLabels(await siteSay())[action]} by ${opts.by}${opts.note ? ` — ${opts.note}` : ""}`;
   const entry = JSON.stringify({ kind: "resolved", action, by: opts.by, at: now });
   const closeLog = sql`payment_issue_log = json_insert(COALESCE(payment_issue_log, '[]'), '$[#]', json(${entry}))`;
 

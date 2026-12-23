@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { useSiteCurrency } from "@/components/CurrencyProvider";
+import { useSay } from "@/components/SiteLocaleProvider";
+import type { Say } from "@/lib/i18n/localized";
 import type { CheckoutSession } from "@/ext/capabilities";
 import { DEFAULT_TRANSFER_REPORT_SPEC, type TransferReportSpec } from "@/ext/payment-kit/report-spec";
 import { formatMoney } from "@/ext/commerce-kit/money";
@@ -114,7 +116,7 @@ const DEFAULT_SIGN_IN_HREF = "/login?next=%2Fshop%2Fcheckout";
 const CART_HREF = "/shop/cart";
 /** 2.0:問「這位訪客是誰」(checkout-visitor.ts)。 */
 const VISITOR_URL = "/api/ext/shop/checkout-visitor";
-const NETWORK_ERROR = "網路錯誤，請重試。";
+const networkError = (t: Say) => t("Network error. Please try again.", "網路錯誤，請重試。");
 const INLINE_LINK = "ml-1 underline underline-offset-4";
 
 type CheckoutReply =
@@ -137,8 +139,8 @@ async function quotePromoCode(code: string, subtotal: number): Promise<PromoQuot
 }
 
 /** 試算的回覆 → 表單上要畫的:套用的優惠碼,或不能用的原因。 */
-function quoteResult(data: PromoQuote): { promo: AppliedPromo | null; error: string | null } {
-  if (!data.ok) return { promo: null, error: explainPromoError(data.error, data.reason) };
+function quoteResult(data: PromoQuote, t: Say): { promo: AppliedPromo | null; error: string | null } {
+  if (!data.ok) return { promo: null, error: explainPromoError(data.error, data.reason, t) };
   return { promo: { code: data.code, label: data.label, discount: data.discount, freeShipping: data.freeShipping }, error: null };
 }
 
@@ -244,6 +246,7 @@ export function CheckoutView({
   });
   const items = useSyncExternalStore(subscribeCart, getCartSnapshot, getCartServerSnapshot);
   const currency = useSiteCurrency();
+  const t = useSay();
   const money = (amount: number) => formatMoney(amount, currency);
   // 一開始的值:頁面給的 contact 優先,傳進來的回答補空著的欄位;Email 被頁面鎖住時只用頁面的。
   const [start] = useState<ContactFields>(() => {
@@ -366,11 +369,11 @@ export function CheckoutView({
     promoTouched.current = true;
     setPromoError(null);
     try {
-      const shown = quoteResult(await quotePromoCode(code, subtotal));
+      const shown = quoteResult(await quotePromoCode(code, subtotal), t);
       setPromo(shown.promo);
       setPromoError(shown.error);
     } catch {
-      setPromoError(NETWORK_ERROR);
+      setPromoError(networkError(t));
     }
   }
 
@@ -388,13 +391,13 @@ export function CheckoutView({
       .then((data) => {
         if (linkedPromoOutcome(data) === "forget") forgetPromoLink(code);
         if (linkedPromoDisplay(data, promoTouched.current) === "leave") return;
-        const shown = quoteResult(data);
+        const shown = quoteResult(data, t);
         setPromoInput(code);
         setPromo(shown.promo);
         setPromoError(shown.error);
       })
       .catch(() => undefined);
-  }, [promoEnabled, subtotal]);
+  }, [promoEnabled, subtotal, t]);
 
   /** 伺服器拒絕一個結帳欄位:忘掉瀏覽器記下的那個值;hidden 的沒有地方讓客人改,一併清掉、請他再送一次。 */
   function rejectField(field: string, message: string | undefined) {
@@ -402,12 +405,12 @@ export function CheckoutView({
     if (fields.find((f) => f.name === field)?.input === "hidden") {
       setFieldValues((prev) => Object.fromEntries(Object.entries(prev).filter(([name]) => name !== field)));
     }
-    setError({ text: message || explainCheckoutError("field_invalid"), signIn: false });
+    setError({ text: message || explainCheckoutError("field_invalid", t), signIn: false });
   }
 
   /** 伺服器的錯誤代碼 → 表單底下那一句(要登入的,旁邊放「登入」)。 */
   function failWith(code: string) {
-    setError({ text: explainCheckoutError(code), signIn: needsSignIn(code) });
+    setError({ text: explainCheckoutError(code, t), signIn: needsSignIn(code) });
   }
 
   function showSession(orderNo: string, session: CheckoutSession, expiresAt: number | null) {
@@ -466,7 +469,7 @@ export function CheckoutView({
           request.current = null;
           left.current = false;
           forgetLeftCheckout();
-          setError({ text: `${data.orderNo ? `訂單編號 ${data.orderNo}：` : ""}${explainCheckoutError(data.error)}`, signIn: false });
+          setError({ text: `${data.orderNo ? t(`Order ${data.orderNo}: `, `訂單編號 ${data.orderNo}：`) : ""}${explainCheckoutError(data.error, t)}`, signIn: false });
           return;
         }
         const changed = changedTotal(data);
@@ -474,11 +477,11 @@ export function CheckoutView({
           repriceCart(changed.lines);
           if (promo) setPromo({ ...promo, discount: changed.amounts.discount });
           setQuoted({ fingerprint: next.fingerprint, amounts: changed.amounts });
-          setError({ text: `價格或運費剛剛有變動，合計現在是 ${money(changed.amounts.total)}。沒有成立訂單，也沒有收款；確認後請再送出一次。`, signIn: false });
+          setError({ text: t(`A price or the shipping fee has just changed. The total is now ${money(changed.amounts.total)}. No order was placed and you were not charged. Please check it and submit again.`, `價格或運費剛剛有變動，合計現在是 ${money(changed.amounts.total)}。沒有成立訂單，也沒有收款；確認後請再送出一次。`), signIn: false });
           return;
         }
         if (data.error === "unknown_product" || data.error === "unpriced_product") {
-          setError({ text: explainProductError(data.error, data.productId, items), signIn: false });
+          setError({ text: explainProductError(data.error, data.productId, items, t), signIn: false });
           return;
         }
         if (data.error === "field_invalid" && data.field) rejectField(data.field, data.message);
@@ -496,7 +499,7 @@ export function CheckoutView({
       }
       showSession(data.orderNo, data.session, paymentDeadline(data.expiresAt));
     } catch {
-      setError({ text: NETWORK_ERROR, signIn: false });
+      setError({ text: networkError(t), signIn: false });
     } finally {
       setBusy(false);
     }
@@ -510,11 +513,11 @@ export function CheckoutView({
   const signIn = (className: string) =>
     onSignIn ? (
       <button type="button" onClick={onSignIn} className={className}>
-        登入
+        {t("Sign in", "登入")}
       </button>
     ) : (
       <Link href={signInHref} className={className}>
-        登入
+        {t("Sign in", "登入")}
       </Link>
     );
 
@@ -537,18 +540,18 @@ export function CheckoutView({
   if (items.length === 0) {
     return (
       <>
-        <PageHeader title="結帳" />
+        <PageHeader title={t("Checkout", "結帳")} />
         <p className="text-[14px] text-black/60">
-          購物車是空的。
+          {t("Your cart is empty.", "購物車是空的。")}
           <Link href={shopHref} className={INLINE_LINK}>
-            繼續購物
+            {t("Continue shopping", "繼續購物")}
           </Link>
         </p>
       </>
     );
   }
 
-  const header = <PageHeader title="結帳" backHref={CART_HREF} backLabel="回購物車" />;
+  const header = <PageHeader title={t("Checkout", "結帳")} backHref={CART_HREF} backLabel={t("Back to cart", "回購物車")} />;
   const noticeLine = options.notice ? (
     <p className="whitespace-pre-line text-[13.5px] leading-relaxed text-black/70">{options.notice}</p>
   ) : null;
@@ -582,16 +585,16 @@ export function CheckoutView({
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5">
         {noticeLine}
         {asGuest ? (
-          <p className="text-[13.5px] text-black/60">已經是會員？{signIn(INLINE_LINK)}</p>
+          <p className="text-[13.5px] text-black/60">{t("Already a member?", "已經是會員？")}{signIn(INLINE_LINK)}</p>
         ) : options.managedOrders ? (
           // 走到這裡的受管訂單都已登入。一行兩段,中間用 · 隔開:句尾不加句號(「。 ·」兩個標點撞在一起)。
           <p className="text-[13.5px] text-black/60">
-            已登入會員
+            {t("Signed in", "已登入會員")}
             {options.ordersHref ? (
               <>
                 {" · "}
                 <Link href={options.ordersHref} className="underline underline-offset-4">
-                  我的訂單
+                  {t("My orders", "我的訂單")}
                 </Link>
               </>
             ) : null}
@@ -602,7 +605,7 @@ export function CheckoutView({
 
         <div>
           <label htmlFor="shop-name" className={LABEL}>
-            姓名
+            {t("Name", "姓名")}
           </label>
           <input id="shop-name" className={FIELD} required maxLength={100} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
         </div>
@@ -624,13 +627,13 @@ export function CheckoutView({
           />
           {emailLocked && onChangeEmail ? (
             <button id="shop-email-change" type="button" className="mt-1.5 text-[12.5px] text-black/60 underline underline-offset-4" onClick={onChangeEmail}>
-              改用其他 Email
+              {t("Use another email", "改用其他 Email")}
             </button>
           ) : null}
         </div>
         <div>
           <label htmlFor="shop-phone" className={LABEL}>
-            {options.requireContact ? "電話" : "電話（選填）"}
+            {options.requireContact ? t("Phone", "電話") : t("Phone (optional)", "電話（選填）")}
           </label>
           <input id="shop-phone" required={options.requireContact} type="tel" className={FIELD} maxLength={30} autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
         </div>
@@ -638,10 +641,10 @@ export function CheckoutView({
           <div>
             <label htmlFor="shop-region" className={LABEL}>
               {/* 接手訂單的插件要不要地區由它決定,不替它說選填。 */}
-              {needsRegion || options.managedOrders ? "收件地區" : "收件地區（選填）"}
+              {needsRegion || options.managedOrders ? t("Delivery region", "收件地區") : t("Delivery region (optional)", "收件地區（選填）")}
             </label>
             <select id="shop-region" required={needsRegion} className={FIELD} autoComplete="address-level1" value={region} onChange={(e) => setRegion(e.target.value)}>
-              <option value="">請選擇</option>
+              <option value="">{t("Choose one", "請選擇")}</option>
               {shippingRegions(shippingConfig).map((r) => (
                 <option key={r} value={r}>
                   {r}
@@ -652,7 +655,7 @@ export function CheckoutView({
         ) : null}
         <div>
           <label htmlFor="shop-address" className={LABEL}>
-            {options.requireContact ? "收件地址" : "收件地址（選填）"}
+            {options.requireContact ? t("Delivery address", "收件地址") : t("Delivery address (optional)", "收件地址（選填）")}
           </label>
           <input id="shop-address" required={options.requireContact} className={FIELD} maxLength={200} autoComplete="street-address" value={address} onChange={(e) => setAddress(e.target.value)} />
         </div>
@@ -698,10 +701,10 @@ export function CheckoutView({
         ) : null}
 
         <button type="submit" disabled={busy || noMethods} className={PRIMARY_BTN}>
-          {busy ? "處理中…" : method === "card" ? "前往付款" : "成立訂單，取得匯款帳號"}
+          {busy ? t("Working…", "處理中…") : method === "card" ? t("Continue to payment", "前往付款") : t("Place the order and get the bank details", "成立訂單，取得匯款帳號")}
         </button>
         {noMethods ? (
-          <p className="text-center text-[12.5px] text-black/60">目前沒有可用的付款方式（店家尚未設定）。</p>
+          <p className="text-center text-[12.5px] text-black/60">{t("No payment method is available yet (the shop has not set one up).", "目前沒有可用的付款方式（店家尚未設定）。")}</p>
         ) : null}
       </form>
     </>

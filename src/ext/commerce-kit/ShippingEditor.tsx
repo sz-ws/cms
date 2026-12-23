@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { useSiteCurrency } from "@/components/CurrencyProvider";
+import { useSay } from "@/components/SiteLocaleProvider";
+import type { Say } from "@/lib/i18n/localized";
 import { formatMoney } from "./money";
 import {
   computeShippingOptions,
@@ -58,31 +60,31 @@ function num(value: string): number | undefined {
 }
 
 /** 規則的人話摘要(顯示在規則列標頭,店家掃一眼就懂)。 */
-function ruleSummary(rule: ShippingRule): string {
+function ruleSummary(rule: ShippingRule, t: Say): string {
   const conds: string[] = [];
   const w = rule.when;
-  if (w.minSubtotal !== undefined) conds.push(`滿 ${w.minSubtotal}`);
-  if (w.maxSubtotal !== undefined) conds.push(`不超過 ${w.maxSubtotal}`);
-  if (w.minQty !== undefined) conds.push(`≥ ${w.minQty} 件`);
-  if (w.maxQty !== undefined) conds.push(`≤ ${w.maxQty} 件`);
-  if (w.regions?.length) conds.push(`寄往 ${w.regions.join("、")}`);
-  const scope = w.methods?.length ? `限 ${w.methods.join("、")}：` : "";
-  const cond = conds.length > 0 ? `當 ${conds.join(" 且 ")}` : "所有訂單";
+  if (w.minSubtotal !== undefined) conds.push(t(`subtotal of ${w.minSubtotal} or more`, `滿 ${w.minSubtotal}`));
+  if (w.maxSubtotal !== undefined) conds.push(t(`subtotal up to ${w.maxSubtotal}`, `不超過 ${w.maxSubtotal}`));
+  if (w.minQty !== undefined) conds.push(t(`≥ ${w.minQty} items`, `≥ ${w.minQty} 件`));
+  if (w.maxQty !== undefined) conds.push(t(`≤ ${w.maxQty} items`, `≤ ${w.maxQty} 件`));
+  if (w.regions?.length) conds.push(t(`delivered to ${w.regions.join(", ")}`, `寄往 ${w.regions.join("、")}`));
+  const scope = w.methods?.length ? t(`${w.methods.join(", ")} only: `, `限 ${w.methods.join("、")}：`) : "";
+  const cond = conds.length > 0 ? t(`When ${conds.join(" and ")}`, `當 ${conds.join(" 且 ")}`) : t("All orders", "所有訂單");
   const effect =
     rule.effect.type === "free"
-      ? "免運"
+      ? t("Free shipping", "免運")
       : rule.effect.type === "add"
         ? rule.effect.amount >= 0
-          ? `加收 ${rule.effect.amount}`
-          : `折抵 ${-rule.effect.amount}`
-        : `運費改為 ${rule.effect.amount}`;
+          ? t(`add ${rule.effect.amount}`, `加收 ${rule.effect.amount}`)
+          : t(`${-rule.effect.amount} off`, `折抵 ${-rule.effect.amount}`)
+        : t(`shipping becomes ${rule.effect.amount}`, `運費改為 ${rule.effect.amount}`);
   return `${scope}${cond} → ${effect}`;
 }
 
 export function ShippingEditor({
   endpoint,
   initial,
-  emptyText = "還沒有配送方式。沒有配送方式時，結帳不會出現運費；數位商品或自取的店家可以留空。",
+  emptyText,
   readOnly = false,
   editRegions = false,
 }: {
@@ -103,6 +105,7 @@ export function ShippingEditor({
   editRegions?: boolean;
 }) {
   const currency = useSiteCurrency();
+  const t = useSay();
   const [methods, setMethods] = useState<ShippingMethod[]>(initial?.methods ?? []);
   const [rules, setRules] = useState<ShippingRule[]>(initial?.rules ?? []);
   const [regionsText, setRegionsText] = useState(() => shippingRegions(initial).join("\n"));
@@ -163,9 +166,9 @@ export function ShippingEditor({
         body: JSON.stringify(config),
       });
       const data = (await res.json()) as { ok: boolean; error?: string };
-      setNotice(data.ok ? "已儲存。" : `儲存失敗：${data.error ?? res.status}`);
+      setNotice(data.ok ? t("Saved.", "已儲存。") : t(`Could not save: ${data.error ?? res.status}`, `儲存失敗：${data.error ?? res.status}`));
     } catch {
-      setNotice("網路錯誤，請重試。");
+      setNotice(t("Network error. Please try again.", "網路錯誤，請重試。"));
     } finally {
       setBusy(false);
     }
@@ -178,7 +181,7 @@ export function ShippingEditor({
         {/* 配送方式 */}
         <section className={CARD_CLS}>
           <div className="mb-3 flex items-baseline justify-between">
-            <h2 className="text-[14px] font-semibold text-black/85 admin:text-ink/85">配送方式</h2>
+            <h2 className="text-[14px] font-semibold text-black/85 admin:text-ink/85">{t("Shipping method", "配送方式")}</h2>
             {readOnly ? null : (
               <button
                 type="button"
@@ -190,30 +193,30 @@ export function ShippingEditor({
                   ])
                 }
               >
-                + 新增方式
+                {t("+ Add a method", "+ 新增方式")}
               </button>
             )}
           </div>
           {methods.length === 0 ? (
             <p className="text-[13px] text-black/45 admin:text-ink/45">
-              {emptyText}
+              {emptyText ?? t("No shipping methods yet. Without one, checkout shows no shipping fee. Leave it empty if you sell digital goods or offer pickup only.", "還沒有配送方式。沒有配送方式時，結帳不會出現運費；數位商品或自取的店家可以留空。")}
             </p>
           ) : (
             <ul className="space-y-2">
               {methods.map((m, i) => (
                 <li key={i} className="flex flex-wrap items-end gap-2.5">
                   <div className="w-36">
-                    <label className={LABEL}>名稱</label>
+                    <label className={LABEL}>{t("Name", "名稱")}</label>
                     <input
                       className={`${FIELD} w-full`}
                       value={m.name}
                       maxLength={40}
-                      placeholder="宅配"
+                      placeholder={t("Home delivery", "宅配")}
                       onChange={(e) => patchMethod(i, { name: e.target.value })}
                     />
                   </div>
                   <div className="w-28">
-                    <label className={LABEL}>代號</label>
+                    <label className={LABEL}>{t("ID", "代號")}</label>
                     <input
                       className={`${FIELD} w-full font-mono`}
                       value={m.id}
@@ -223,7 +226,7 @@ export function ShippingEditor({
                     />
                   </div>
                   <div className="w-28">
-                    <label className={LABEL}>基本運費</label>
+                    <label className={LABEL}>{t("Base fee", "基本運費")}</label>
                     <input
                       className={`${FIELD} w-full tabular-nums`}
                       inputMode="numeric"
@@ -237,7 +240,7 @@ export function ShippingEditor({
                       checked={m.enabled}
                       onChange={(e) => patchMethod(i, { enabled: e.target.checked })}
                     />
-                    啟用
+                    {t("Active", "啟用")}
                   </label>
                   {readOnly ? null : (
                     <button
@@ -245,7 +248,7 @@ export function ShippingEditor({
                       className={GHOST_BTN}
                       onClick={() => setMethods((prev) => prev.filter((_, j) => j !== i))}
                     >
-                      刪除
+                      {t("Delete", "刪除")}
                     </button>
                   )}
                 </li>
@@ -257,7 +260,7 @@ export function ShippingEditor({
         {/* 規則 */}
         <section className={CARD_CLS}>
           <div className="mb-1 flex items-baseline justify-between">
-            <h2 className="text-[14px] font-semibold text-black/85 admin:text-ink/85">運費規則</h2>
+            <h2 className="text-[14px] font-semibold text-black/85 admin:text-ink/85">{t("Shipping rules", "運費規則")}</h2>
             {readOnly ? null : (
               <button
                 type="button"
@@ -269,15 +272,15 @@ export function ShippingEditor({
                   ])
                 }
               >
-                + 新增規則
+                {t("+ Add a rule", "+ 新增規則")}
               </button>
             )}
           </div>
           <p className="mb-3 text-[12px] leading-relaxed text-black/45 admin:text-ink/45">
-            由上往下逐條套用，順序就是優先序；「免運」命中後不再套用後面的規則。條件留空表示不限。
+            {t("Rules apply from top to bottom. Once a “Free shipping” rule matches, later rules are skipped. An empty condition means no limit.", "由上往下逐條套用，順序就是優先序；「免運」命中後不再套用後面的規則。條件留空表示不限。")}
           </p>
           {rules.length === 0 ? (
-            <p className="text-[13px] text-black/45 admin:text-ink/45">沒有規則，一律收基本運費。</p>
+            <p className="text-[13px] text-black/45 admin:text-ink/45">{t("No rules: the base fee always applies.", "沒有規則，一律收基本運費。")}</p>
           ) : (
             <ul className="space-y-3">
               {rules.map((r, i) => (
@@ -290,7 +293,7 @@ export function ShippingEditor({
                       {i + 1}
                     </span>
                     <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-black/75 admin:text-ink/75">
-                      {ruleSummary(r)}
+                      {ruleSummary(r, t)}
                     </span>
                     {readOnly ? null : (
                       <>
@@ -313,7 +316,7 @@ export function ShippingEditor({
                         checked={r.enabled}
                         onChange={(e) => patchRule(i, { enabled: e.target.checked })}
                       />
-                      啟用
+                      {t("Active", "啟用")}
                     </label>
                     {readOnly ? null : (
                       <button
@@ -321,23 +324,23 @@ export function ShippingEditor({
                         className={GHOST_BTN}
                         onClick={() => setRules((prev) => prev.filter((_, j) => j !== i))}
                       >
-                        刪除
+                        {t("Delete", "刪除")}
                       </button>
                     )}
                   </div>
                   <div className="flex flex-wrap items-end gap-2.5">
                     <div className="w-40">
-                      <label className={LABEL}>規則名稱（客人看得到）</label>
+                      <label className={LABEL}>{t("Rule name (customers see it)", "規則名稱（客人看得到）")}</label>
                       <input
                         className={`${FIELD} w-full`}
                         value={r.name}
                         maxLength={40}
-                        placeholder="滿千免運"
+                        placeholder={t("Free over 1,000", "滿千免運")}
                         onChange={(e) => patchRule(i, { name: e.target.value })}
                       />
                     </div>
                     <div className="w-24">
-                      <label className={LABEL}>滿（小計 ≥）</label>
+                      <label className={LABEL}>{t("Subtotal ≥", "滿（小計 ≥）")}</label>
                       <input
                         className={`${FIELD} w-full tabular-nums`}
                         inputMode="numeric"
@@ -346,7 +349,7 @@ export function ShippingEditor({
                       />
                     </div>
                     <div className="w-24">
-                      <label className={LABEL}>件數 ≥</label>
+                      <label className={LABEL}>{t("Items ≥", "件數 ≥")}</label>
                       <input
                         className={`${FIELD} w-full tabular-nums`}
                         inputMode="numeric"
@@ -355,7 +358,7 @@ export function ShippingEditor({
                       />
                     </div>
                     <div className="w-44">
-                      <label className={LABEL}>限地區（頓號分隔）</label>
+                      <label className={LABEL}>{t("Regions only (separate with commas)", "限地區（頓號分隔）")}</label>
                       <input
                         className={`${FIELD} w-full`}
                         value={r.when.regions?.join("、") ?? ""}
@@ -370,7 +373,7 @@ export function ShippingEditor({
                       />
                     </div>
                     <div>
-                      <label className={LABEL}>限配送方式</label>
+                      <label className={LABEL}>{t("Shipping methods only", "限配送方式")}</label>
                       <div className="flex h-9 items-center gap-2.5">
                         {methods.filter((m) => m.id).map((m) => {
                           const active = r.when.methods?.includes(m.id) ?? false;
@@ -397,12 +400,12 @@ export function ShippingEditor({
                           );
                         })}
                         {methods.length === 0 ? (
-                          <span className="text-[12px] text-black/35 admin:text-ink/35">（不限）</span>
+                          <span className="text-[12px] text-black/35 admin:text-ink/35">{t("(any)", "（不限）")}</span>
                         ) : null}
                       </div>
                     </div>
                     <div className="w-32">
-                      <label className={LABEL}>效果</label>
+                      <label className={LABEL}>{t("Effect", "效果")}</label>
                       <select
                         className={`${FIELD} w-full`}
                         value={r.effect.type}
@@ -414,15 +417,15 @@ export function ShippingEditor({
                           });
                         }}
                       >
-                        <option value="free">免運</option>
-                        <option value="add">加收／折抵</option>
-                        <option value="override">改為固定</option>
+                        <option value="free">{t("Free shipping", "免運")}</option>
+                        <option value="add">{t("Add or take off", "加收／折抵")}</option>
+                        <option value="override">{t("Fixed fee", "改為固定")}</option>
                       </select>
                     </div>
                     {r.effect.type !== "free" ? (
                       <div className="w-28">
                         <label className={LABEL}>
-                          {r.effect.type === "add" ? "金額（負數＝折抵）" : "固定運費"}
+                          {r.effect.type === "add" ? t("Amount (negative = discount)", "金額（負數＝折抵）") : t("Fixed fee", "固定運費")}
                         </label>
                         <input
                           className={`${FIELD} w-full tabular-nums`}
@@ -444,19 +447,22 @@ export function ShippingEditor({
 
         {editRegions ? (
           <section className={CARD_CLS}>
-            <h2 className="text-[14px] font-semibold text-black/85 admin:text-ink/85">收件地區</h2>
+            <h2 className="text-[14px] font-semibold text-black/85 admin:text-ink/85">{t("Delivery region", "收件地區")}</h2>
             <p className="mb-3 mt-1 text-[12px] leading-relaxed text-black/45 admin:text-ink/45">
-              結帳頁收件地區的選項，一行一個。規則的「限地區」要寫得和這裡一樣。清空就用預設的台灣縣市。
+              {t("The delivery regions offered at checkout, one per line. “Regions only” in a rule must be written exactly as here. Clear the box to use the default list (cities and counties of Taiwan).", "結帳頁收件地區的選項，一行一個。規則的「限地區」要寫得和這裡一樣。清空就用預設的台灣縣市。")}
             </p>
             <textarea
-              aria-label="收件地區"
+              aria-label={t("Delivery region", "收件地區")}
               className={`${FIELD} h-40 w-full py-2 leading-relaxed`}
               value={regionsText}
               onChange={(e) => setRegionsText(e.target.value)}
             />
             {regionsProblem ? (
               <p className="mt-1.5 text-[12.5px] text-red-700">
-                最多 {MAX_REGIONS} 個地區，每個 {MAX_REGION_LENGTH} 字內。
+                {t(
+                  `Up to ${MAX_REGIONS} regions, each at most ${MAX_REGION_LENGTH} characters.`,
+                  `最多 ${MAX_REGIONS} 個地區，每個 ${MAX_REGION_LENGTH} 字內。`,
+                )}
               </p>
             ) : null}
           </section>
@@ -470,7 +476,7 @@ export function ShippingEditor({
               onClick={() => void save()}
               className="grid h-10 place-items-center rounded-[10px] admin:rounded-[calc(10px*var(--admin-radius-scale,1))] bg-black admin:bg-ink px-6 text-[13.5px] font-medium text-white hover:bg-black/85 admin:hover:bg-ink/85 disabled:opacity-50"
             >
-              {busy ? "儲存中…" : "儲存運費設定"}
+              {busy ? t("Saving…", "儲存中…") : t("Save shipping settings", "儲存運費設定")}
             </button>
             {notice ? <p className="text-[13px] text-black/55 admin:text-ink/55">{notice}</p> : null}
           </div>
@@ -479,15 +485,15 @@ export function ShippingEditor({
 
       {/* 即時試算 —— 與結帳同一個純函式,所見即所得。 */}
       <aside className={`${CARD_CLS} h-fit lg:sticky lg:top-6`}>
-        <h2 className="text-[14px] font-semibold text-black/85 admin:text-ink/85">試算</h2>
+        <h2 className="text-[14px] font-semibold text-black/85 admin:text-ink/85">{t("Estimate", "試算")}</h2>
         <p className="mt-0.5 text-[12px] text-black/45 admin:text-ink/45">
           {readOnly
-            ? "照目前的運費設定試算，和結帳頁用同一套規則。"
-            : "改左邊任何欄位，這裡立刻重算，和結帳頁用同一套規則。"}
+            ? t("Worked out from the current shipping settings, with the same rules as checkout.", "照目前的運費設定試算，和結帳頁用同一套規則。")
+            : t("Change anything on the left and this updates at once, with the same rules as checkout.", "改左邊任何欄位，這裡立刻重算，和結帳頁用同一套規則。")}
         </p>
         <div className="mt-3 space-y-2.5">
           <div>
-            <label className={LABEL}>小計</label>
+            <label className={LABEL}>{t("Subtotal", "小計")}</label>
             <input
               className={`${FIELD} w-full tabular-nums`}
               inputMode="numeric"
@@ -496,7 +502,7 @@ export function ShippingEditor({
             />
           </div>
           <div>
-            <label className={LABEL}>件數</label>
+            <label className={LABEL}>{t("Items", "件數")}</label>
             <input
               className={`${FIELD} w-full tabular-nums`}
               inputMode="numeric"
@@ -505,7 +511,7 @@ export function ShippingEditor({
             />
           </div>
           <div>
-            <label className={LABEL}>地區</label>
+            <label className={LABEL}>{t("Region", "地區")}</label>
             <input
               className={`${FIELD} w-full`}
               value={tryRegion}
@@ -516,7 +522,7 @@ export function ShippingEditor({
         </div>
         <div className="mt-4 border-t border-black/[0.08] admin:border-ink/[0.08] pt-3">
           {preview.length === 0 ? (
-            <p className="text-[12.5px] text-black/40 admin:text-ink/40">沒有啟用中的配送方式。</p>
+            <p className="text-[12.5px] text-black/40 admin:text-ink/40">{t("No active shipping method.", "沒有啟用中的配送方式。")}</p>
           ) : (
             <ul className="space-y-2">
               {preview.map((o) => (
@@ -524,12 +530,12 @@ export function ShippingEditor({
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="text-black/70 admin:text-ink/70">{o.name}</span>
                     <span className="font-semibold tabular-nums text-black/85 admin:text-ink/85">
-                      {o.fee === 0 ? "免運" : formatMoney(o.fee, currency)}
+                      {o.fee === 0 ? t("Free shipping", "免運") : formatMoney(o.fee, currency)}
                     </span>
                   </div>
                   {o.applied.length > 0 ? (
                     <p className="text-[11.5px] text-black/40 admin:text-ink/40">
-                      套用：{o.applied.join("、")}
+                      {t(`Applied: ${o.applied.join(", ")}`, `套用：${o.applied.join("、")}`)}
                     </p>
                   ) : null}
                 </li>
