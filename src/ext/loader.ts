@@ -13,6 +13,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { getEnv } from "@/lib/cf";
 import { CORE_API_VERSION } from "./version";
 import { satisfies } from "./semver";
+import { forgetEnabledManifests } from "./dx/enabled-manifests";
 import { interpretManifest } from "./dx/interpret";
 import { runDeclarativeMigrations } from "./dx/declarative-migrate";
 import { retireReplacedScriptApprovals } from "./dx/scripts-compiled";
@@ -131,6 +132,7 @@ export function invalidateExtRuntimeMemo(): void {
   runtimeMemo = null;
   dropColdSnapshot();
   forgetRequestStamps();
+  forgetEnabledManifests();
 }
 
 // 03 §7:兩個 extension 的 id 重複 → registry 載入時 throw(在 loader 加檢查)。

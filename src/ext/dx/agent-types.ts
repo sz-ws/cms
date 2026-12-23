@@ -1,12 +1,12 @@
 import type { ExtraFieldDef, ExtraFieldsSetting } from "@/lib/extra-fields";
 import { getExtraFieldsSetting } from "@/lib/extra-fields-server";
-import { enabledCompatibleManifests } from "./enabled-manifests";
+import { enabledCompatibleManifests, oncePerRequest } from "./enabled-manifests";
 import { parseManifest } from "./manifest";
 import type { DeclarativeContentType, DeclarativeManifest, DeclarativePublicRoute } from "./manifest";
 import { allowedPublicRoutes, submissionTypeNames } from "./submission";
 
 // AI 工具眼中的一個內容型別:欄位、是不是收件匣、後台與前台的網址。啟用中的宣告式插件才有。
-// 每次現讀(同 listDeclarativeAgentTools 的理由):剛裝好的插件下一次呼叫就要用得到。
+// 不跨請求記住(同 listDeclarativeAgentTools 的理由):剛裝好的插件下一次呼叫就要用得到。
 
 export interface AgentContentType {
   /** "<extId>.<typeName>" */
@@ -51,8 +51,17 @@ export function manifestTypes(
   });
 }
 
-/** 啟用中的宣告式 manifest。壞掉的列跳過(loader 已在別處記錄)。給 id 就只讀那一個。 */
-export async function enabledManifests(extId?: string): Promise<DeclarativeManifest[]> {
+/**
+ * 啟用中的宣告式 manifest。壞掉的列跳過(loader 已在別處記錄)。給 id 就只讀那一個。
+ *
+ * 同一個請求裡只讀、只驗證一次:核可一項變更會問好幾次「這是什麼型別」。這個請求自己裝了或停用了插件,
+ * invalidateExtRuntimeMemo 會把記住的丟掉(forgetEnabledManifests),下一次呼叫就看得到。
+ */
+export function enabledManifests(extId?: string): Promise<DeclarativeManifest[]> {
+  return oncePerRequest(extId ?? "", () => readManifests(extId));
+}
+
+async function readManifests(extId?: string): Promise<DeclarativeManifest[]> {
   const rows = await enabledCompatibleManifests(extId);
   return rows.flatMap((row) => {
     try {

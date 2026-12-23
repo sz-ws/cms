@@ -12,7 +12,7 @@ import {
 } from "../agent-preview";
 import type { DeclarativeContentType, DeclarativeField } from "./manifest";
 import { checkContent, type ContentProblem } from "./content-checks";
-import { getContentPublishAt } from "./content-provider";
+import { getPublishTimes } from "./content-provider";
 import { richtextChangeLines, type RichtextStep } from "./fields/richtext-edit";
 import { richtextImageSrc, toDoc } from "./fields/richtext-schema";
 import {
@@ -23,6 +23,7 @@ import {
   type DroppedLink,
   type RichtextRange,
 } from "./richtext-fields";
+import { readTogether } from "./read-together";
 import { displayValue, fieldLabel, pickTitleField } from "./views/field-utils";
 
 // 內容工具共用的三件事:一筆內容讀出來給模型看的樣子、寫入之後回什麼、這次寫入訪客看不看得到。
@@ -195,10 +196,8 @@ export async function entriesRisk(
   publishing: boolean,
 ): Promise<AgentToolRisk> {
   if (publishing || entries.some((entry) => entry?.status === "published")) return "live";
-  for (const entry of entries) {
-    if (entry && (await getContentPublishAt(entry.id)) !== null) return "live";
-  }
-  return "draft";
+  const ids = entries.flatMap((entry) => (entry ? [entry.id] : []));
+  return (await readTogether("publish-times", ids, getPublishTimes)).size > 0 ? "live" : "draft";
 }
 
 // ── 預覽 ────────────────────────────────────────────────────────────────────

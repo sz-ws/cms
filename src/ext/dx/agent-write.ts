@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import type { Locale } from "@/lib/i18n/index";
@@ -30,6 +30,7 @@ import { EXTRA_KEY, contentDataSchema } from "./agent-field-schema";
 import { findAgentType, type AgentContentType } from "./agent-types";
 import { entryFromRow } from "./content-find";
 import { validateFieldSet } from "./content-provider";
+import { readTogether } from "./read-together";
 import { resolveRelations } from "./relation-resolve";
 import { dataFromMarkdown, linkOrigin, type DroppedLink } from "./richtext-fields";
 import { toTypeDef } from "./runtime";
@@ -220,13 +221,16 @@ type PlannedItem =
   | { index: number; id: string; ok: true; entry: ContentEntry; plan: WritePlan }
   | { index: number; id: string; ok: false; error: string };
 
-/** 一次讀多筆(同一種內容)。 */
-export async function readEntries(typeKey: string, ids: readonly string[]): Promise<Map<string, ContentEntry>> {
-  const rows = await db()
-    .select()
-    .from(contents)
-    .where(and(eq(contents.type, typeKey), inArray(contents.id, [...new Set(ids)])));
-  return new Map(rows.map((row) => [row.id, entryFromRow(row)]));
+/** 一次讀多筆(同一種內容)。一組變更的每一項同時問的時候併成一趟(./read-together.ts)。 */
+export function readEntries(typeKey: string, ids: readonly string[]): Promise<Map<string, ContentEntry>> {
+  return readTogether(`entries:${typeKey}`, [...new Set(ids)], async (wanted) => {
+    const rows = await db()
+      .select()
+      .from(contents)
+      // json_each:併起來的 id 可能超過 D1 一句 100 個參數的上限。`+type`:照 id 找,不然 SQLite 會讀完整個型別。
+      .where(and(sql`+${contents.type} = ${typeKey}`, sql`${contents.id} IN (SELECT value FROM json_each(${JSON.stringify(wanted)}))`));
+    return new Map(rows.map((row) => [row.id, entryFromRow(row)]));
+  });
 }
 
 /** 工具可以改的型別;不是的話丟一句說得清楚的錯。 */
@@ -315,8 +319,10 @@ export function updateManyTool(): AgentTool {
     },
     split: (args) => args.items.map((item) => ({ type: args.type, items: [item] })),
     subject: async (_ctx, args) => {
-      const type = await editableType(args.type);
-      const entries = await readEntries(args.type, args.items.map((item) => item.id));
+      const [type, entries] = await Promise.all([
+        editableType(args.type),
+        readEntries(args.type, args.items.map((item) => item.id)),
+      ]);
       const subjects = [...entries.values()].map((entry) => entrySubject(type.ct, entry));
       const locale = await getLocale();
       const label = localizedTypeLabel(type, locale);

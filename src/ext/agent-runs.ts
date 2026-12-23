@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { agentChanges, agentRuns } from "@/lib/schema";
 import { adminUrlOf } from "./agent-admin-url";
@@ -128,6 +128,13 @@ export const CHANGE_REASON_MAX_CHARS = 1_000;
 /** 一個請求最多執行幾項、多久;剩下的由面板再叫一次。 */
 const EXECUTE_MAX_ITEMS = 10;
 const EXECUTE_MAX_MS = 20_000;
+/**
+ * 一個請求裡留給這些項目的 D1 查詢數。Free plan 一個請求最多 50 個,端點與開頭收尾用掉十幾個;超過的話連
+ * 「這一項失敗了」都寫不進去,整組卡住兩分鐘(test/agent-read-costs.test.ts)。
+ */
+const EXECUTE_MAX_QUERIES = 36;
+/** 一項大約幾個查詢:動站上內容的(tool 說得出動的是哪一筆)要讀、寫、記版本與搜尋索引;其他的只有領走、稽核、結果。 */
+const itemQueries = (tool: AgentTool | null): number => (tool?.subject ? 12 : 3);
 /** 領走之後這麼久還沒有結果,就當作中斷了。 */
 const RUNNING_STALE_MS = 120_000;
 /** 暫存資料留多久。 */
@@ -232,8 +239,7 @@ export async function openRun(userId: string, runId: string | undefined, byPerso
         writes: {},
         plan: run.plan.every((step) => step.status === "done") ? [] : run.plan,
       };
-      await db().update(agentRuns).set({ stopRequested: 0 }).where(eq(agentRuns.id, run.id));
-      await saveRun(fresh);
+      await saveRun(fresh, { stopRequested: 0 });
       return fresh;
     }
   }
@@ -256,10 +262,10 @@ export async function openRun(userId: string, runId: string | undefined, byPerso
   return run;
 }
 
-export async function saveRun(run: AgentRun): Promise<void> {
+export async function saveRun(run: AgentRun, more: { stopRequested?: 0 } = {}): Promise<void> {
   await db()
     .update(agentRuns)
-    .set({ steps: run.steps, tokens: run.tokens, state: stateText(run) })
+    .set({ steps: run.steps, tokens: run.tokens, state: stateText(run), ...more })
     .where(eq(agentRuns.id, run.id));
 }
 
@@ -287,14 +293,14 @@ export async function isStopRequested(runId: string): Promise<boolean> {
 
 export const changeItemId = (row: Pick<AgentChangeRow, "seq">): string => `c${row.seq}`;
 
-/** 收下一項還沒執行的變更。編號在 SQL 裡算,兩個請求同時寫也不會撞號。 */
-export async function stageChange(
+/** 收下幾項還沒執行的變更,一趟寫完,照順序編號。編號在 SQL 裡算,兩個請求同時寫也不會撞號。 */
+export async function stageChanges(
   run: AgentRun,
-  change: { tool: string; args: string; risk: AgentToolRisk },
-): Promise<AgentChangeRow> {
-  const [row] = await db()
-    .insert(agentChanges)
-    .values({
+  changes: readonly { tool: string; args: string; risk: AgentToolRisk }[],
+): Promise<AgentChangeRow[]> {
+  const conn = db();
+  const [first, ...rest] = changes.map((change) =>
+    conn.insert(agentChanges).values({
       id: crypto.randomUUID(),
       runId: run.id,
       userId: run.userId,
@@ -304,9 +310,9 @@ export async function stageChange(
       args: change.args,
       risk: change.risk,
       state: "staged",
-    })
-    .returning();
-  return row!;
+    }).returning(),
+  );
+  return first ? (await conn.batch([first, ...rest])).flat() : [];
 }
 
 export async function stagedChanges(runId: string): Promise<AgentChangeRow[]> {
@@ -366,33 +372,41 @@ async function decide(
   const pending = rows.filter((row) => row.state === "pending");
   if (pending.length === 0) return "ok";
   const decidedAt = Date.now();
-  const [first, ...rest] = pending.map((row) => {
-    const id = changeItemId(row);
-    const reason = reasons.get(id)?.trim();
-    return db()
+  const conn = db();
+  const decideOn = (ids: string[], set: { state: "approved" | "rejected"; reason?: string | null }) =>
+    conn
       .update(agentChanges)
-      .set(
-        approve.has(id)
-          ? { state: "approved", decidedAt }
-          : { state: "rejected", decidedAt, reason: reason ? clip(reason, CHANGE_REASON_MAX_CHARS) : null },
-      )
-      .where(and(eq(agentChanges.id, row.id), eq(agentChanges.state, "pending")));
-  });
-  await db().batch([first!, ...rest]);
+      .set({ ...set, decidedAt })
+      .where(and(inArray(agentChanges.id, ids), eq(agentChanges.state, "pending")));
+  const isApproved = (row: AgentChangeRow) => approve.has(changeItemId(row));
+  const approved = pending.filter(isApproved).map((row) => row.id);
+  const [first, ...rest] = [
+    // 核可的一句寫完(一組最多 CHANGE_SET_MAX_ITEMS 項);拒絕的各有各的理由。
+    ...(approved.length > 0 ? [decideOn(approved, { state: "approved" })] : []),
+    ...pending
+      .filter((row) => !isApproved(row))
+      .map((row) => {
+        const reason = reasons.get(changeItemId(row))?.trim();
+        return decideOn([row.id], { state: "rejected", reason: reason ? clip(reason, CHANGE_REASON_MAX_CHARS) : null });
+      }),
+  ];
+  await conn.batch([first!, ...rest]);
 
   // 人看過了,這次執行的步數重新算;站上也即將改變,重複呼叫的計數跟著歸零。
   // token 不歸零:那是花掉的錢。停止的記號拿掉 —— 按停止之後送出來的那張卡,核可就是要做。
   if (approve.size > 0) {
     const [row] = await db().select().from(agentRuns).where(eq(agentRuns.id, pending[0]!.runId));
     if (row) {
-      await db().update(agentRuns).set({ stopRequested: 0 }).where(eq(agentRuns.id, row.id));
-      await saveRun({ ...toRun(row), steps: 0, calls: {} });
+      await saveRun({ ...toRun(row), steps: 0, calls: {} }, { stopRequested: 0 });
     }
   }
   return "ok";
 }
 
-/** 領走一項。同一組有別項正在執行時不領:項目之間有先後,第二個請求不能插隊。 */
+/**
+ * 領走一項。同一組有別項正在執行時不領:項目之間有先後,第二個請求不能插隊。管理員按了停止也不領 ——
+ * 寫在同一句裡,不必每一項先另外問一次。
+ */
 async function claim(row: AgentChangeRow): Promise<boolean> {
   const claimed = await db()
     .update(agentChanges)
@@ -402,20 +416,21 @@ async function claim(row: AgentChangeRow): Promise<boolean> {
         eq(agentChanges.id, row.id),
         eq(agentChanges.state, "approved"),
         sql`not exists (select 1 from agent_changes other where other.set_id = ${row.setId} and other.state = 'running')`,
+        sql`not exists (select 1 from agent_runs run where run.id = ${row.runId} and run.stop_requested = 1)`,
       ),
     )
     .returning({ id: agentChanges.id });
   return claimed.length > 0;
 }
 
+/** 記下結果。`row` 也跟著改:同一組後面的項目要看前面的做了什麼(changedSince)。 */
 async function settle(
   row: AgentChangeRow,
   end: { state: "done" | "failed" | "stale"; result?: string; error?: string },
 ): Promise<void> {
-  await db()
-    .update(agentChanges)
-    .set({ state: end.state, result: end.result ?? null, error: end.error ?? null })
-    .where(eq(agentChanges.id, row.id));
+  const outcome = { state: end.state, result: end.result ?? null, error: end.error ?? null };
+  await db().update(agentChanges).set(outcome).where(eq(agentChanges.id, row.id));
+  Object.assign(row, outcome);
 }
 
 const storedOutcome = (row: AgentChangeRow): StoredOutcome | undefined =>
@@ -431,11 +446,12 @@ async function changedSince(
   tool: AgentTool,
   ctx: AgentToolCtx,
   args: unknown,
+  subject: AgentToolSubject | null,
 ): Promise<string | null> {
   const basis = storedBasis(row);
   if (!basis) return null;
   const again = "Nothing was written. Read it again and prepare the change again if it still makes sense.";
-  const now = (await toolSubject(tool, ctx, args))?.versions;
+  const now = subject?.versions;
   if (!now) return `could not check whether the entry is still the one the administrator saw. ${again}`;
   const ours: Record<string, string | number> = Object.assign({}, ...set.map((other) => storedOutcome(other)?.after ?? {}));
   const keys = [...new Set([...Object.keys(basis.versions), ...Object.keys(now)])];
@@ -459,22 +475,28 @@ function sharesEntry(row: AgentChangeRow, set: readonly AgentChangeRow[]): boole
   );
 }
 
-async function runChange(row: AgentChangeRow, tool: AgentTool | null, ctx: AgentToolCtx, locale: Locale): Promise<void> {
+/** `set` 是同一組的全部項目。執行中的那一項擋著別的請求,所以這一份就是最新的。 */
+async function runChange(
+  row: AgentChangeRow,
+  set: readonly AgentChangeRow[],
+  tool: AgentTool | null,
+  ctx: AgentToolCtx,
+  locale: Locale,
+): Promise<void> {
   const args = parseJson(row.args);
   if (!tool || tool.kind !== "write") {
     return settle(row, { state: "failed", error: "unknown_tool" });
   }
   // 按下核可之後,那一筆可能已經被發布了。比卡片上寫的更重就不做 —— 人核可的是當時看到的
   // 那件事。變輕沒有關係。
-  const risk = await resolveToolRisk(tool, ctx, args);
+  // subject 在動手之前問:刪掉之後就查不到標題了。
+  const [risk, subject] = await Promise.all([resolveToolRisk(tool, ctx, args), toolSubject(tool, ctx, args)]);
   if (isRiskier(risk, row.risk)) {
     return settle(row, { state: "stale", error: `risk is now "${risk}", it was "${row.risk}" when approved` });
   }
-  const set = await changeSetRows(row.setId!, row.userId);
-  const changed = await changedSince(row, set, tool, ctx, args);
+  const changed = await changedSince(row, set, tool, ctx, args, subject);
   if (changed) return settle(row, { state: "stale", error: changed });
-  // 動手之前問:刪掉之後就查不到標題了。
-  const summary = plainCall(tool, args, locale, await toolSubject(tool, ctx, args));
+  const summary = plainCall(tool, args, locale, subject);
   const outcome = await invokeAgentTool(tool, ctx, args);
   await recordAgentToolRun({
     actor: ctx.user,
@@ -562,30 +584,37 @@ export async function executeChangeSet(input: {
   if ((await decide(issued, input.decision)) === "invalid") return { status: "invalid" };
 
   const startedAt = Date.now();
-  await db()
-    .update(agentChanges)
-    .set({ state: "failed", error: "interrupted: it may or may not have taken effect" })
-    .where(
-      and(
-        eq(agentChanges.setId, setId),
-        eq(agentChanges.state, "running"),
-        lt(agentChanges.decidedAt, startedAt - RUNNING_STALE_MS),
-      ),
-    );
+  if (issued.some((row) => row.state === "running")) {
+    await db()
+      .update(agentChanges)
+      .set({ state: "failed", error: "interrupted: it may or may not have taken effect" })
+      .where(
+        and(
+          eq(agentChanges.setId, setId),
+          eq(agentChanges.state, "running"),
+          lt(agentChanges.decidedAt, startedAt - RUNNING_STALE_MS),
+        ),
+      );
+  }
 
-  const approved = (await changeSetRows(setId, ctx.user.id)).filter((row) => row.state === "approved");
+  const set = await changeSetRows(setId, ctx.user.id);
+  const approved = set.filter((row) => row.state === "approved");
+  let queries = 0;
   for (const row of approved.slice(0, EXECUTE_MAX_ITEMS)) {
-    if (Date.now() - startedAt > EXECUTE_MAX_MS) break;
-    if (await isStopRequested(row.runId)) {
-      await db()
-        .update(agentChanges)
-        .set({ state: "rejected", reason: "The administrator pressed stop before this item ran." })
-        .where(and(eq(agentChanges.setId, setId), eq(agentChanges.state, "approved")));
+    const tool = registry.get(row.tool);
+    queries += itemQueries(tool);
+    if (Date.now() - startedAt > EXECUTE_MAX_MS || queries > EXECUTE_MAX_QUERIES) break;
+    if (!(await claim(row))) {
+      if (await isStopRequested(row.runId)) {
+        await db()
+          .update(agentChanges)
+          .set({ state: "rejected", reason: "The administrator pressed stop before this item ran." })
+          .where(and(eq(agentChanges.setId, setId), eq(agentChanges.state, "approved")));
+      }
       break;
     }
-    if (!(await claim(row))) break;
     try {
-      await runChange(row, registry.get(row.tool), ctx, locale);
+      await runChange(row, set, tool, ctx, locale);
     } catch (e) {
       // invokeAgentTool 不會丟;走到這裡是資料庫出錯。一項壞掉不能讓其餘的沒有下文。
       console.error(`[agent-runs] change ${row.id} ("${row.tool}") failed`, e);
