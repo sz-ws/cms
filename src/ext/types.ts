@@ -73,6 +73,11 @@ export interface SettingFieldBase {
    * 用的值標 false)。見 src/lib/visitor-facing.ts。
    */
   visitorFacing?: boolean;
+  /**
+   * AI 助理可以提案改這個設定(core.settings.update),管理者看過改前改後、核准才寫入。沒標 = 不行。
+   * 不要標會動到錢、登入、權限或程式碼的設定;secret 欄位不能標。
+   */
+  agentEditable?: boolean;
   /** 1.44.0:另一個設定是某個值時才顯示;key 寫同一個 extension 的設定 key。 */
   showWhen?: { key: string; equals: string | boolean };
 }
@@ -604,6 +609,7 @@ const settingSchema = lazySchema(() => z
     required: z.boolean().optional(),
     secret: z.boolean().optional(),
     visitorFacing: z.boolean().optional(),
+    agentEditable: z.boolean().optional(),
     type: z.enum(["text", "textarea", "number", "boolean", "select", "color"]),
     unit: z.enum(["minutes"]).optional(),
     options: z
@@ -660,6 +666,9 @@ const settingSchema = lazySchema(() => z
         message: "swatches are only valid for color settings",
         path: ["swatches"],
       });
+    }
+    if (setting.secret && setting.agentEditable) {
+      ctx.addIssue({ code: "custom", message: "a secret setting cannot be agentEditable", path: ["agentEditable"] });
     }
     if (setting.secret && setting.default !== "") {
       ctx.addIssue({

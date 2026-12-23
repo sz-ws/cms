@@ -78,6 +78,9 @@
     `panelOnly` and check everything again when they run. Rows are stored through the same
     `dx/install-commit.ts` as a registry install, with source `site`: `installVerdict` asks before a registry
     install replaces one, and the builder refuses any row whose source is not `site`.
+  - `agent-tools-settings.ts`: `core.settings.update` (`panelOnly`). It only accepts settings whose definition
+    says `agentEditable: true` (core's in `src/lib/settings.ts`, an extension's in `settings[]`). Never mark
+    a secret, or anything about payment, sign-in, access, plugin sources, the assistant or custom code.
   - `AgentTool.panelOnly`: not listed to AI connections (MCP) and refused when called there. For writes a
     person must see a preview of first; a write-scope connection runs a write as soon as it is called.
   - `dashboard-widgets.ts` (1.62.0): the dashboard contract — `Extension.dashboardWidgets` (cards of

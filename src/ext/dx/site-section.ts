@@ -406,8 +406,12 @@ export function sectionOfManifest(manifest: DeclarativeManifest): SiteSection | 
   const { id, name, description, icon, contentTypes, adminPages, publicRoutes, dashboardCards, version } = manifest;
   const candidate = defined({
     id, name, description, icon,
-    contentTypes: (contentTypes ?? []).map(({ public: _public, ...type }) => type),
-    adminPages: adminPages?.map(({ view: _view, ...page }) => page),
+    contentTypes: (contentTypes ?? []).map(({ name: typeKey, label: text, kind, slugField, fields }) =>
+      defined({ name: typeKey, label: text, kind, slugField, fields }),
+    ),
+    adminPages: adminPages?.map(({ slug, title, contentType, layout: pageLayout }) =>
+      defined({ slug, title, contentType, layout: pageLayout }),
+    ),
     publicRoutes, dashboardCards,
   });
   const parsed = parseSiteSection(candidate);
