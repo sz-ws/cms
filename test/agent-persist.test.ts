@@ -29,7 +29,7 @@ import {
   appendUserMessage,
   applyChatOutcome,
   applyCodeResolution,
-  applyProposalResolution,
+  applyChangesResolution,
   canSend,
   emptyTranscript,
   findDanglingToolUseIds,
@@ -39,19 +39,28 @@ import type {
   AgentAsk,
   AgentChatOutcome,
   AgentCode,
-  AgentProposal,
+  AgentChangeSet,
+  AgentStop,
 } from "../src/ext/agent-loop";
 
 // ---------------------------------------------------------------------------
 // 素材
 // ---------------------------------------------------------------------------
 
-const PROPOSAL: AgentProposal = {
-  toolName: "content.gallery_item.update",
-  toolUseId: "toolu_write_1",
-  args: { id: "abc", data: { title: "新標題" } },
-  summary: 'Update one entry — {"id":"abc"}',
+const CHANGES: AgentChangeSet = {
+  id: "set-1",
+  items: [
+    {
+      id: "c1",
+      toolName: "content.gallery_item.update",
+      args: { id: "abc", data: { title: "新標題" } },
+      summary: 'Update one entry — {"id":"abc"}',
+      risk: "live",
+    },
+    { id: "c2", toolName: "content.gallery_item.delete", args: { id: "def" }, summary: "Delete one entry", risk: "sensitive" },
+  ],
 };
+const REVIEW_ID = "toolu_review_1";
 
 const ASK: AgentAsk = {
   question: "要改哪一筆?",
@@ -88,27 +97,30 @@ function readTurn(index: number, resultChars = 24): AgentChatOutcome {
   };
 }
 
-function proposalOutcome(): AgentChatOutcome {
+function changesOutcome(
+  toolUseId = REVIEW_ID,
+  extra: { stop?: AgentStop; set?: AgentChangeSet } = {},
+): AgentChatOutcome {
+  const text = "我準備好了，請看一下。";
   return {
-    status: "proposal",
-    text: "我先確認一下這個更新。",
-    proposal: PROPOSAL,
+    status: "changes",
+    text,
+    toolUseId,
+    changeSet: extra.set ?? CHANGES,
+    ...(extra.stop ? { stop: extra.stop } : {}),
     appended: [
       {
         role: "assistant",
         content: [
-          { type: "text", text: "我先確認一下這個更新。" },
-          {
-            type: "tool_use",
-            id: PROPOSAL.toolUseId,
-            name: PROPOSAL.toolName,
-            input: PROPOSAL.args,
-          },
+          { type: "text", text },
+          { type: "tool_use", id: toolUseId, name: "core.changes.review", input: {} },
         ],
       },
     ],
     steps: 1,
     toolCalls: [],
+    runId: "run-1",
+    model: "test-model",
   };
 }
 
@@ -164,17 +176,17 @@ describe("正常來回", () => {
     expect(deserializeTranscript(raw as string)).toEqual(state);
   });
 
-  it("待確認的提案跟著回來 —— 卡片還在,而且仍然鎖著 composer", () => {
+  it("待核可的變更跟著回來 —— 卡片還在,而且仍然鎖著 composer", () => {
     const state = applyChatOutcome(
       appendUserMessage(conversation(1), "把 abc 的標題改掉"),
-      proposalOutcome(),
+      changesOutcome(),
     );
     const restored = deserializeTranscript(serializeTranscript(state) as string);
     expect(restored).toEqual(state);
-    expect(restored?.pending).toEqual(PROPOSAL);
-    // 這一個懸空是**合法的**:它就是那張卡在等的東西(spec §8:/execute 不綁 hash,
-    // 所以隔天才被按下的確認卡走的是同一條路)。
-    expect(findDanglingToolUseIds(restored!.messages)).toEqual([PROPOSAL.toolUseId]);
+    expect(restored?.pendingChanges).toEqual({ set: CHANGES, toolUseId: REVIEW_ID, stopped: false });
+    // 這一個懸空是**合法的**:它就是那張卡在等的東西(變更存在 server,
+    // 隔天才按下也走同一條路)。
+    expect(findDanglingToolUseIds(restored!.messages)).toEqual([REVIEW_ID]);
     expect(canSend(restored!)).toBe(false);
   });
 
@@ -185,25 +197,29 @@ describe("正常來回", () => {
     expect(restored?.pendingAsk).toEqual({ ask: ASK, toolUseId: "toolu_ask_1" });
   });
 
-  it("提案的預覽跟著對話存回來;壞掉的預覽當作沒有,對話照樣讀得回來", () => {
+  it("變更的預覽跟著對話存回來;壞掉的預覽當作沒有,對話照樣讀得回來", () => {
     const preview = { kind: "changes" as const, lines: [{ change: "added" as const, text: "新的一段" }] };
-    const base = proposalOutcome();
-    if (base.status !== "proposal") throw new Error("unreachable");
-    const state = applyChatOutcome(appendUserMessage(emptyTranscript(), "改"), {
-      ...base,
-      proposal: { ...base.proposal, preview },
-    });
+    const [first, second] = CHANGES.items;
+    const set = { ...CHANGES, items: [{ ...first!, preview }, second!] };
+    const state = applyChatOutcome(appendUserMessage(emptyTranscript(), "改"), changesOutcome(REVIEW_ID, { set }));
     const raw = serializeTranscript(state) as string;
     expect(deserializeTranscript(raw)).toEqual(state);
 
-    const broken = deserializeTranscript(raw.replaceAll('"kind":"changes"', '"kind":"html"'));
-    expect(broken?.pending).toEqual(base.proposal);
+    const broken = deserializeTranscript(raw.replaceAll('"preview":{"kind":"changes"', '"preview":{"kind":"html"'));
+    expect(broken?.pendingChanges?.set).toEqual(CHANGES);
   });
 
   it("卡片處置過之後的 state 也回得來,而且可以繼續送", () => {
-    const state = applyProposalResolution(
-      applyChatOutcome(appendUserMessage(emptyTranscript(), "改"), proposalOutcome()),
-      { kind: "confirmed", ok: true, result: { id: "abc" } },
+    const state = applyChangesResolution(
+      applyChatOutcome(appendUserMessage(emptyTranscript(), "改"), changesOutcome()),
+      {
+        kind: "decided",
+        items: [
+          { id: "c1", toolName: "content.gallery_item.update", state: "done", adminUrl: "/admin/content/x/abc" },
+          { id: "c2", toolName: "content.gallery_item.delete", state: "rejected" },
+        ],
+        content: "{}",
+      },
     );
     const restored = deserializeTranscript(serializeTranscript(state) as string);
     expect(restored).toEqual(state);
@@ -247,20 +263,20 @@ describe("鐵律:還原結果不是 null,就是一份送得出去的 state", () 
 
   it("pending 指向一個已經有結果的 tool_use → 整包丟掉(按下確認會補出第二則結果)", () => {
     const payload = payloadOf(conversation(1));
-    const pending: AgentProposal = { ...PROPOSAL, toolUseId: "toolu_read_0" };
-    expect(restoreFrom({ ...payload, state: { ...payload.state, pending } })).toBeNull();
+    const pendingChanges = { set: CHANGES, toolUseId: "toolu_read_0", stopped: false };
+    expect(restoreFrom({ ...payload, state: { ...payload.state, pendingChanges } })).toBeNull();
   });
 
   it("pending 指向一個根本不存在的 tool_use → 整包丟掉", () => {
     const payload = payloadOf(conversation(1));
-    const pending: AgentProposal = { ...PROPOSAL, toolUseId: "toolu_nowhere" };
-    expect(restoreFrom({ ...payload, state: { ...payload.state, pending } })).toBeNull();
+    const pendingChanges = { set: CHANGES, toolUseId: "toolu_nowhere", stopped: false };
+    expect(restoreFrom({ ...payload, state: { ...payload.state, pendingChanges } })).toBeNull();
   });
 
   it("兩張卡同時待處理 → 整包丟掉(loop 一輪最多攔一個 tool_use)", () => {
     const state = applyChatOutcome(
       appendUserMessage(emptyTranscript(), "改"),
-      proposalOutcome(),
+      changesOutcome(),
     );
     const payload = payloadOf(state);
     expect(
@@ -268,7 +284,7 @@ describe("鐵律:還原結果不是 null,就是一份送得出去的 state", () 
         ...payload,
         state: {
           ...payload.state,
-          pendingAsk: { ask: ASK, toolUseId: PROPOSAL.toolUseId },
+          pendingAsk: { ask: ASK, toolUseId: REVIEW_ID },
         },
       }),
     ).toBeNull();
@@ -376,7 +392,7 @@ describe("形狀不對就整包丟掉,絕不 render 半殘的 state", () => {
 
 describe("容量上限:砍最舊的幾輪,而且砍完仍然合法", () => {
   it("超標的長對話 → 砍到上限之內,結果沒有懸空的 tool_use", () => {
-    const state = conversation(12, 60_000);
+    const state = conversation(20, 60_000);
     const raw = serializeTranscript(state);
     expect(raw).not.toBeNull();
     expect((raw as string).length).toBeLessThanOrEqual(AGENT_TRANSCRIPT_MAX_CHARS);
@@ -399,16 +415,28 @@ describe("容量上限:砍最舊的幾輪,而且砍完仍然合法", () => {
 
   it("砍完仍帶著待確認的卡:那張卡活下來,而且仍是唯一合法的懸空", () => {
     const state = applyChatOutcome(
-      appendUserMessage(conversation(12, 60_000), "把 abc 的標題改掉"),
-      proposalOutcome(),
+      appendUserMessage(conversation(20, 60_000), "把 abc 的標題改掉"),
+      changesOutcome(),
     );
     const restored = deserializeTranscript(serializeTranscript(state) as string);
-    expect(restored?.pending).toEqual(PROPOSAL);
-    expect(findDanglingToolUseIds(restored!.messages)).toEqual([PROPOSAL.toolUseId]);
+    expect(restored?.pendingChanges).toEqual({ set: CHANGES, toolUseId: REVIEW_ID, stopped: false });
+    expect(findDanglingToolUseIds(restored!.messages)).toEqual([REVIEW_ID]);
     expect(restored!.entries.length).toBeLessThan(state.entries.length);
   });
 
-  it("砍到只剩一輪還是超標 → 什麼都不存(不存至少不會壞)", () => {
+  it("一件長工作(只有一輪)超標 → 縮短較早的工具結果,最近的照原樣,對話回得來", () => {
+    let state = appendUserMessage(emptyTranscript(), "把全部文章看過一遍");
+    for (let i = 0; i < 60; i++) state = applyChatOutcome(state, readTurn(i, 24_000));
+    const raw = serializeTranscript(state);
+    expect(raw).not.toBeNull();
+    const restored = deserializeTranscript(raw as string)!;
+    expect(restored.messages).toHaveLength(state.messages.length);
+    const results = restored.messages.flatMap((m) => m.content.flatMap((b) => (b.type === "tool_result" ? [b.content] : [])));
+    expect(results[0]).toContain("shortened when the conversation was saved");
+    expect(results.at(-1)).toHaveLength(24_000);
+  });
+
+  it("縮短之後還是超標 → 什麼都不存(不存至少不會壞)", () => {
     expect(serializeTranscript(conversation(1, AGENT_TRANSCRIPT_MAX_CHARS + 1))).toBeNull();
     expect(serializeTranscript(conversation(2, AGENT_TRANSCRIPT_MAX_CHARS + 1))).toBeNull();
   });
@@ -512,14 +540,14 @@ describe("沙盒卡的存取", () => {
 
   it("與另一張卡同時待處理 → 整包丟掉(loop 一輪最多攔一個 tool_use)", () => {
     const payload = payloadOf(
-      applyChatOutcome(appendUserMessage(emptyTranscript(), "改"), proposalOutcome()),
+      applyChatOutcome(appendUserMessage(emptyTranscript(), "改"), changesOutcome()),
     );
     expect(
       restoreFrom({
         ...payload,
         state: {
           ...payload.state,
-          pendingCode: { code: CODE, toolUseId: PROPOSAL.toolUseId },
+          pendingCode: { code: CODE, toolUseId: REVIEW_ID },
         },
       }),
     ).toBeNull();
@@ -545,5 +573,94 @@ describe("沙盒卡的存取", () => {
     expect(restored).not.toBeNull();
     expect(restored?.pendingCode).toBeNull();
     expect(canSend(restored!)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 舊版存下來的對話(一次一個提案、沒有執行 id)
+// ---------------------------------------------------------------------------
+
+describe("舊版的對話打得開", () => {
+  const PROPOSAL = {
+    toolName: "content.gallery_item.update",
+    toolUseId: "toolu_write_2",
+    args: { id: "abc" },
+    summary: "更新一筆",
+  };
+  const use = (id: string) => ({
+    role: "assistant",
+    content: [{ type: "tool_use", id, name: PROPOSAL.toolName, input: PROPOSAL.args }],
+  });
+  const user = { role: "user", content: [{ type: "text", text: "改標題" }] };
+  /** 逐字照舊版寫出來的形狀,不經過現在的程式碼。 */
+  const legacy = (pending: unknown) => ({
+    v: 1,
+    state: {
+      messages: [
+        user,
+        use("toolu_write_1"),
+        { role: "user", content: [{ type: "tool_result", toolUseId: "toolu_write_1", content: "{}" }] },
+        use("toolu_write_2"),
+      ],
+      entries: [
+        { kind: "user", id: "e0", text: "改標題" },
+        {
+          kind: "proposal",
+          id: "e1",
+          proposal: { ...PROPOSAL, toolUseId: "toolu_write_1" },
+          resolution: "confirmed",
+          outcome: { ok: true, detail: "{}" },
+        },
+        { kind: "notice", id: "e2", tone: "maxSteps" },
+        { kind: "proposal", id: "e3", proposal: PROPOSAL, resolution: "pending" },
+      ],
+      pending,
+      pendingAsk: null,
+      pendingCode: null,
+      seq: 4,
+    },
+  });
+
+  it("還沒按的提案變成過期的卡,補上「沒有執行」的結果,可以接著說話", () => {
+    const restored = restoreFrom(legacy(PROPOSAL))!;
+    expect(restored).not.toBeNull();
+    expect(restored).toMatchObject({ pendingChanges: null, runId: null, mode: "ask", plan: [] });
+    expect("pending" in restored).toBe(false);
+    expect(canSend(restored)).toBe(true);
+    expect(JSON.stringify(restored.messages.at(-1))).toContain("nothing was executed");
+    expect(restored.entries.map((e) => (e.kind === "changes" ? e.resolution : e.kind))).toEqual([
+      "user",
+      "decided",
+      "notice",
+      "expired",
+    ]);
+    expect(restored.entries[1]).toMatchObject({ results: [{ id: "c1", state: "done" }] });
+    expect(restored.entries[2]).toMatchObject({ tone: "limit", detail: "steps" });
+    // 再存一次就是新的形狀。
+    expect(deserializeTranscript(serializeTranscript(restored)!)).toEqual(restored);
+  });
+
+  it("提案指著別的 tool_use → 整包丟掉", () => {
+    expect(restoreFrom(legacy({ ...PROPOSAL, toolUseId: "toolu_write_1" }))).toBeNull();
+    expect(restoreFrom(legacy(null))).toBeNull();
+  });
+});
+
+describe("存起來的東西改得動,但換不到更多權限", () => {
+  it("讀不懂的工作方式退回每次都問;結果裡的外站連結不留", () => {
+    const state = applyChangesResolution(
+      applyChatOutcome(appendUserMessage(emptyTranscript(), "改"), changesOutcome()),
+      {
+        kind: "decided",
+        items: [{ id: "c1", toolName: "x", state: "done", adminUrl: "https://evil.test/admin/" }],
+        content: "{}",
+      },
+    );
+    const payload = payloadOf({ ...state, mode: "draft" });
+    expect(restoreFrom(payload)?.mode).toBe("draft");
+    const restored = restoreFrom({ ...payload, state: { ...payload.state, mode: "auto" } })!;
+    expect(restored.mode).toBe("ask");
+    const card = restored.entries.find((e) => e.kind === "changes");
+    expect(card?.kind === "changes" && card.results?.[0]?.adminUrl).toBeUndefined();
   });
 });

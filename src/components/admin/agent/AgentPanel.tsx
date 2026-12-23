@@ -2,35 +2,40 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Check } from "lucide-react";
 import { ThinkingOrb } from "thinking-orbs";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n/I18nProvider";
 import { usePrefersReducedMotion } from "@/lib/dotmatrix-hooks";
 import { RingDot } from "@/components/admin/dashboard/RingDot";
-import type { AgentChatOutcome, AgentLoopEvent } from "@/ext/agent-loop";
+import type { AgentChatOutcome, AgentLoopEvent, AgentMode, AgentToolCallLog } from "@/ext/agent-loop";
+import type { AgentChangeDecision, AgentChangeResult } from "@/ext/agent-runs";
 import { AskCard } from "./AskCard";
 import { CodeCard } from "./CodeCard";
 import { Composer } from "./Composer";
 import { DisplayCards } from "./DisplayCard";
 import { MessageBubble } from "./MessageBubble";
-import { ProposalCard } from "./ProposalCard";
+import { PlanCard } from "./PlanCard";
+import { OpenLink, ProposalCard } from "./ProposalCard";
 import { ToolCallsSection } from "./ToolCallsSection";
 import type { AgentToolSummary } from "./tools";
 import {
   appendUserMessage,
   applyAskResolution,
+  applyChangesProgress,
+  applyChangesResolution,
   applyChatOutcome,
   applyCodeResolution,
-  applyProposalResolution,
+  applyStopped,
+  canContinue,
   canSend,
   emptyTranscript,
 } from "./transcript";
 import type {
   AskAnswer,
   AskDecision,
+  ChangesDecision,
   CodeDecision,
-  ProposalDecision,
   TranscriptState,
 } from "./transcript";
 import { applyLoopEvent, emptyStreaming, splitSseFrames } from "./stream";
@@ -43,9 +48,9 @@ import {
 
 // docs/spec-admin-agent.md §5:/admin/agent 對話面板的本體。
 //
-// 這個元件只做三件事:接線 /chat 與 /execute、把 transcript.ts 的純函式串起來、
-// 渲染。**所有關於「對話應該長什麼樣」的規則都不在這裡** —— 尤其是「確認與取消
-// 兩條路都要補 tool_result」那一條,它住在 transcript.ts 並且有測試釘住。這裡若
+// 這個元件只做三件事:接線 /chat、/execute 與 /stop、把 transcript.ts 的純函式串起來、
+// 渲染。**所有關於「對話應該長什麼樣」的規則都不在這裡** —— 尤其是「卡片的
+// 每一條出口都要補 tool_result」那一條,它住在 transcript.ts 並且有測試釘住。這裡若
 // 自己拼一則訊息,那條規則就多了一個沒被測到的實作。
 //
 // server 是 stateless(spec §4):transcript 由本元件持有,每次 /chat 送完整份。
@@ -57,9 +62,16 @@ import {
 // state 一律回到初值,連下面那個 unmount effect 都會順手中止進行中的 /chat。
 // 本元件對外只負責**回報狀態**(onStatusChange),讓那顆按鈕知道自己該不該出現。
 //
-// 提案處置之後會**自動再打一次 /chat**:tool_result 接回去了,模型還沒看過它。
-// 少了這一步,admin 按下確認之後會看到一個結果卡然後沒有下文。反問卡(§4.6)的
-// 回答與關閉走同一條路 —— 它只是換一種 tool_result 內容。
+// 核可卡處置之後會**自動再打一次 /chat**:tool_result 接回去了,模型還沒看過它。
+// 少了這一步,admin 按下核可之後會看到一個結果卡然後沒有下文。反問卡(§4.6)的
+// 回答與關閉走同一條路 —— 它只是換一種 tool_result 內容。例外是提早停下來時送出的卡:
+// 人按過停止、或上限到了,處理完就停在那裡,等人按「繼續」。
+//
+// ── 長工作 ─────────────────────────────────────────────────────────────────
+// 一個請求只跑幾步;server 回 `paused` 時面板自己帶著 runId 接著送(runChat 的迴圈)。
+// 上限記在 server 的 run 上,`resume:true` 只表示「這不是人叫的」,所以面板多送幾次也不會
+// 多出額度。停止分兩段:第一下請 server 做完手上這一步就停(做完的都接得回來),第二下
+// 直接斷線。沒做完就停下來的每一種情況,transcript.ts 都會放一行說明,下面再給一顆「繼續」。
 //
 // ── §4.7:JS 沙盒 ───────────────────────────────────────────────────────────
 // 第三張會讓對話停下來的卡,而它是**唯一一張不等人**的:outcome 帶著程式碼進來,
@@ -91,9 +103,9 @@ import {
 // state 一變就寫回去。**讀回來的東西一定是合法的**(persist 的契約:不合法就回 null),
 // 所以這裡不必、也不該再補一層「修一修」——修出來的 transcript 沒有人驗得動。
 //
-// 還原之後帶著 pending / pendingAsk 是**正常狀態**,卡片會跟著回來、照樣可以確認或
-// 取消:/execute 只吃 toolName + args,不綁任何 session 或 hash(spec §8 已拍板),
-// 所以一張隔天才被按下的確認卡與剛長出來的那一張走的是同一條路。
+// 還原之後帶著 pendingChanges / pendingAsk 是**正常狀態**,卡片會跟著回來、照樣可以決定:
+// 變更的內容存在 server,這裡送出去的只有那一組的編號與每一項的決定。放太久 server 已經
+// 清掉的那一組會回 404,卡片標成過期,助理會知道什麼都沒執行。
 
 /** AI 設定在設定頁的那一區(?section= 是那一區的 id,見 components/admin/settings-nav.ts)。 */
 const AI_SETTINGS_HREF = "/admin/settings?section=core-ai";
@@ -132,6 +144,7 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
   const [executing, setExecuting] = useState(false);
   const [transport, setTransport] = useState<TransportError | null>(null);
   const [streaming, setStreaming] = useState<StreamingState | null>(null);
+  const [stopping, setStopping] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   /** 進行中的那一次 /chat。開新對話、重新送出、unmount 都要中止它 —— 不中止的話
    *  一個離開了的畫面仍在 server 上跑 8 步的 loop。 */
@@ -152,6 +165,8 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
    * 用 ref **同步**佔位就沒有這個縫。
    */
   const codeSettledRef = useRef<string | null>(null);
+  /** 這一次執行裡按過停止了嗎(同步讀得到的那一份;畫面用 stopping)。 */
+  const stopRef = useRef(false);
   /** 最新的 state。沙盒是非同步的,補結果時要接在**當下**那份 transcript 後面。 */
   const stateRef = useRef(state);
 
@@ -200,51 +215,76 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
     });
   }, [state.entries.length, busy, streaming]);
 
-  /** 送出目前的 transcript,把回應接上去。永不 throw。 */
-  async function runChat(next: TranscriptState): Promise<void> {
+  /** 送一次 /chat。讀不到 outcome、或 HTTP 沒有接受,都以 TransportFailure 丟出去。 */
+  async function requestChat(
+    current: TranscriptState,
+    resume: boolean,
+    signal: AbortSignal,
+    onRun: (id: string) => void,
+  ): Promise<AgentChatOutcome> {
+    const res = await fetch("/api/admin/agent/chat", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        // 這一個 header 就是「請串流」。server 沒帶它時的行為與 1.31.0 相同。
+        accept: "text/event-stream",
+      },
+      body: JSON.stringify({
+        messages: current.messages,
+        mode: current.mode,
+        ...(current.runId ? { runId: current.runId } : {}),
+        resume,
+      }),
+      signal,
+    });
+    if (!res.ok) throw new TransportFailure(transportCode(res.status));
+    const outcome = await readChatResponse(res, (event) => {
+      if (event.type === "run") onRun(event.id);
+      setStreaming((prev) => (prev ? applyLoopEvent(prev, event) : prev));
+    });
+    // 串流結束卻沒有 outcome —— 對 transcript 而言什麼都沒發生(server 那邊
+    // 可能已經做了事,但我們接不回來)。當傳輸層失敗處理,不亂接一段內容。
+    if (!outcome) throw new TransportFailure("unknown");
+    return outcome;
+  }
+
+  /**
+   * 送出 transcript,把回應接上去;server 說還沒做完(paused)就接著送。永不 throw。
+   * `resume`:這是面板自己接下去的,不是人叫的 —— 上限不重新算。
+   */
+  async function runChat(next: TranscriptState, resume: boolean): Promise<void> {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    stopRef.current = false;
 
-    setState(next);
+    // 跑的期間這一份就是真相:其他會改 state 的操作(送出、決定、換工作方式)都鎖著。
+    let current = next;
+    const commit = (state: TranscriptState): void => {
+      current = state;
+      setState(state);
+    };
+
+    commit(next);
     setBusy(true);
+    setStopping(false);
     setTransport(null);
-    setStreaming(emptyStreaming());
     try {
-      const res = await fetch("/api/admin/agent/chat", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          // 這一個 header 就是「請串流」。server 沒帶它時的行為與 1.31.0 相同。
-          accept: "text/event-stream",
-        },
-        body: JSON.stringify({ messages: next.messages }),
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        setTransport(
-          res.status === 429
-            ? "rate_limited"
-            : res.status === 401 || res.status === 403
-              ? "forbidden"
-              : "unknown",
-        );
-        return;
+      for (let again = resume; ; again = true) {
+        setStreaming(emptyStreaming());
+        const outcome = await requestChat(current, again, controller.signal, (runId) => {
+          // 一開始就記下來:停止鈕要用,斷線之後也才接得回同一次執行。
+          if (runId !== current.runId) commit({ ...current, runId });
+        });
+        commit(applyChatOutcome(current, outcome));
+        if (outcome.status !== "paused") return;
       }
-      const outcome = await readChatResponse(res, (event) =>
-        setStreaming((prev) => (prev ? applyLoopEvent(prev, event) : prev)),
-      );
-      if (!outcome) {
-        // 串流結束卻沒有 outcome —— 對 transcript 而言什麼都沒發生(server 那邊
-        // 可能已經做了事,但我們接不回來)。當傳輸層失敗處理,不亂接一段內容。
-        setTransport("unknown");
-        return;
-      }
-      setState((prev) => applyChatOutcome(prev, outcome));
     } catch (e) {
-      // 自己按下的中止不是錯誤(開新對話 / 離開頁面)。
-      if (!(e instanceof DOMException && e.name === "AbortError")) {
-        setTransport("network");
+      if (controller.signal.aborted) {
+        // 自己中止的不是錯誤。人按了停止就說一聲;離開頁面或被下一次取代就安靜結束。
+        if (stopRef.current && abortRef.current === controller) commit(applyStopped(current));
+      } else {
+        setTransport(e instanceof TransportFailure ? e.code : "network");
       }
     } finally {
       // 只有「還是當前這一次」才收尾。被後來的一次取代時,busy/streaming 屬於
@@ -258,47 +298,60 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
   }
 
   function onSend(text: string): void {
-    if (busy || !canSend(state)) return;
-    void runChat(appendUserMessage(state, text));
+    if (working || !canSend(state)) return;
+    void runChat(appendUserMessage(state, text), false);
   }
 
-  /** 確認卡的唯一執行入口(spec §4:真相只有一個入口 —— /execute)。 */
-  async function onConfirm(): Promise<void> {
-    const pending = state.pending;
-    if (!pending || executing || busy) return;
-    setExecuting(true);
-    let decision: ProposalDecision;
-    try {
-      const res = await fetch("/api/admin/agent/execute", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ toolName: pending.toolName, args: pending.args }),
+  /** 接著做沒做完的。最後一則已經是使用者那一側的(工具結果、沒送成的話)就原樣再送。 */
+  function onContinue(): void {
+    if (working || !canContinue(state)) return;
+    const waiting = state.messages.at(-1)?.role === "user";
+    void runChat(waiting ? state : appendUserMessage(state, t("agent.continue")), false);
+  }
+
+  /** 第一下:請 server 做完這一步就停。第二下(或還沒有執行可以停):直接斷線。 */
+  function onStop(): void {
+    const { runId } = stateRef.current;
+    const first = !stopRef.current;
+    stopRef.current = true;
+    if (first && runId) {
+      setStopping(true);
+      void requestStop(runId).then((ok) => {
+        if (!ok) abortRef.current?.abort();
       });
-      const body = (await res.json().catch(() => null)) as
-        | { ok?: boolean; result?: unknown; error?: string }
-        | null;
-      decision =
-        body && body.ok === true
-          ? { kind: "confirmed", ok: true, result: body.result }
-          : {
-              kind: "confirmed",
-              ok: false,
-              error: body?.error ?? `http_${res.status}`,
-            };
-    } catch {
-      // 連不上:這個動作**可能已經執行也可能沒有**,前端無從得知。仍然補一則
-      // tool_result(否則 transcript 帶著懸空的 tool_use,下一句話就送不出去),
-      // 並如實把不確定寫進去 —— 讓模型與 admin 都看得到要去核對,而不是假設失敗。
-      decision = { kind: "confirmed", ok: false, error: "network_error_outcome_unknown" };
+      return;
+    }
+    // 正在執行變更時沒有東西可以斷:做到一半的那一項停不下來,其餘的 server 不會再開始。
+    abortRef.current?.abort();
+  }
+
+  /** 核可卡的唯一出口:把決定送去 /execute,做完之後把結果接回對話。 */
+  async function onDecide(decision: AgentChangeDecision): Promise<void> {
+    const pending = state.pendingChanges;
+    if (!pending || working) return;
+    setExecuting(true);
+    setStopping(false);
+    setTransport(null);
+    stopRef.current = false;
+    let resolved: ChangesDecision | null = null;
+    try {
+      resolved = await executeChanges(pending.set.id, decision, (results) =>
+        setState((prev) => applyChangesProgress(prev, results)),
+      );
+    } catch (e) {
+      // 結果不明:卡片留著,再按一次就好。每一項只會執行一次,重送是安全的。
+      setTransport(e instanceof TransportFailure ? e.code : "network");
     }
     setExecuting(false);
-    await runChat(applyProposalResolution(state, decision));
+    if (!resolved) return;
+    const next = applyChangesResolution(state, resolved);
+    if (stopRef.current) setState(applyStopped(next));
+    else if (pending.stopped) setState(next);
+    else await runChat(next, true);
   }
 
-  function onCancel(): void {
-    if (!state.pending || executing || busy) return;
-    // 取消也要把結果接回去(見 transcript.ts 檔頭),然後讓模型知道它被否決了。
-    void runChat(applyProposalResolution(state, { kind: "cancelled" }));
+  function onModeChange(mode: AgentMode): void {
+    if (!working) setState((prev) => ({ ...prev, mode }));
   }
 
   /**
@@ -307,8 +360,9 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
    * admin 會看到自己按了一個選項然後沒有下文。**關閉走同一條路**,只是內容不同。
    */
   function onAskResolve(decision: AskDecision): void {
-    if (!state.pendingAsk || executing || busy) return;
-    void runChat(applyAskResolution(state, decision));
+    if (!state.pendingAsk || working) return;
+    // 人回答了 = 人叫的:步數重新算。
+    void runChat(applyAskResolution(state, decision), false);
   }
 
   function onAskAnswer(answer: AskAnswer): void {
@@ -329,7 +383,7 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
     // 跑完那條路上 worker 早就自己收掉了;被按掉那條路上這一行才是真的在殺它。
     codeAbortRef.current?.abort();
     codeAbortRef.current = null;
-    void runChat(applyCodeResolution(stateRef.current, decision));
+    void runChat(applyCodeResolution(stateRef.current, decision), true);
   }
 
   /**
@@ -374,14 +428,15 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
   }
 
   // 三種卡都鎖住 composer(一次只處理一張)。文案分開:被鎖住的人要知道自己該
-  // 做的是「按確認」、「回答問題」,還是「等它算完」。
-  const lockedNote = state.pending
+  // 做的是「決定變更」、「回答問題」,還是「等它算完」。
+  const lockedNote = state.pendingChanges
     ? t("agent.lockedByProposal")
     : state.pendingAsk
       ? t("agent.lockedByAsk")
       : state.pendingCode
         ? t("agent.lockedByCode")
         : null;
+  const plan = streaming?.plan ?? state.plan;
 
   return (
     // 高度的推導見 AgentPanelLoader(那裡同時要給載入中的佔位用同一個數字)。
@@ -420,26 +475,30 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
                 // 卡片是答案,摺疊區是內幕:先畫這一輪所有帶 display 的結果卡,
                 // 再接既有的「用了 N 個工具」摺疊列。順序不是排版偏好 —— 讀者要的
                 // 是數字,佐證放在數字下面才不會擋路(spec §5.1)。
+                // 草稿模式下它自己存的東西要看得見,不能只藏在摺疊區裡。
                 return (
                   <div key={entry.id} className="flex flex-col gap-2.5">
+                    <DraftsDone calls={entry.calls} />
                     <DisplayCards
                       displays={entry.calls.flatMap((call) =>
                         call.display ? [call.display] : [],
                       )}
                     />
-                    <ToolCallsSection calls={entry.calls} />
+                    {/* 更新任務清單不是「用了工具」:它就在輸入框上方。 */}
+                    <ToolCallsSection
+                      calls={entry.calls.filter((call) => call.toolName !== "core.plan.update")}
+                    />
                   </div>
                 );
-              case "proposal":
+              case "changes":
                 return (
                   <ProposalCard
                     key={entry.id}
-                    proposal={entry.proposal}
+                    set={entry.set}
                     resolution={entry.resolution}
-                    outcome={entry.outcome}
+                    results={entry.results}
                     running={executing && entry.resolution === "pending"}
-                    onConfirm={() => void onConfirm()}
-                    onCancel={onCancel}
+                    onDecide={(decision) => void onDecide(decision)}
                   />
                 );
               case "ask":
@@ -479,23 +538,101 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
           {streaming?.status && <StreamStatus status={streaming.status} step={streaming.step} />}
 
           {transport && <TransportNotice code={transport} />}
+          {!working && canContinue(state) && (
+            <button
+              type="button"
+              onClick={onContinue}
+              className="inline-flex h-9 w-fit items-center rounded-[calc(8px*var(--admin-radius-scale,1))] bg-surface px-3.5 text-[13px] font-medium text-ink/75 shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(20,18,22,0.07),0_1px_2px_-1px_rgba(20,18,22,0.06))] transition-[color,transform] duration-150 ease-out hover:text-ink active:scale-[0.96]"
+            >
+              {t("agent.continue")}
+            </button>
+          )}
           <div ref={bottomRef} />
         </div>
       </div>
 
       {/* composer 底下沒有東西了 —— 「開新對話」搬到了頁首那一行(見檔頭)。面板
           可視範圍本來就吃緊,一顆只有偶爾才按的按鈕不值得一整列。 */}
-      <div className="mx-auto w-full max-w-[46rem]">
+      <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-2">
+        {plan.length > 0 && (working || plan.some((step) => step.status !== "done")) && (
+          <PlanCard steps={plan} />
+        )}
         <Composer
           tools={tools}
-          disabled={lockedNote !== null || busy || executing}
+          disabled={lockedNote !== null || working}
           busy={busy}
           lockedNote={lockedNote}
+          mode={state.mode}
+          onModeChange={onModeChange}
           onSend={onSend}
+          onStop={working ? onStop : null}
+          stopping={stopping}
         />
       </div>
     </div>
   );
+}
+
+class TransportFailure extends Error {
+  constructor(readonly code: TransportError) {
+    super(code);
+  }
+}
+
+function transportCode(status: number): TransportError {
+  if (status === 429) return "rate_limited";
+  return status === 401 || status === 403 ? "forbidden" : "unknown";
+}
+
+/** 請 server 停下這次執行。連不上、或它不認得這次執行 → false。 */
+async function requestStop(runId: string): Promise<boolean> {
+  try {
+    const res = await fetch("/api/admin/agent/stop", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ runId }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** 連不上時再試幾次、等別的請求做完時多久問一次。 */
+const EXECUTE_TRIES = 3;
+const EXECUTE_WAIT_MS = 1_000;
+
+/**
+ * 執行一組變更直到做完。同一份決定可以放心重送(server 只認第一次的決定、每一項只做一次),
+ * 所以沒做完就再叫、斷線就重試。真的不行才丟 TransportFailure,卡片留在原地。
+ */
+async function executeChanges(
+  changeSetId: string,
+  decision: AgentChangeDecision,
+  onProgress: (results: AgentChangeResult[]) => void,
+): Promise<ChangesDecision> {
+  const wait = () => new Promise((resolve) => setTimeout(resolve, EXECUTE_WAIT_MS));
+  let failures = 0;
+  for (;;) {
+    const res = await fetch("/api/admin/agent/execute", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ changeSetId, ...decision }),
+    }).catch(() => null);
+    if (res?.status === 404) return { kind: "expired" };
+    if (!res || res.status >= 500) {
+      failures += 1;
+      if (failures >= EXECUTE_TRIES) throw new TransportFailure(res ? "unknown" : "network");
+      await wait();
+      continue;
+    }
+    if (!res.ok) throw new TransportFailure(transportCode(res.status));
+    const body = (await res.json()) as { done: boolean; items: AgentChangeResult[]; content?: string };
+    if (body.done) return { kind: "decided", items: body.items, content: body.content ?? "" };
+    onProgress(body.items);
+    // 另一個分頁(或剛才斷掉的那一次)正在做其中一項:等一下再問。
+    if (body.items.some((item) => item.state === "running")) await wait();
+  }
 }
 
 /**
@@ -600,6 +737,28 @@ function StreamStatus({
   );
 }
 
+/** 草稿模式下已經自己存好的那幾筆:一筆一行,打得開。 */
+function DraftsDone({ calls }: { calls: readonly AgentToolCallLog[] }) {
+  const t = useT();
+  const drafts = calls.flatMap((call) => (call.change?.state === "done" ? [call.change] : []));
+  if (drafts.length === 0) return null;
+  return (
+    <ul className="flex flex-col gap-1.5">
+      {drafts.map((draft, index) => (
+        <li key={index} className="flex items-start gap-2 text-[12.5px] leading-relaxed text-ink/60">
+          <Check className="mt-1 size-3.5 shrink-0 text-emerald-700" aria-label={t("agent.draftDone")} />
+          <span className="min-w-0 break-words">{draft.summary}</span>
+          {draft.adminUrl && (
+            <span className="mt-px shrink-0">
+              <OpenLink href={draft.adminUrl} />
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** 空狀態:一個安靜的 ring-dot 標記 + 一句話(admin-design-language.md)。 */
 function EmptyState() {
   const t = useT();
@@ -616,14 +775,15 @@ function EmptyState() {
   );
 }
 
-/** loop 層的告知:步數上限、或上游錯誤。錯誤碼決定文案,不是一句通用錯誤(spec §4.5)。 */
-function Notice({ tone, detail }: { tone: "maxSteps" | "error"; detail?: string }) {
+/** 沒做完就停下來的說明:哪一種上限、人按的停止、或上游錯誤。原因決定文案,不是一句通用錯誤(spec §4.5)。 */
+function Notice({ tone, detail }: { tone: "limit" | "stopped" | "error"; detail?: string }) {
   const t = useT();
 
-  if (tone === "maxSteps") {
+  if (tone !== "error") {
+    const reason = detail === "tokens" || detail === "repeat" || detail === "length" ? detail : "steps";
     return (
       <p className="rounded-[calc(10px*var(--admin-radius-scale,1))] bg-ink/[0.03] px-3 py-2 text-[12.5px] text-ink/50">
-        {t("agent.maxSteps")}
+        {tone === "stopped" ? t("agent.stopped") : t(`agent.limit.${reason}`)}
       </p>
     );
   }
@@ -640,7 +800,9 @@ function Notice({ tone, detail }: { tone: "maxSteps" | "error"; detail?: string 
             ? t("agent.error.outputTruncated")
             : detail === "empty_response"
               ? t("agent.error.emptyResponse")
-              : t("agent.error.generic", { detail: detail ?? "" });
+              : detail === "run_unavailable"
+                ? t("agent.error.runUnavailable")
+                : t("agent.error.generic", { detail: detail ?? "" });
 
   return (
     <div

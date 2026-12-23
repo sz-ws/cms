@@ -1,27 +1,35 @@
 "use client";
 
+import { useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { Check, Minus, Plus, X } from "lucide-react";
+import { ArrowUpRight, Check, Minus, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useImeGuard } from "@/lib/ime";
 import { useT } from "@/lib/i18n/I18nProvider";
+import { Checkbox } from "@/components/ui/checkbox";
 import { RingDot } from "@/components/admin/dashboard/RingDot";
-import type { AgentProposal } from "@/ext/agent-loop";
+import type { AgentChangeItem, AgentChangeSet } from "@/ext/agent-loop";
 import type { AgentPreview, AgentPreviewLine } from "@/ext/agent-preview";
-import type { ProposalOutcome, ProposalResolution } from "./transcript";
+import type { AgentChangeDecision, AgentChangeResult } from "@/ext/agent-runs";
+import type { ChangesResolution } from "./transcript";
 import { flattenArgs } from "./args";
 import { toolLeaf, toolNamespace } from "./tools";
 
-// docs/spec-admin-agent.md §5:**確認卡是整個 UX 的核心 surface**。
+// docs/spec-admin-agent.md §5:**核可卡是整個 UX 的核心 surface**。
 //
-// 它承載 spec §1.2 那條不可協商的規則:每個 write 動作都要人工確認,而且沒有跳過
-// 的選項。因此這張卡的設計目標不是「好看」,是**讓人看得懂自己在批准什麼**:
+// 助理這一輪準備好的變更全部在這一張卡上:一項一列,可以逐項取消勾選,按一次就決定整組。
+// 因此這張卡的設計目標不是「好看」,是**讓人看得懂自己在批准什麼**:
 //
 //   · 模型自己的說法在卡片**上方**(由 AgentPanel 以一般助理訊息渲染),不在卡裡
 //     —— 卡裡的每一個字都必須是 server 推導出來的事實,混進 LLM 生成的句子會讓
 //     admin 分不清哪一句可信。
-//   · summary 由 server 從 tool description 推導(agent-loop 的 proposalSummary),
-//     不是模型寫的。
+//   · summary 由 server 從 tool 推導(agent-tool-results 的 changeSummary),不是模型寫的;
+//     風險標示也是 server 依目前的資料判定的。
 //   · 參數表逐列攤開真正會送出去的 args(args.ts),而不是一團 JSON。
+//   · 決定之後,每一項各自說做了沒有。一項失敗不會藏在「已執行」後面。
+//
+// 只有一項時沒有勾選框:「要不要做」就是那兩顆按鈕。不要的時候可以順手寫一句理由,助理
+// 會照著改;理由選填,直接按 Enter 就是不附理由。
 //
 // 視覺沿 docs/admin-design-language.md:20px shell → 14px 卡 → 8px 控制項的同心
 // 圓角,shadow 而非 border 造層次,右對齊的表單動作列,主動作黑底白字。
@@ -31,19 +39,23 @@ import { toolLeaf, toolNamespace } from "./tools";
 // 位移(compositor-friendly),且 prefers-reduced-motion 時直接關掉。
 
 interface ProposalCardProps {
-  proposal: AgentProposal;
-  resolution: ProposalResolution;
-  outcome?: ProposalOutcome;
+  set: AgentChangeSet;
+  resolution: ChangesResolution;
+  /** 每一項的下場;執行中時是目前為止的進度。 */
+  results?: readonly AgentChangeResult[];
   /** 這張卡的 /execute 正在進行中。 */
   running: boolean;
-  onConfirm: () => void;
-  onCancel: () => void;
+  onDecide: (decision: AgentChangeDecision) => void;
 }
+
+/** 這麼多項以內,內容直接攤開;再多就收起來,先看得到整組有哪些。 */
+const OPEN_ITEMS_MAX = 3;
+const REASON_MAX_CHARS = 500;
 
 /** 動作列按鈕:黑底主動作 / 白底次動作,同 8px 圓角、同 h-9(admin 表單語彙)。 */
 function actionClasses(tone: "primary" | "secondary"): string {
   return cn(
-    "inline-flex h-9 items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-3.5 text-[13px] font-medium",
+    "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-3.5 text-[13px] font-medium",
     "transition-[background-color,box-shadow,transform,opacity] duration-150 ease-out",
     "active:scale-[0.96] disabled:pointer-events-none disabled:opacity-45",
     tone === "primary"
@@ -52,37 +64,108 @@ function actionClasses(tone: "primary" | "secondary"): string {
   );
 }
 
-function ResolutionLine({
-  resolution,
-  outcome,
-}: {
-  resolution: ProposalResolution;
-  outcome?: ProposalOutcome;
-}) {
+const TOGGLE_CLASSES =
+  "w-fit cursor-pointer list-none py-0.5 text-[11.5px] text-ink/40 transition-colors duration-150 hover:text-ink/70";
+
+/** 一項的下場:做了(可以打開來看)、失敗(為什麼)、沒做(為什麼)。 */
+function ResultLine({ result }: { result: AgentChangeResult }) {
   const t = useT();
-  if (resolution === "cancelled") {
+  const { state } = result;
+  if (state === "done") {
     return (
-      <p className="text-[12px] text-ink/40">{t("agent.proposal.cancelled")}</p>
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink/55">
+        <span className="inline-flex items-center gap-1.5">
+          <Check className="size-3.5 text-emerald-700" />
+          {t("agent.changes.state.done")}
+        </span>
+        {result.adminUrl && <OpenLink href={result.adminUrl} />}
+      </p>
     );
   }
-  const ok = outcome?.ok ?? false;
-  return (
-    <div className="flex flex-col gap-1.5">
-      <p
-        className={cn(
-          "flex items-center gap-1.5 text-[12px]",
-          ok ? "text-ink/55" : "text-red-700",
+  if (state === "failed" || state === "stale") {
+    return (
+      <div className="flex flex-col gap-1">
+        <p className="flex items-start gap-1.5 text-[12px] text-red-700">
+          <X className="mt-0.5 size-3.5 shrink-0" />
+          {state === "stale" ? t("agent.changes.state.stale") : t("agent.changes.state.failed")}
+        </p>
+        {state === "failed" && result.error && (
+          <p className="max-h-24 overflow-auto rounded-[calc(8px*var(--admin-radius-scale,1))] bg-ink/[0.035] px-2.5 py-1.5 font-mono text-[10.5px] leading-relaxed break-words whitespace-pre-wrap text-ink/55">
+            {result.error}
+          </p>
         )}
-      >
-        {ok ? <Check className="size-3.5" /> : <X className="size-3.5" />}
-        {ok ? t("agent.proposal.done") : t("agent.proposal.failed")}
-      </p>
-      {outcome?.detail && (
-        <pre className="max-h-40 overflow-auto rounded-[calc(8px*var(--admin-radius-scale,1))] bg-ink/[0.035] px-2.5 py-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap text-ink/55">
-          {outcome.detail}
-        </pre>
+      </div>
+    );
+  }
+  return (
+    <p className="text-[12px] text-ink/40">
+      {state === "rejected" ? t("agent.changes.state.rejected") : t("agent.changes.state.waiting")}
+    </p>
+  );
+}
+
+/** 開新分頁:離開這一頁會中止正在跑的工作。 */
+export function OpenLink({ href }: { href: string }) {
+  const t = useT();
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener"
+      className="inline-flex items-center gap-0.5 text-[12px] font-medium text-ink/70 underline decoration-ink/20 underline-offset-2 transition-colors duration-150 hover:text-ink"
+    >
+      {t("agent.changes.open")}
+      <ArrowUpRight className="size-3" />
+    </a>
+  );
+}
+
+function RiskLabel({ risk }: { risk: AgentChangeItem["risk"] }) {
+  const t = useT();
+  return (
+    <span
+      className={cn(
+        "w-fit shrink-0 rounded-[calc(5px*var(--admin-radius-scale,1))] px-1.5 py-px text-[10.5px]",
+        risk === "draft" ? "bg-ink/[0.035] text-ink/45" : "bg-ink/[0.07] text-ink/70",
       )}
-    </div>
+    >
+      {t(`agent.changes.risk.${risk}`)}
+    </span>
+  );
+}
+
+function ReasonInput({
+  value,
+  onChange,
+  onEnter,
+  autoFocus = false,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onEnter?: () => void;
+  autoFocus?: boolean;
+}) {
+  const t = useT();
+  const ime = useImeGuard();
+  return (
+    <input
+      type="text"
+      value={value}
+      maxLength={REASON_MAX_CHARS}
+      // 只在人剛按了「不要」之後出現,下一步就是打字或 Enter。
+      autoFocus={autoFocus}
+      aria-label={t("agent.changes.reason")}
+      placeholder={t("agent.changes.reason")}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={(e) => {
+        if (ime.isComposingKey(e) || e.key !== "Enter") return;
+        e.preventDefault();
+        onEnter?.();
+      }}
+      onCompositionStart={ime.onCompositionStart}
+      onCompositionEnd={ime.onCompositionEnd}
+      className="h-9 w-full min-w-0 rounded-[calc(8px*var(--admin-radius-scale,1))] bg-ink/[0.03] px-2.5 text-[12.5px] text-ink/85 outline-none placeholder:text-ink/35 focus-visible:shadow-[0_0_0_1px_rgba(20,18,22,0.14)]"
+    />
   );
 }
 
@@ -186,17 +269,92 @@ function ChangesPreview({ preview }: { preview: AgentPreview }) {
   );
 }
 
-export function ProposalCard({
-  proposal,
-  resolution,
-  outcome,
-  running,
-  onConfirm,
-  onCancel,
-}: ProposalCardProps) {
+/** 一項的內容:有預覽就畫預覽、參數收在後面;沒有就是參數表。 */
+function ItemContent({ item }: { item: AgentChangeItem }) {
+  const t = useT();
+  if (!item.preview) {
+    return (
+      <div className="flex flex-col gap-1.5">
+        <p className="text-[11.5px] font-medium text-ink/45">{t("agent.proposal.args")}</p>
+        <ArgsTable args={item.args} />
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-[11.5px] font-medium text-ink/45">{t("agent.proposal.changes")}</p>
+      <ChangesPreview preview={item.preview} />
+      {/* 參數還是看得到,只是收在後面:有預覽時,它不再是判斷的依據。 */}
+      <details>
+        <summary className={TOGGLE_CLASSES}>{t("agent.proposal.showArgs")}</summary>
+        <div className="mt-1.5">
+          <ArgsTable args={item.args} />
+        </div>
+      </details>
+    </div>
+  );
+}
+
+function ItemHeading({ item }: { item: AgentChangeItem }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <p className="min-w-0 font-mono text-[11px] break-all lowercase">
+          <span className="text-ink/35">{toolNamespace(item.toolName)}.</span>
+          <span className="text-ink/75">{toolLeaf(item.toolName)}</span>
+        </p>
+        <RiskLabel risk={item.risk} />
+      </div>
+      <p className="text-[14px] leading-relaxed break-words text-ink/85">{item.summary}</p>
+    </div>
+  );
+}
+
+/** 決定之後,卡片標題的那一句。每一項的細節在各自的列上。 */
+function headingKey(
+  resolution: ChangesResolution,
+  results: readonly AgentChangeResult[],
+): "agent.proposal.done" | "agent.proposal.failed" | "agent.proposal.cancelled" | "agent.changes.partly" | "agent.changes.expired" {
+  if (resolution === "expired") return "agent.changes.expired";
+  const done = results.filter((result) => result.state === "done").length;
+  if (done === results.length && done > 0) return "agent.proposal.done";
+  if (done > 0) return "agent.changes.partly";
+  return results.some((result) => result.state !== "rejected") ? "agent.proposal.failed" : "agent.proposal.cancelled";
+}
+
+export function ProposalCard({ set, resolution, results = [], running, onDecide }: ProposalCardProps) {
   const t = useT();
   const reduced = useReducedMotion();
+  /** 取消勾選的項目 → 理由(可以是空的)。 */
+  const [skipped, setSkipped] = useState<ReadonlyMap<string, string>>(new Map());
+  /** 按了「不要」之後:整組的理由。null = 還沒按。 */
+  const [declining, setDeclining] = useState<string | null>(null);
+
   const pending = resolution === "pending";
+  const single = set.items.length === 1;
+  const approved = set.items.filter((item) => !skipped.has(item.id));
+  const resultOf = new Map(results.map((result) => [result.id, result]));
+
+  function setSkip(id: string, reason: string | null): void {
+    const next = new Map(skipped);
+    if (reason === null) next.delete(id);
+    else next.set(id, reason);
+    setSkipped(next);
+  }
+
+  function decide(approve: readonly AgentChangeItem[], fallbackReason = ""): void {
+    if (running) return;
+    const ids = new Set(approve.map((item) => item.id));
+    onDecide({
+      approve: [...ids],
+      reject: set.items
+        .filter((item) => !ids.has(item.id))
+        .map((item) => {
+          const reason = (skipped.get(item.id) || fallbackReason).trim();
+          return { id: item.id, ...(reason ? { reason } : {}) };
+        }),
+    });
+  }
 
   return (
     <motion.div
@@ -223,74 +381,104 @@ export function ProposalCard({
           {/* 靜態 ring-dot。等待中不閃、不跳、不呼吸 —— 見檔頭的動效紅線。 */}
           <RingDot accent={pending} />
           <span className="text-[11.5px] text-ink/40">
-            {pending
-              ? t("agent.proposal.heading")
-              : resolution === "cancelled"
-                ? t("agent.proposal.cancelled")
-                : outcome?.ok
-                  ? t("agent.proposal.done")
-                  : t("agent.proposal.failed")}
+            {!pending
+              ? t(headingKey(resolution, results))
+              : single
+                ? t("agent.proposal.heading")
+                : t("agent.changes.heading", { count: set.items.length })}
           </span>
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <p className="font-mono text-[11px] lowercase">
-            <span className="text-ink/35">{toolNamespace(proposal.toolName)}.</span>
-            <span className="text-ink/75">{toolLeaf(proposal.toolName)}</span>
-          </p>
-          <p className="text-[14px] leading-relaxed text-ink/85">
-            {proposal.summary}
-          </p>
-        </div>
+        <ul className="flex flex-col divide-y divide-ink/[0.06]">
+          {set.items.map((item) => {
+            const reason = skipped.get(item.id);
+            const result = resultOf.get(item.id);
+            const choosable = pending && !single;
+            return (
+              <li key={item.id} className="flex items-start gap-3 py-3.5 first:pt-0 last:pb-0">
+                {choosable && (
+                  <Checkbox
+                    checked={reason === undefined}
+                    disabled={running}
+                    aria-label={item.summary}
+                    onCheckedChange={(checked) => setSkip(item.id, checked ? null : "")}
+                    className="mt-0.5"
+                  />
+                )}
+                <div className="flex min-w-0 flex-1 flex-col gap-2.5">
+                  <div className={cn(reason !== undefined && "opacity-45")}>
+                    <ItemHeading item={item} />
+                  </div>
+                  {choosable && reason !== undefined && !running && (
+                    <ReasonInput value={reason} onChange={(value) => setSkip(item.id, value)} />
+                  )}
+                  {single ? (
+                    <ItemContent item={item} />
+                  ) : (
+                    <details open={pending && set.items.length <= OPEN_ITEMS_MAX}>
+                      <summary className={TOGGLE_CLASSES}>{t("agent.changes.details")}</summary>
+                      <div className="mt-1.5">
+                        <ItemContent item={item} />
+                      </div>
+                    </details>
+                  )}
+                  {result && (!pending || running) && <ResultLine result={result} />}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
 
-        {proposal.preview ? (
-          <div className="flex flex-col gap-2">
-            <p className="text-[11.5px] font-medium text-ink/45">{t("agent.proposal.changes")}</p>
-            <ChangesPreview preview={proposal.preview} />
-            {/* 參數還是看得到,只是收在後面:有預覽時,它不再是判斷的依據。 */}
-            <details className="group">
-              <summary className="w-fit cursor-pointer list-none text-[11.5px] text-ink/40 transition-colors duration-150 hover:text-ink/70">
-                {t("agent.proposal.showArgs")}
-              </summary>
-              <div className="mt-1.5">
-                <ArgsTable args={proposal.args} />
-              </div>
-            </details>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-1.5">
-            <p className="text-[11.5px] font-medium text-ink/45">{t("agent.proposal.args")}</p>
-            <ArgsTable args={proposal.args} />
-          </div>
-        )}
-
-        {pending ? (
+        {pending && (
           <>
             <p className="text-[11.5px] leading-relaxed text-ink/35">
-              {t("agent.proposal.note")}
+              {t(single ? "agent.proposal.note" : "agent.changes.note")}
             </p>
+            {declining !== null && !running && (
+              <ReasonInput
+                autoFocus
+                value={declining}
+                onChange={setDeclining}
+                onEnter={() => decide([], declining)}
+              />
+            )}
             {/* 表單動作靠右,主動作最右(admin-design-language.md「Controls」)。 */}
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={onCancel}
-                disabled={running}
-                className={actionClasses("secondary")}
-              >
-                {t("agent.proposal.cancel")}
-              </button>
-              <button
-                type="button"
-                onClick={onConfirm}
-                disabled={running}
-                className={actionClasses("primary")}
-              >
-                {running ? t("agent.proposal.running") : t("agent.proposal.confirm")}
-              </button>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {declining !== null && !running ? (
+                <>
+                  <button type="button" onClick={() => setDeclining(null)} className={actionClasses("secondary")}>
+                    {t("agent.changes.back")}
+                  </button>
+                  <button type="button" onClick={() => decide([], declining)} className={actionClasses("primary")}>
+                    {t(single ? "agent.changes.decline" : "agent.changes.declineAll")}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setDeclining("")}
+                    disabled={running}
+                    className={actionClasses("secondary")}
+                  >
+                    {t(single ? "agent.changes.decline" : "agent.changes.declineAll")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => decide(approved)}
+                    disabled={running || approved.length === 0}
+                    className={actionClasses("primary")}
+                  >
+                    {running
+                      ? t("agent.proposal.running")
+                      : single
+                        ? t("agent.proposal.confirm")
+                        : t("agent.changes.approve", { count: approved.length })}
+                  </button>
+                </>
+              )}
             </div>
           </>
-        ) : (
-          <ResolutionLine resolution={resolution} outcome={outcome} />
         )}
       </div>
     </motion.div>
