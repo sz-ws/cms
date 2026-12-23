@@ -252,7 +252,7 @@ export interface ContentQuery {
 export interface ContentUpdateOptions {
   /**
    * 呼叫端手上那一份的 `updatedAt`。跟資料庫裡的對不上(別人先存了)→ 不寫,丟
-   * ContentConflictError(dx/content-provider.ts)。省略 = 不檢查,直接套用。
+   * ContentConflictError(dx/content-provider.ts)。省略 = 不檢查,送來的欄位套在最新的那一份上。
    */
   expectedUpdatedAt?: number;
 }

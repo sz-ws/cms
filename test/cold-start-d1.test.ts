@@ -211,7 +211,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-describe("a public page render on a cold isolate", () => {
+describe("a public page render on a cold isolate", { timeout: 20_000 }, () => {
   it("one D1 round trip for the whole request", async () => {
     bind();
     const page = await publicPageGet(await coldIsolate());

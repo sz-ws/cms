@@ -1979,4 +1979,6 @@
 // accept several ids; `CommerceOrdersTable` accepts `emptyText`.
 // Unversioned (2026-12-23): `ContentQuery.total: false` skips counting the matches; `total` is then the number of items
 // returned. Left out, nothing changes. Migration 0035 adds two indexes.
+// Unversioned (2026-12-23): `ContentProvider.update` without `expectedUpdatedAt` applies its fields to the newest copy
+// of the entry; it throws `ContentConflictError` only when it loses to other writers ten times in a row.
 export const CORE_API_VERSION = "2.3.0";

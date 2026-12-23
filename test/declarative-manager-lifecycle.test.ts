@@ -83,6 +83,19 @@ describe("declarative lifecycle → publicContentChanged (2.0)", () => {
   });
 });
 
+describe("uninstalling with its content", () => {
+  it("the deleted text does not stay behind in the search index", async () => {
+    await d1().exec(
+      "CREATE VIRTUAL TABLE IF NOT EXISTS content_fts USING fts5(content_id UNINDEXED, type_key UNINDEXED, locale UNINDEXED, title, body); DELETE FROM content_fts;",
+    );
+    const insert = d1().prepare("INSERT INTO content_fts (content_id, type_key, locale, title, body) VALUES (?, ?, 'en', 't', 'a customer wrote this')");
+    await d1().batch([insert.bind("a", "demo.message"), insert.bind("b", "demo2.message"), insert.bind("c", "other.post")]);
+    const left = async () => (await d1().prepare("SELECT content_id FROM content_fts ORDER BY content_id").all()).results.map((r) => r.content_id);
+    await uninstallDeclarative("demo", true);
+    expect(await left()).toEqual(["b", "c"]);
+  });
+});
+
 describe("declarative manager revision lifecycle", () => {
   it("advances revision through disable and enable claims", async () => {
     await disableDeclarative("demo");

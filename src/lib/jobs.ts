@@ -117,9 +117,6 @@ function errorMessage(e: unknown): string {
 interface DueRow {
   id: string;
   type: string;
-  /** migrations/0011:FTS 重新索引要帶 locale(每個 locale 列各自獨立排程)。 */
-  locale: string;
-  data: string;
 }
 
 function parseData(raw: string): Record<string, unknown> {
@@ -141,8 +138,6 @@ const publishDueJob: CoreJob = {
       .select({
         id: contents.id,
         type: contents.type,
-        locale: contents.locale,
-        data: contents.data,
       })
       .from(contents)
       .where(
@@ -168,20 +163,23 @@ const publishDueJob: CoreJob = {
       // 不再匹配 → RETURNING 空 → 略過,確保 hook/index 不重複觸發。
       const flipped = await db()
         .update(contents)
-        .set({ status: "published", updatedAt: now, publishAt: null })
+        .set({ status: "published", updatedAt: sql`max(${now}, ${contents.updatedAt} + 1)`, publishAt: null })
         .where(
           and(
             eq(contents.id, row.id),
             eq(contents.status, "draft"),
-            isNotNull(contents.publishAt),
+            // 再比一次時間:撈出來之後編輯者可能剛把它延到以後。
+            lte(contents.publishAt, now),
           ),
         )
-        .returning({ id: contents.id });
+        .returning({ locale: contents.locale, data: contents.data });
       if (flipped.length === 0) continue;
 
       processed++;
       await totalsChanged(row.type); // updated_at 是這一輪開始的時間,可能比別人剛存的舊
-      const data = parseData(row.data);
+      // 發佈出去的是現在這一列,不是撈的時候那一份。
+      const { locale, data: raw } = flipped[0];
+      const data = parseData(raw);
 
       // hook:與 CoreContentProvider.update 同形狀 payload。doAction 內部已逐 handler
       // catch,不會 throw;仍以 try/catch 圍住 runtime 取得過程(best-effort)。
@@ -199,7 +197,7 @@ const publishDueJob: CoreJob = {
 
       // FTS 重建(best-effort,同 CoreContentProvider.index 哲學)。
       try {
-        await indexContentEntry(row.id, row.type, row.locale, data);
+        await indexContentEntry(row.id, row.type, locale, data);
       } catch (e) {
         console.error("[jobs:publish-due] reindex failed", row.id, e);
       }
