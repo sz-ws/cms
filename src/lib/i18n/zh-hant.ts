@@ -547,6 +547,10 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
     "此程式碼擴充功能沒有宣告 Core API 契約。",
   "extensions.unavailable.migration":
     "必要的資料庫 migration 失敗，會在下一個請求重新嘗試。",
+  "extensions.unavailable.manifest":
+    "這個擴充功能存下來的定義讀不出來，所以它提供的東西都沒有在執行。內容都還在。要修好它，請解除安裝（不要勾選刪除內容）、重新安裝，再把設定填一次。",
+  "extensions.unavailable.manifestRollback":
+    "這個擴充功能存下來的定義讀不出來，所以它提供的東西都沒有在執行。內容都還在。可以在下面換回上一版。",
   "extensions.unavailable.load": "此擴充功能無法準備為 runtime。",
   "extensions.disable": "停用",
   "extensions.enable": "啟用",
@@ -565,7 +569,7 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "extensions.rollback.title": "上一版",
   "extensions.rollback.desc": "更新前裝的是 {version}。",
   "extensions.rollback.action": "換回 {version}",
-  "extensions.rollback.confirm": "換回 {version}？內容不會受影響,之後也能再換回來。",
+  "extensions.rollback.confirm": "換回 {version}？如果會影響現有內容,會先列出來讓你確認。之後也能再換回來。",
   "extensions.rollback.error.migrations": "這兩版的資料表不同,無法換回。",
   "extensions.rollback.error.settings": "這兩版的設定格式不同,無法換回。",
   "extensions.rollback.error.scripts": "上一版的前台程式需要重新核准,不能在這裡換回。",
@@ -581,6 +585,23 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "extensions.sheet.scriptsStop": "停用",
   "extensions.sheet.scriptsReview": "檢查並啟用",
   "extensions.sheet.scriptsDesc": "停用後，下一次開頁面就不會再載入。重新啟用要再檢查一次。",
+
+  // ContentChangesDialog
+  "contentChanges.title": "{name} {version} 會影響現有內容",
+  "contentChanges.lead": "目前什麼都還沒動。繼續的話，已經有的內容會變成這樣：",
+  "contentChanges.entries": "{count} 筆",
+  "contentChanges.typeRemoved": "這一版不再有這種內容。這些內容還留在資料庫裡，但後台和前台都看不到了。",
+  "contentChanges.fieldRemoved": "這個欄位拿掉了。填過的資料還留在資料庫裡，但不會再顯示。",
+  "contentChanges.nestedFieldRemoved": "這個欄位拿掉了。填過的資料，在那一筆內容下次儲存時會被刪掉。",
+  "contentChanges.typeChanged":
+    "這個欄位換成另一種資料了。填過的資料可能顯示不正確，也可能要先改好才能儲存。",
+  "contentChanges.optionsRemoved": "不能再選：{options}。這些內容正在用，要改選別的才能儲存。",
+  "contentChanges.blockRemoved": "這種區塊拿掉了。這些內容正在用，它不會再顯示，要先刪掉才能儲存。",
+  "contentChanges.limitLowered": "現在最多 {max} 個。這些內容超過了，要先刪掉一些才能儲存。",
+  "contentChanges.required": "這個欄位變成必填。這些內容還沒填，要補上才能儲存。",
+  "contentChanges.stale": "你看的這段時間內容有變動，這是最新的清單。",
+  "contentChanges.confirmUpdate": "仍要更新",
+  "contentChanges.confirmRollback": "仍要換回",
 
   // ScriptReviewDialog
   "scripts.title": "檢查 {name} 的 script",
@@ -801,6 +822,7 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "registryBrowser.detail.provider": "提供者",
   "registryBrowser.detail.madeBy": "作者",
   "registryBrowser.detail.terms": "條款",
+  "registryBrowser.error.installedBroken": "已安裝的這一份讀不出來。到「已安裝」點開它，看怎麼處理。",
   "registryBrowser.error.sourceChanged": "目前裝的版本來自另一個來源，請到這個插件的頁面確認改用這個來源。",
   "registryBrowser.error.missingPlugins": "要先安裝並啟用：{names}",
   "registryBrowser.error.notEntitled": "尚未開通。",

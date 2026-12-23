@@ -20,6 +20,8 @@ import { runVersionList } from "./versions.js";
 import { runDeploy } from "./deploy/deploy.js";
 import { runInit } from "./init.js";
 import { runPreflightCommand, runSecretsCommand } from "./kept.js";
+import { runBackup } from "./backup/backup.js";
+import { runRestore } from "./backup/restore.js";
 import { runCiInit, runCiToken } from "./ci.js";
 import { runDestroy } from "./destroy.js";
 import { runDomainAdd, runDomainList, runDomainRemove } from "./domain.js";
@@ -50,6 +52,8 @@ const HANDLERS: Record<string, Handler> = {
   "secret delete": runSecretDelete,
   "ci token": runCiToken,
   "ci init": runCiInit,
+  backup: runBackup,
+  restore: runRestore,
   destroy: runDestroy,
   "plugin list": runPluginList,
   "plugin configure": runPluginConfigure,

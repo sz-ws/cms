@@ -115,11 +115,12 @@ export const spawnExecutor: Executor = (cmd, args, opts) =>
 
     let stdout = "";
     let stderr = "";
-    child.stdout?.on("data", (c: Buffer) => {
-      stdout += c.toString("utf8");
+    // setEncoding,不是逐塊 toString:一個中文字可能跨在兩塊之間,逐塊轉會變成亂碼。
+    child.stdout?.setEncoding("utf8").on("data", (c: string) => {
+      stdout += c;
     });
-    child.stderr?.on("data", (c: Buffer) => {
-      stderr += c.toString("utf8");
+    child.stderr?.setEncoding("utf8").on("data", (c: string) => {
+      stderr += c;
     });
     child.on("error", (e: NodeJS.ErrnoException) => reject(e.code === "ENOENT" ? new ProgramMissingError(cmd) : e));
     child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));

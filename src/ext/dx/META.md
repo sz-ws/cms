@@ -6,8 +6,9 @@
   - `manifest.ts`: zod schema + `parseManifest()`.
   - `runtime.ts`: dynamic-imported `getExtRuntime()` accessors (breaks registry↔loader TDZ).
   - `loader.ts`: assembles `ExtRuntime`.
-  - `interpret.tsx`: row → `Extension` translator.
+  - `interpret.tsx`: row → `Extension` translator. A stored manifest that no longer parses comes back `invalid` with the reason; the loader lists it in `unavailableById` as `manifest-invalid`, and the admin's extensions page shows it.
   - `surfaces.ts`: progressive override surface-id scheme.
+  - `content-contract.ts`: what an update (or going back a version) does to entries that already exist, counted in D1; the install route answers 409 with the list until its hash is sent back.
   - `content-provider.ts`: default ContentProvider over shared `contents`.
   - `crud.ts`: auto-CRUD API route builders.
   - `webhook.ts`: `on:` action webhook dispatcher.

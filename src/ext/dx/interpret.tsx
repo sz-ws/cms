@@ -87,7 +87,7 @@ export interface DeclarativeRow {
 export type ManifestInterpretation =
   | { status: "ready"; extension: Extension }
   | { status: "incompatible"; coreApi: string }
-  | { status: "invalid" };
+  | { status: "invalid"; error: string };
 
 /** local content type name → def(供 view/route 查找)。 */
 function typeByName(
@@ -412,12 +412,12 @@ export function interpretManifest(row: DeclarativeRow): ManifestInterpretation {
     json = JSON.parse(row.manifest);
   } catch {
     console.error(`[dx:interpret] ext=${row.id} manifest not valid JSON`);
-    return { status: "invalid" };
+    return { status: "invalid", error: "manifest is not valid JSON" };
   }
   const parsed = parseManifest(json);
   if (!parsed.ok || !parsed.manifest) {
     console.error(`[dx:interpret] ext=${row.id} invalid manifest: ${parsed.error}`);
-    return { status: "invalid" };
+    return { status: "invalid", error: parsed.error ?? "unknown error" };
   }
   const manifest = parsed.manifest;
   if (!isManifestCompatible(manifest)) {

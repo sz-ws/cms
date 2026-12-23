@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { describeInstallError } from "./useInstallFlow";
 import { ScriptReviewDialog } from "./ScriptReviewDialog";
+import { ContentChangesDialog, contentReviewOf, type ContentReview } from "./ContentChangesDialog";
 import type { DeclarativeScript } from "@/ext/dx/scripts";
 
 // 開發模式的 manifest 撰寫迴圈。
@@ -59,14 +60,41 @@ export function DevInstallDialog({
     hash: string;
   } | null>(null);
 
-  async function post(id: string, manifest: unknown, approveScripts?: string) {
+  // 更新會影響既有內容時同樣回 409;scripts 核准過的話一起帶著再送。
+  const [contentReview, setContentReview] = useState<{
+    id: string;
+    name: string;
+    manifest: unknown;
+    approveScripts?: string;
+    review: ContentReview;
+  } | null>(null);
+
+  async function post(
+    id: string,
+    manifest: unknown,
+    approvals: { approveScripts?: string; approveContentChanges?: string } = {},
+  ) {
     const res = await fetch("/api/registry/install", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id, manifest, ...(approveScripts ? { approveScripts } : {}) }),
+      body: JSON.stringify({ id, manifest, ...approvals }),
     });
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     return { ok: res.ok, body };
+  }
+
+  /** 回應是「要先確認內容影響」就開那個畫面。 */
+  function askAboutContent(
+    id: string,
+    manifest: unknown,
+    body: Record<string, unknown>,
+    approveScripts?: string,
+  ): boolean {
+    const affected = contentReviewOf(body);
+    if (!affected) return false;
+    const name = displayName((manifest as { name?: unknown }).name) ?? id;
+    setContentReview({ id, name, manifest, approveScripts, review: affected });
+    return true;
   }
 
   async function install() {
@@ -103,6 +131,7 @@ export function DevInstallDialog({
           });
           return;
         }
+        if (askAboutContent(id, manifest, body)) return;
         setError(describeInstallError(body));
         return;
       }
@@ -124,13 +153,36 @@ export function DevInstallDialog({
     if (!review) return;
     setBusy(true);
     try {
-      const { ok, body } = await post(review.id, review.manifest, review.hash);
+      const { ok, body } = await post(review.id, review.manifest, { approveScripts: review.hash });
       if (ok) {
         setReview(null);
         done();
       } else {
-        setError(describeInstallError(body));
+        if (!askAboutContent(review.id, review.manifest, body, review.hash)) setError(describeInstallError(body));
         setReview(null);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Install failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmContent() {
+    if (!contentReview) return;
+    const { id, manifest, approveScripts, review: seen } = contentReview;
+    setBusy(true);
+    try {
+      const { ok, body } = await post(id, manifest, {
+        ...(approveScripts ? { approveScripts } : {}),
+        approveContentChanges: seen.hash,
+      });
+      if (ok) {
+        setContentReview(null);
+        done();
+      } else if (!askAboutContent(id, manifest, body, approveScripts)) {
+        setError(describeInstallError(body));
+        setContentReview(null);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Install failed.");
@@ -188,6 +240,17 @@ export function DevInstallDialog({
           error={null}
           onCancel={() => setReview(null)}
           onConfirm={() => void approve()}
+        />
+      )}
+      {contentReview && (
+        <ContentChangesDialog
+          extensionName={contentReview.name}
+          review={contentReview.review}
+          confirmLabel="Update anyway"
+          submitting={busy}
+          error={null}
+          onCancel={() => setContentReview(null)}
+          onConfirm={() => void confirmContent()}
         />
       )}
     </Dialog>

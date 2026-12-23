@@ -356,6 +356,14 @@ describe("cms destroy", () => {
     expect(writes(h.port)).toEqual([]);
   });
 
+  it("suggests a backup command that works on this database", async () => {
+    const h = harness(cloud());
+    expect(await run(h, ["destroy", "--dry-run"])).toBe(0);
+    expect(h.out()).toContain("Back up first: cms backup");
+    // It refuses a database with a virtual table, and every site has one (search).
+    expect(h.out()).not.toContain("d1 export");
+  });
+
   it("refuses a non-empty bucket before deleting anything (exit 4)", async () => {
     const state = cloud();
     state.nonEmpty = ["cms-acme-next-cache"];
