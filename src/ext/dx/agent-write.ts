@@ -14,6 +14,8 @@ import {
   changePreview,
   contentWarnings,
   entriesRisk,
+  entryAdminUrl,
+  entrySubject,
   entryTitle,
   fieldChangeLines,
   headingLine,
@@ -234,12 +236,22 @@ export function updateManyTool(): AgentTool {
       const count = Array.isArray(items) ? items.length : 0;
       const type = readStringArg(args, "type");
       return locale === "zh-Hant"
-        ? `一次更新 ${count} 筆內容${type ? `(${type})` : ""}`
-        : `Update ${count} entries${type ? ` (${type})` : ""} at once`;
+        ? `更新 ${count} 筆內容${type ? `(${type})` : ""}`
+        : `Update ${count} ${count === 1 ? "entry" : "entries"}${type ? ` (${type})` : ""}`;
     },
     risk: async (_ctx, args) => {
       const entries = await readEntries(args.type, args.items.map((item) => item.id));
       return entriesRisk([...entries.values()], args.items.some((item) => item.status === "published"));
+    },
+    split: (args) => args.items.map((item) => ({ type: args.type, items: [item] })),
+    subject: async (_ctx, args) => {
+      const type = await editableType(args.type);
+      const entries = await readEntries(args.type, args.items.map((item) => item.id));
+      const subjects = [...entries.values()].map((entry) => entrySubject(type.ct, entry));
+      return {
+        ...(subjects.length === 1 ? { title: subjects[0]!.title } : {}),
+        versions: Object.assign({}, ...subjects.map((subject) => subject.versions)) as Record<string, number>,
+      };
     },
     check: async (_ctx, args) => {
       let type: AgentContentType;
@@ -266,7 +278,10 @@ export function updateManyTool(): AgentTool {
           continue;
         }
         try {
-          const updated = await provider.update(type.typeKey, item.id, item.plan.payload);
+          // 計畫是照剛讀到的那一版算的;寫入前又被改過就退回這一筆,不蓋掉。
+          const updated = await provider.update(type.typeKey, item.id, item.plan.payload, {
+            expectedUpdatedAt: item.entry.updatedAt,
+          });
           saved.push(updated);
           results.push({
             index: item.index,
@@ -281,8 +296,12 @@ export function updateManyTool(): AgentTool {
           results.push({ index: item.index, id: item.id, ok: false, error: error instanceof Error ? error.message : String(error) });
         }
       }
+      // 只有一筆(面板逐筆執行時都是)而且沒寫成:整次呼叫就是失敗,不能回一個「成功,失敗 1 筆」。
+      const [only] = results;
+      if (only && results.length === 1 && !only.ok) throw new Error(only.error);
       const problems = await contentWarnings(type.ct, saved, MANY_MAX_IMAGES);
       return {
+        ...(args.items.length === 1 ? { adminUrl: await entryAdminUrl(type.editPath, args.items[0]!.id) } : {}),
         updated: saved.length,
         failed: results.length - saved.length,
         results: results.map((r) =>

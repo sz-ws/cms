@@ -381,8 +381,36 @@ describe("CoreAiProvider.chatStream", () => {
       });
       const body = bodyOf(fetchMock);
       expect(body.stream).toBe(true);
-      expect(body.system).toBe("be nice");
+      expect(body.system).toEqual([
+        { type: "text", text: "be nice", cache_control: { type: "ephemeral" } },
+      ]);
       expect(body.tools[0].name).toBe("core-content-list");
+    });
+
+    it("快取的 token 算在整份 prompt 裡;message_delta 沒帶快取欄位也不會把它蓋掉", async () => {
+      const sse =
+        `event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":40,"cache_read_input_tokens":9000,"cache_creation_input_tokens":600,"output_tokens":1}}}\n\n` +
+        `event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n` +
+        `event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\n` +
+        `event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":40,"output_tokens":25}}\n\n` +
+        `event: message_stop\ndata: {"type":"message_stop"}\n\n`;
+      fetchMock.mockResolvedValueOnce(sseResponse(sse));
+      expect(lastResult(await collect(provider.chatStream(ASK))).usage).toEqual({
+        inputTokens: 9640,
+        outputTokens: 25,
+        cacheReadTokens: 9000,
+        cacheWriteTokens: 600,
+      });
+    });
+
+    it("呼叫端中止 → aborted,不是 timeout", async () => {
+      const controller = new AbortController();
+      fetchMock.mockImplementationOnce(async (_url: string, init: RequestInit) => {
+        controller.abort();
+        init.signal!.throwIfAborted();
+      });
+      const events = await collect(provider.chatStream({ ...ASK, signal: controller.signal }));
+      expect(lastResult(events)).toEqual({ ok: false, error: "aborted" });
     });
 
     it("input_json_delta 跨塊串接成 tool_use 的 input", async () => {

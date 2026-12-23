@@ -1,9 +1,8 @@
 import { headFile } from "@/lib/storage";
+import type { DeclarativeField, DeclarativeLeafField } from "../manifest";
 import type { JSONContent } from "@tiptap/core";
 import { richtextImageSrc, toDoc } from "../fields/richtext-schema";
-import type { DeclarativeField, DeclarativeLeafField } from "../manifest";
 import { isMediaKey } from "../media-key";
-import { eachLeaf } from "../richtext-fields";
 
 // 公開 DetailView 的圖片原生尺寸與替代文字查詢(兩者都在 R2 的 metadata,一次 head 就有)。
 //
@@ -13,14 +12,14 @@ import { eachLeaf } from "../richtext-fields";
 // <img> 各問一次。
 //
 // 成本:每張圖一次 R2 head(只讀 metadata,不計輸出流量),與 DetailView 既有的
-// relation 解析同一批 await。detail 頁通常 1~3 張圖,可接受。
+// relation 解析同一批 await。
 //
-// richtext 內嵌圖只查「自己沒寫替代文字」的,而且最多 RICHTEXT_ALT_MAX 張:那是使用者在
-// 編輯器裡插的任意張數,每張都查會讓一篇長文變成數十次 head。尺寸仍然不畫(CLS 由編輯器
-// 版型的 max-w-full 承擔),見 richtext-render.tsx。
+// richtext 內嵌圖也查(2.0 起頁面算一次就整頁存起來,這些 head 是每次內容更新一次,不是每個訪客
+// 一次)。使用者想插幾張就幾張,所以有上限:一頁最多查 RICHTEXT_IMAGES_MAX 張,後面的只是少了
+// 尺寸與媒體庫的替代文字。
 
-/** 一頁最多為幾張內嵌圖去媒體庫找替代文字;超過的照舊沒有。 */
-export const RICHTEXT_ALT_MAX = 12;
+/** 一頁最多替幾張內嵌圖查尺寸。 */
+export const RICHTEXT_IMAGES_MAX = 40;
 
 export interface Dims {
   width?: number;
@@ -34,6 +33,25 @@ export type MediaDims = ReadonlyMap<string, Dims>;
 
 /** 空 map 常數,省掉呼叫端到處寫 `new Map()`。 */
 export const NO_MEDIA_DIMS: MediaDims = new Map();
+
+const FILES_PREFIX = "/api/files/";
+
+/** 內文裡的圖,照出現的順序;src 的認法同 renderer(richtextImageSrc)。 */
+function collectRichtext(value: unknown, out: Set<string>): void {
+  let left = RICHTEXT_IMAGES_MAX;
+  const walk = (node: JSONContent): void => {
+    if (left <= 0) return;
+    if (node.type === "image") {
+      const src = richtextImageSrc(node.attrs?.src);
+      if (src !== null) {
+        out.add(src.slice(FILES_PREFIX.length));
+        left--;
+      }
+    }
+    if (Array.isArray(node.content)) node.content.forEach(walk);
+  };
+  walk(toDoc(value));
+}
 
 /** 值是合法 media key 就收進 set。 */
 function collectValue(value: unknown, out: Set<string>): void {
@@ -50,6 +68,7 @@ function collectLeaves(
   for (const f of fields) {
     if (f.type === "media") collectValue(data[f.key], out);
     if (f.type === "gallery") collectGallery(data[f.key], out);
+    if (f.type === "richtext") collectRichtext(data[f.key], out);
   }
 }
 
@@ -75,7 +94,7 @@ function asObjectArray(v: unknown): Record<string, unknown>[] {
 
 /**
  * 從欄位定義 + 一筆 entry 資料收集所有 media key。
- * 涵蓋頂層 media / gallery 欄與 group / repeater / blocks 的 leaf 子欄
+ * 涵蓋頂層 media / gallery / richtext(內嵌圖)欄與 group / repeater / blocks 的 leaf 子欄
  * ——— 也就是 structural-render 會真的 render 出 <img> 的每一處。
  */
 export function collectMediaKeys(
@@ -90,6 +109,10 @@ export function collectMediaKeys(
     }
     if (f.type === "gallery") {
       collectGallery(data[f.key], out);
+      continue;
+    }
+    if (f.type === "richtext") {
+      collectRichtext(data[f.key], out);
       continue;
     }
     if (f.type === "group") {
@@ -112,31 +135,6 @@ export function collectMediaKeys(
     }
   }
   return [...out];
-}
-
-/** 內文裡自己沒有替代文字的圖片(含 group / repeater / blocks 裡的內文),照順序最多 RICHTEXT_ALT_MAX 張。 */
-export function collectUnnamedImageKeys(
-  fields: readonly DeclarativeField[],
-  data: Record<string, unknown>,
-): string[] {
-  const out = new Set<string>();
-  const walk = (node: JSONContent) => {
-    if (node.type === "image" && String(node.attrs?.alt ?? "").trim() === "") {
-      const key = richtextImageKey(node.attrs?.src);
-      if (key) out.add(key);
-    }
-    node.content?.forEach(walk);
-  };
-  eachLeaf(fields, data, (field, value) => {
-    if (field.type === "richtext") walk(toDoc(value));
-  });
-  return [...out].slice(0, RICHTEXT_ALT_MAX);
-}
-
-/** 內文圖片的 src → 媒體庫的 key;不是站內檔案是 null。 */
-function richtextImageKey(src: unknown): string | null {
-  const key = richtextImageSrc(src)?.slice("/api/files/".length);
-  return key && isMediaKey(key) ? key : null;
 }
 
 /**

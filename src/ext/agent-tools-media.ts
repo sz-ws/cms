@@ -290,6 +290,11 @@ export function mediaAgentTools(): AgentTool[] {
         const count = Array.isArray(items) ? items.length : 0;
         return locale === "zh-Hant" ? `寫 ${count} 張圖片的替代文字` : `Write alt text for ${count} ${count === 1 ? "picture" : "pictures"}`;
       },
+      subject: async (_ctx, args) => ({
+        versions: Object.fromEntries(
+          await Promise.all(args.items.map(async ({ key }) => [key, (await headFile(key))?.alt ?? ""] as const)),
+        ),
+      }),
       preview: (_ctx, args) => altPreview(args),
       run: (_ctx, args) => setAlt(args),
     }),
@@ -309,8 +314,9 @@ export function mediaAgentTools(): AgentTool[] {
       kind: "write",
       // 只新增一個檔案,不動任何既有資料(外部 AI App 據此少一次警告,見 AgentTool.destructive)。
       destructive: false,
-      // 新檔案還沒有任何頁面用到,訪客看不到。
-      risk: "draft",
+      // 新檔案還沒有任何頁面用到,訪客看不到。給網址的不算:那會從 server 連到模型寫的位址,而
+      // 模型讀過的內容可能是訪客寫的 —— 位址裡就能把讀到的東西帶出去,所以一定要有人看過。
+      risk: async (_ctx, args) => (args.url === undefined ? "draft" : "sensitive"),
       schema: z
         .object({
           url: z.string().min(1).max(REMOTE_IMAGE_URL_MAX).optional(),

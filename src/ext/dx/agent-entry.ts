@@ -1,5 +1,5 @@
 import { agentWriteScope } from "@/lib/write-origin";
-import type { AgentToolRisk } from "../agent-tools";
+import type { AgentToolRisk, AgentToolSubject } from "../agent-tools";
 import type { ContentEntry } from "../capabilities";
 import {
   AGENT_PREVIEW_MAX_LINES,
@@ -28,6 +28,11 @@ import { displayValue, pickTitleField } from "./views/field-utils";
 export function entryTitle(ct: DeclarativeContentType, entry: Pick<ContentEntry, "id" | "slug" | "data">): string {
   const field = pickTitleField(ct.fields, ct.slugField);
   return (field ? displayValue(field, entry.data[field.key]) : "").trim() || entry.slug || entry.id;
+}
+
+/** AgentTool.subject 的內容版:哪一筆、現在是哪一版。不在了就沒有版本可報。 */
+export function entrySubject(ct: DeclarativeContentType, entry: ContentEntry | null | undefined): AgentToolSubject {
+  return entry ? { title: entryTitle(ct, entry), versions: { [entry.id]: entry.updatedAt } } : {};
 }
 
 // ── 讀 ──────────────────────────────────────────────────────────────────────

@@ -65,7 +65,15 @@
   - `agent-tools.ts`: the agent tool contract and registry. A write tool sets `risk` ("draft" = visitors
     can't see it and it can be undone, "live" = visitors can see it, "sensitive" = deletes, money, access,
     email, scripts), as a value or a function that reads the current data. A write without one counts as
-    sensitive.
+    sensitive. `subject` says what a write acts on and its current version, so an approval given for an older
+    version is refused; `split` turns one call for many entries into one change each; `moreHint` is added to
+    the notice when a result is cut off.
+  - The admin assistant's loop. `agent-loop.ts`: one chat request — calls the model, runs reads, and decides
+    what happens to a write. `agent-runs.ts`: what is kept on the server between requests (`agent_runs`,
+    `agent_changes`): budgets, the stop button, change sets and their approval. The browser's transcript is
+    never trusted for any of these. `agent-toolbox.ts`: which tools are sent to the model, and which wait for
+    `core.tools.find`. `agent-run-tools.ts`: the tools the loop answers itself (plan, review, read more).
+    `agent-tool-results.ts`: result limits, notices, card text. `agent-prompt.ts`: the system prompt.
   - `agent-tools-media.ts` (1.60.0): `core.media.list` (read), `core.media.upload` (write,
     from a public URL or base64) — stores through `lib/media-upload.ts`, same as the admin uploader —
     and `core.media.set_alt` (write, up to 20 pictures).
@@ -268,9 +276,23 @@ pages are stored, refreshed, previewed and 404'd exactly like core's, and get co
   - Nested and paginated paths are just segments (`/blog/page/2`), not `?page=`.
 - **Per-page metadata: `PublicRoute.metadata(params)`.** Returns a Next `Metadata` (title,
   description, canonical, robots, Open Graph). It is computed and stored with the page. Without
-  it the page adds nothing; only the root layout's site title and description apply. Core adds
-  no default canonical. JSON-LD is part of the page: print `<script type="application/ld+json">`
-  in the component.
+  it a code route's page adds nothing; only the root layout's site title and description apply.
+  JSON-LD is part of the page: print `<script type="application/ld+json">` in the component, and
+  serialise it with `jsonLdText()` (`dx/seo-metadata.ts`), which text in the data cannot break out of.
+  - Declarative pages have it all by default (`dx/public-seo.tsx`): title, description, canonical,
+    share card, feed link; detail pages also Article / Product and breadcrumb JSON-LD. Only what the
+    entry holds is written. Anything that needs an absolute address waits for the site address
+    setting. The home page gets a canonical and a share card, no title.
+  - `siteTitle: true` makes the page print "Title | Site" (declarative pages set it). Steps see the
+    plain title; a step that changes the title keeps its own, with no second suffix.
+  - A detail or list surface replaced through `overrides.ts` keeps the metadata, not the JSON-LD:
+    print your own, or place `<EntryJsonLd>`.
+- **Further pages of a declarative list: `<list>/page/<N>`** (2 to 500; past the last page is a 404).
+  A replaced list gets them only when registered with `{ pages: true }`; it then receives `page`,
+  `perPage` and `basePath`. A number setting named `perPage` in the manifest sets the page size.
+- **`PublicRoute.detailOf`**: the content type this route shows one entry of. The share image
+  `/api/og/<ext>/<type>/<slug>` answers visitors only for a published entry of a type that has such a
+  route. Declarative detail routes set it.
 - **Site-wide metadata: value slots `PublicMetadata` and `PublicViewport`.**
   - Each holds a list of steps, `(metadata, { route }) => Metadata | Promise<Metadata>`. `route` is
     `{ kind: "home" | "page" | "not-found", path, ext }`: the decoded segments and the id of the

@@ -11,7 +11,7 @@ import {
 import { Expand, Shrink } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Textarea } from "@/components/ui/textarea";
-import type { FieldComponentProps } from "./types";
+import { fieldAria, type FieldComponentProps } from "./types";
 import { fieldLabel } from "../views/field-utils";
 import { useExtLocale, useExtT } from "../ext-locale";
 
@@ -83,7 +83,7 @@ export function TextFullscreenEditor({
     disabled,
     onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => onChange(e.target.value),
     onKeyDown,
-    "aria-invalid": Boolean(error),
+    ...fieldAria(field, error),
     placeholder: label,
   } as const;
 

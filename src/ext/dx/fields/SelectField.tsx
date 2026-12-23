@@ -9,7 +9,7 @@ import {
   ComboboxList,
 } from "@/components/ui/combobox";
 import { useExtT } from "../ext-locale";
-import type { FieldComponentProps } from "./types";
+import { fieldAria, type FieldComponentProps } from "./types";
 
 // select field:searchable combobox(base-ui Combobox,同 shadcn "Combobox"
 // 元件家族,底層等同 cmdk 的 popover+search 模式)。永不用原生 <select>。
@@ -38,7 +38,7 @@ export function SelectField({
       <ComboboxInput
         id={`field-${field.key}`}
         placeholder={t("dxField.select.placeholder")}
-        aria-invalid={Boolean(error)}
+        {...fieldAria(field, error)}
         showClear={Boolean(value)}
       />
       <ComboboxContent>

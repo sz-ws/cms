@@ -89,7 +89,7 @@ export const CODE_STACK_LIMIT_BYTES = 256 * 1024;
 /**
  * 序列化後的結果上限(字元)。
  *
- * 沿 agent-loop 的 TOOL_RESULT_MAX_CHARS 那組紀律,但更緊:一段程式碼很容易吐出
+ * 沿 agent-tool-results 的 TOOL_RESULT_MAX_CHARS 那組紀律,但更緊:一段程式碼很容易吐出
  * 一個一萬筆的陣列,而那份資料本來就是模型自己餵進去的 —— 它需要的是**算完的
  * 答案**,不是把輸入原樣拿回來。超過就截斷並標注(標注不是禮貌:模型看不到自己
  * 收到的是半份資料時,會把它當成完整事實)。

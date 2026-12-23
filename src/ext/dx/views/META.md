@@ -18,11 +18,15 @@
     save and on sign-out), and leaving with unsaved changes asks first (`leave-guard.ts`).
     `enter-submit.ts`: Enter in an input does not save. `AdminFormSurface` re-mounts the form
     when the page brings a newer entry and nothing is unsaved.
-  - `ListView` (public list).
+    Public mode marks every empty required field at once and moves focus (first error, new step, thank-you
+    heading); server codes are translated by `fieldErrorText`, never shown raw to a visitor.
+  - `ListView` (public list, with previous / next links when there are more pages).
   - `DetailView` (public detail). `forwardOrNotFound()` replaces `notFound()` for a slug with
     no published entry: 307 to the entry's present address, else 404. Overrides use it too.
-  - `DetailView` (public detail). `media-dims.ts` reads each picture's size and library alt text;
-    the alt text is used where the content has none of its own.
+  - `richtext-render.tsx`: the first image of a page loads eagerly, images in text are lazy and keep their
+    space (`media-dims.ts`); links inside the site are ordinary links, unsafe ones are printed as text.
+  - `media-dims.ts` reads each picture's size and library alt text; the alt text is used where the
+    content has none of its own.
 - `lazy.tsx` is where server components import the client components of this folder from. The loader
   reaches `interpret.tsx` from the root layout, and Next sends every client module a server entry can
   reach to every page, so a direct import puts the admin's editor and tables on every public page.

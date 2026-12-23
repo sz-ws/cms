@@ -36,7 +36,7 @@ import { SITE_SOURCE } from "./plugin-ref";
 // 與 /api/registry/install 的關係:那條路收的是「任意 manifest」,所以正式環境不收 inline;這裡收不到
 // manifest,只收 SiteSection,也從不抓網址。寫入用同一個 commitDeclarativeInstall。
 //
-// 確認卡核准後 /execute 不會再叫 check,所以 run 自己從頭算一次(planSection)。
+// 核可之後執行時不會再叫 check(agent-runs.ts),所以 run 自己從頭算一次(planSection)。
 //
 // loader 只能 dynamic import(同 agent-tools-core.ts 檔頭)。
 

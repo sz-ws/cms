@@ -1,7 +1,7 @@
 "use client";
 
 import { Input } from "@/components/ui/input";
-import type { FieldComponentProps } from "./types";
+import { fieldAria, type FieldComponentProps } from "./types";
 
 // text field:styled base atom(shadcn Input,concentric radii/shadow 已在
 // Input 自身樣式中)。value/stored shape:plain string。
@@ -12,13 +12,16 @@ export function TextField({
   field,
   error,
   disabled,
+  inputKind,
 }: FieldComponentProps<string>) {
   return (
     <Input
       id={`field-${field.key}`}
       value={value ?? ""}
       disabled={disabled}
-      aria-invalid={Boolean(error)}
+      type={inputKind === undefined || inputKind === "name" ? "text" : inputKind}
+      autoComplete={inputKind}
+      {...fieldAria(field, error)}
       onChange={(e) => onChange(e.target.value)}
     />
   );

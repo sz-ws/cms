@@ -1,4 +1,4 @@
-import type { AgentLoopEvent } from "@/ext/agent-loop";
+import type { AgentLoopEvent, AgentPlanStep } from "@/ext/agent-loop";
 
 // docs/spec-admin-agent.md §5(1.32.0 streaming):面板的串流層,抽成純函式。
 //
@@ -85,12 +85,14 @@ export interface StreamingState {
   text: string;
   /** 最近一次 step 事件的編號(1-based;0 = 還沒開始)。 */
   step: number;
+  /** 這個請求裡更新過的任務清單;null = 還沒更新,顯示 transcript 記著的那一份。 */
+  plan: AgentPlanStep[] | null;
   /** null = 正在吐字,狀態行讓位給文字本身。 */
   status: StreamingStatus | null;
 }
 
 export function emptyStreaming(): StreamingState {
-  return { text: "", step: 0, status: null };
+  return { text: "", step: 0, plan: null, status: null };
 }
 
 /**
@@ -105,8 +107,14 @@ export function applyLoopEvent(
   event: AgentLoopEvent,
 ): StreamingState {
   switch (event.type) {
+    case "run":
+      // 顯示不受影響;面板自己記下 id(停止鈕要用)。
+      return state;
+    case "plan":
+      return { ...state, plan: event.steps };
     case "step":
       return {
+        ...state,
         text: state.text.length > 0 ? `${state.text}\n\n` : "",
         step: event.step,
         status: { kind: "thinking" },

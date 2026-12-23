@@ -28,7 +28,9 @@ import { ExtThemeScope } from "./theme-scope";
 import { Slot } from "@/components/Slot";
 import { adminCollectionSlot, adminFormSlot } from "../core-slots";
 import { buildCrudRoutes } from "./crud";
-import { compilePattern, matchSegments } from "./route-matcher";
+import { compilePattern, matchListPage, matchSegments, segmentsPath, templateSegments } from "./route-matcher";
+import { loadPublicList, ownsPublicPath, publicPageSize } from "./public-list";
+import { EntryJsonLd, ListJsonLd, detailMetadata, typePageMetadata, type DetailSeoRoute } from "./public-seo";
 import { makeWebhookHandler } from "./webhook";
 import { publicScriptsWidget } from "./scripts-widget";
 import { normalizePublicWidgets } from "../public-widgets";
@@ -244,12 +246,16 @@ async function PublicFormBody({
 
 // ---- public routes ----
 
+/** 頁碼放進 params 的鍵。pattern 的參數名只有英數字,不會撞名。 */
+const LIST_PAGE_PARAM = "@page";
+
 function buildPublicRoutes(
   extId: string,
   manifest: DeclarativeManifest,
   types: Map<string, DeclarativeContentType>,
 ): PublicRoute[] {
   const routes: PublicRoute[] = [];
+  const pageRoutes: PublicRoute[] = []; // 列表第 2 頁起
   // 隱私硬需求:收件匣型別**永遠**不生成公開可讀路由。判定與過濾住在純模組
   // (dx/submission.ts),因為這是本功能最重要的正確性需求,必須能被測試直接斷言 ——
   // 而本檔經 views 拉進 next/navigation 等相依,在 workers pool 測試環境載不起來
@@ -277,11 +283,18 @@ function buildPublicRoutes(
     return `/${parts.join("/")}`;
   };
 
+  // 麵包屑用:同一個型別的列表頁(網址裡有參數的組不出來,不算)。
+  const listOf = (ct: DeclarativeContentType): DetailSeoRoute["list"] => {
+    const list = byType.find((r) => r.contentType === ct.name && r.view === "list" && !r.pattern.includes(":"));
+    return list ? { path: list.pattern, label: ct.label ?? ct.name } : null;
+  };
+
   for (const pr of byType) {
     const ct = types.get(pr.contentType);
     if (!ct) continue;
     const template = compilePattern(pr.pattern);
     const contentType = `${extId}.${ct.name}`; // 完整 type key(surface 鍵)
+    const pathOf = (params: Record<string, string>) => segmentsPath(templateSegments(template, params));
 
     if (pr.view === "list") {
       const detailBase = detailBaseFor(pr.contentType);
@@ -291,19 +304,59 @@ function buildPublicRoutes(
         surfaceIds.publicList(contentType),
         ListView,
       );
+      const surface = surfaceIds.publicList(contentType);
+      const overridden = overrideRegistry.has(extId, surface);
+      const renderList = async (params: Record<string, string>, page: number) => {
+        const basePath = pathOf(params);
+        return (
+          <>
+            {!overridden && page === 1 && <ListJsonLd contentType={ct} path={basePath} />}
+            <ExtThemeScope extId={extId} theme={theme}>
+              <List
+                extId={extId}
+                contentType={ct}
+                detailBase={detailBase}
+                layout={pr.layout} // §3.5 缺省 → table(view 內處理)
+                page={page}
+                perPage={await publicPageSize(extId, manifest.settings)}
+                basePath={basePath}
+              />
+            </ExtThemeScope>
+          </>
+        );
+      };
       routes.push({
         match: (segments) => matchSegments(template, segments),
-        component: () => (
-          <ExtThemeScope extId={extId} theme={theme}>
-            <List
-              extId={extId}
-              contentType={ct}
-              detailBase={detailBase}
-              layout={pr.layout} // §3.5 缺省 → table(view 內處理)
-            />
-          </ExtThemeScope>
-        ),
+        component: ({ params }) => renderList(params, 1),
+        metadata: (params) => typePageMetadata(ct, pathOf(params)),
       });
+      // 第 2 頁起。排在這個插件所有的路由後面,manifest 自己寫的網址先比對。
+      if (!overridden || overrideRegistry.handlesPages(extId, surface)) {
+        /** 這一頁有東西,而且第一頁現在還是由這個插件回答(站台換掉或藏起列表時,後面幾頁也沒有)。 */
+        const exists = async (params: Record<string, string>, page: number): Promise<boolean> => {
+          if (!(await ownsPublicPath(extId, templateSegments(template, params)))) return false;
+          const perPage = await publicPageSize(extId, manifest.settings);
+          return (await loadPublicList(contentType, page, perPage)).items.length > 0;
+        };
+        pageRoutes.push({
+          match: (segments) => {
+            const hit = matchListPage(template, segments);
+            return hit && { ...hit.params, [LIST_PAGE_PARAM]: String(hit.page) };
+          },
+          component: async ({ params }) => {
+            const page = Number(params[LIST_PAGE_PARAM]);
+            if (!(await exists(params, page))) {
+              const { notFound } = await import("next/navigation"); // 動態載入:這個檔在 workers 測試環境也要載得起來
+              notFound();
+            }
+            return renderList(params, page);
+          },
+          metadata: async (params) => {
+            const page = Number(params[LIST_PAGE_PARAM]);
+            return (await exists(params, page)) ? typePageMetadata(ct, pathOf(params), page) : {};
+          },
+        });
+      }
     } else if (pr.view === "form") {
       // 公開表單現在直接共用泛用 FormView,不再維護一個 public-only thin shell。
       // public:true 仍由 dispatch(/api/ext/...) 控制匿名 POST 權限。title / success
@@ -321,6 +374,7 @@ function buildPublicRoutes(
             stepped={stepped}
           />
         ),
+        metadata: (params) => typePageMetadata(ct, pathOf(params)),
       });
     } else {
       // §3.6:detail surface —— override(public:<type>:detail)或泛用 baseline。
@@ -331,22 +385,34 @@ function buildPublicRoutes(
       );
       // 舊網址轉址用:這一條路由自己的前綴。`:slug` 不在最後一段的 pattern 組不出網址,就不轉。
       const detailBase = /^(.*)\/:slug$/.exec(pr.pattern)?.[1];
+      const seo: DetailSeoRoute = {
+        extId,
+        contentType: ct,
+        list: listOf(ct),
+        ogTemplate: Boolean(manifest.og?.image?.template),
+      };
+      const overridden = overrideRegistry.has(extId, surfaceIds.publicDetail(contentType));
       routes.push({
+        detailOf: ct.name,
         match: (segments) => matchSegments(template, segments),
         component: ({ params }) => (
-          <ExtThemeScope extId={extId} theme={theme}>
-            <Detail
-              extId={extId}
-              contentType={ct}
-              slug={params.slug ?? ""}
-              detailBase={detailBase !== undefined && !detailBase.includes(":") ? detailBase : undefined}
-            />
-          </ExtThemeScope>
+          <>
+            {!overridden && <EntryJsonLd route={seo} slug={params.slug ?? ""} path={pathOf(params)} />}
+            <ExtThemeScope extId={extId} theme={theme}>
+              <Detail
+                extId={extId}
+                contentType={ct}
+                slug={params.slug ?? ""}
+                detailBase={detailBase !== undefined && !detailBase.includes(":") ? detailBase : undefined}
+              />
+            </ExtThemeScope>
+          </>
         ),
+        metadata: (params) => detailMetadata(seo, params.slug ?? "", pathOf(params)),
       });
     }
   }
-  return routes;
+  return [...routes, ...pageRoutes].map((route) => ({ ...route, siteTitle: true }));
 }
 
 // ---- api routes ----

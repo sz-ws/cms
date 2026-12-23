@@ -7,27 +7,31 @@
 // 交回前端(AgentChatOutcome.compacted),前端換掉自己那一份,畫面上的對話紀錄不動。
 //
 // 幾條紀律:
-//   · 只在「使用者開口的那一則」前面切(不含 tool_result 的 user 訊息)。切在別處會留下
-//     沒有 tool_use 的 tool_result,或反過來,上游會拒收。
+//   · 優先在「使用者開口的那一則」前面切(不含 tool_result 的 user 訊息)。一件事可以連做
+//     幾十步,那時整段對話只有一則是使用者開口的:改在某一則 assistant 訊息前面切,並把使用者
+//     那一則的原話完整留在最前面。這兩種地方都不會拆散 tool_use 與它的 tool_result。
 //   · 摘要寫不出來(上游逾時、回空的)時:還沒到硬上限就先不整理,下次再試;到了硬上限
 //     就直接丟掉較早的部分、放一句說明。對話不會因為整理失敗而送不出去。
 //   · 純函式加一個注入的 chat:好測,也不讓本檔相依 loader。
 
 import type { AiChatMessage, AiChatOptions, AiChatResult } from "./providers/ai";
 
-/** 超過這個則數就整理。一輪最多 8 步(16 則),留給 /chat 的則數上限(80)很大的空間。 */
-export const COMPACT_AT_MESSAGES = 40;
-/** 或者文字總量超過這個字元數就整理(工具結果多的對話則數不多,字卻很多)。 */
-export const COMPACT_AT_CHARS = 60_000;
+/** 超過這個則數就整理。一個請求最多 8 步(約 16 則),離 /chat 的則數上限(200)還很遠。 */
+export const COMPACT_AT_MESSAGES = 60;
+/** 或者文字總量超過這麼多就整理(textWeight 的單位,約 4 萬個 token)。 */
+export const COMPACT_AT_CHARS = 160_000;
 /** 到這裡還沒整理成功,就不等摘要了,直接丟掉較早的部分。 */
-export const COMPACT_HARD_MESSAGES = 60;
-export const COMPACT_HARD_CHARS = 120_000;
+export const COMPACT_HARD_MESSAGES = 100;
+export const COMPACT_HARD_CHARS = 240_000;
 /** 盡量留下最近這麼多則原文。 */
 export const COMPACT_KEEP_MESSAGES = 10;
-/** 交給模型寫摘要的原文最多這麼多字元(留尾巴:越近的越重要)。 */
+/** 交給模型寫摘要的原文最多這麼多字元(中間拿掉,留開頭一小段與尾巴)。 */
 export const COMPACT_SOURCE_MAX_CHARS = 40_000;
-/** 原文裡單一段(一則文字、一筆工具結果)最多這麼多字元。 */
-const BLOCK_MAX_CHARS = 1_500;
+const SOURCE_HEAD_CHARS = 6_000;
+/** 從一件事的中間切時,使用者的原話最多留這麼多字元。 */
+const REQUEST_MAX_CHARS = 20_000;
+/** 原文裡單一段(一則文字、一筆工具結果)最多這麼多字元。摘要本身不會比這長。 */
+const BLOCK_MAX_CHARS = 3_000;
 const SUMMARY_MAX_TOKENS = 2_000;
 const SUMMARY_TIMEOUT_MS = 60_000;
 
@@ -39,14 +43,25 @@ const DROPPED_NOTE =
 const SUMMARY_SYSTEM =
   "You compress a conversation between a site administrator and an assistant that manages their website. " +
   "Write a summary the assistant can continue from. Keep: what the administrator asked for and prefers, " +
-  "decisions made, what was actually changed (with ids, slugs, setting keys and values), what was looked up and found, " +
+  "decisions made, what was actually changed (with ids, slugs, setting keys and values), what was staged but not executed, " +
+  "what was looked up and found, " +
   "and anything still unfinished. Leave out pleasantries and failed attempts that no longer matter. " +
   "Write in the language the administrator writes in. Plain text, at most 400 words.";
 
+/**
+ * 一段字大約佔多少脈絡。英文約四個字元一個 token,中文差不多一個字一個 token,所以同樣
+ * 六萬「字元」可以差三倍以上 —— 只數長度的話,中文站會先撞上模型的脈絡上限才輪到整理。
+ */
+export function textWeight(text: string): number {
+  let wide = 0;
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) > 0x2e7f) wide++;
+  return text.length + wide * 2;
+}
+
 function blockChars(block: AiChatMessage["content"][number]): number {
-  if (block.type === "text") return block.text.length;
-  if (block.type === "tool_result") return block.content.length;
-  return JSON.stringify(block.input ?? null).length + block.name.length;
+  if (block.type === "text") return textWeight(block.text);
+  if (block.type === "tool_result") return textWeight(block.content);
+  return textWeight(JSON.stringify(block.input ?? null)) + block.name.length;
 }
 
 export function transcriptChars(messages: readonly AiChatMessage[]): number {
@@ -62,14 +77,18 @@ function startsTurn(message: AiChatMessage): boolean {
 }
 
 /**
- * 從哪一則開始留下原文。優先留最近 COMPACT_KEEP_MESSAGES 則以內;目前這一輪比那更長時,
- * 留整輪。找不到可以切的地方(整段只有一輪)回 null。
+ * 從哪一則開始留下原文。優先留最近 COMPACT_KEEP_MESSAGES 則以內、從使用者開口的地方切。
+ * 目前這件事本身就太長時,從它中間的某一則 assistant 訊息切。沒有地方可以切回 null。
  */
 export function pickCut(messages: readonly AiChatMessage[]): number | null {
-  const turns = messages.map((message, index) => (index > 0 && startsTurn(message) ? index : -1)).filter((index) => index > 0);
-  if (turns.length === 0) return null;
   const target = messages.length - COMPACT_KEEP_MESSAGES;
-  return turns.find((index) => index >= target) ?? turns[turns.length - 1];
+  const turns = messages.map((message, index) => (index > 0 && startsTurn(message) ? index : -1)).filter((index) => index > 0);
+  const turn = turns.find((index) => index >= target) ?? turns.at(-1);
+  if (turn !== undefined && !over(messages.slice(turn), COMPACT_AT_MESSAGES, COMPACT_AT_CHARS)) return turn;
+
+  // 留下的要明顯小於門檻,不然下一個請求又要整理一次。至少留最後一步。
+  const steps = messages.map((message, index) => (index > 1 && message.role === "assistant" ? index : -1)).filter((index) => index > 1);
+  return steps.find((index) => index >= target && transcriptChars(messages.slice(index)) <= COMPACT_AT_CHARS / 2) ?? steps.at(-1) ?? null;
 }
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}…` : text);
@@ -84,13 +103,27 @@ export function renderForSummary(messages: readonly AiChatMessage[]): string {
     }),
   );
   const text = lines.join("\n");
-  return text.length > COMPACT_SOURCE_MAX_CHARS ? `…\n${text.slice(text.length - COMPACT_SOURCE_MAX_CHARS)}` : text;
+  if (text.length <= COMPACT_SOURCE_MAX_CHARS) return text;
+  // 開頭也要留:上一次整理的摘要與使用者最初要求的事都在那裡。
+  const tail = COMPACT_SOURCE_MAX_CHARS - SOURCE_HEAD_CHARS;
+  return `${text.slice(0, SOURCE_HEAD_CHARS)}\n…\n${text.slice(text.length - tail)}`;
 }
 
-/** 摘要接在留下來的第一則(使用者開口的那一則)最前面:不多一則訊息,user/assistant 照樣交替。 */
-function withSummary(kept: readonly AiChatMessage[], summary: string): AiChatMessage[] {
+/**
+ * 摘要接在留下來的第一則(使用者開口的那一則)最前面:不多一則訊息,user/assistant 照樣交替。
+ * 從一件事的中間切時,留下來的第一則是 assistant;前面補一則 user,帶著摘要與使用者的原話。
+ */
+function withSummary(messages: readonly AiChatMessage[], cut: number, summary: string): AiChatMessage[] {
+  const heading = { type: "text" as const, text: `${SUMMARY_HEADING}\n${summary}` };
+  const kept = messages.slice(cut);
   const [first, ...rest] = kept;
-  return [{ role: first.role, content: [{ type: "text", text: `${SUMMARY_HEADING}\n${summary}` }, ...first.content] }, ...rest];
+  if (first!.role === "user") return [{ role: "user", content: [heading, ...first!.content] }, ...rest];
+  const request = messages.slice(0, cut).findLast(startsTurn);
+  // 上一次整理留下的摘要也在那一則裡;它已經寫進新的摘要,不重複留。
+  const words = (request?.content ?? []).flatMap((block) =>
+    block.type === "text" && !block.text.startsWith(SUMMARY_HEADING) ? [{ ...block, text: clip(block.text, REQUEST_MAX_CHARS) }] : [],
+  );
+  return [{ role: "user", content: [heading, ...words] }, ...kept];
 }
 
 export interface CompactResult {
@@ -122,8 +155,8 @@ export async function compactTranscript(
     call = { ok: false, error: e instanceof Error ? e.message.slice(0, 200) : "compact_failed" };
   }
   const summary = call.ok ? (call.text ?? "").trim() : "";
-  if (summary) return { messages: withSummary(messages.slice(cut), summary), compacted: true, call };
+  if (summary) return { messages: withSummary(messages, cut, summary), compacted: true, call };
   // 摘要沒寫成。還撐得住就原樣繼續(下一則訊息再試);撐不住就丟掉較早的部分。
   if (!over(messages, COMPACT_HARD_MESSAGES, COMPACT_HARD_CHARS)) return { messages, compacted: false, call };
-  return { messages: withSummary(messages.slice(cut), DROPPED_NOTE), compacted: true, call };
+  return { messages: withSummary(messages, cut, DROPPED_NOTE), compacted: true, call };
 }

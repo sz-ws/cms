@@ -1,4 +1,5 @@
 import { getFile } from "@/lib/storage";
+import { etagMatches, parseRange, resolveRange, type ByteRange } from "@/lib/http-range";
 import { getImages } from "@/lib/cf";
 import {
   FORMAT_CONTENT_TYPE,
@@ -46,6 +47,8 @@ function isWhitelisted(contentType: string): boolean {
   return false;
 }
 
+const IMMUTABLE = "public, max-age=31536000, immutable";
+
 /** X-Image-Transform 的取值。診斷用:curl -I 就能看出變體有沒有真的生效。 */
 type TransformState = "none" | "applied" | "unavailable";
 
@@ -63,7 +66,7 @@ function buildHeaders(opts: {
   headers.set("Content-Type", opts.contentType);
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Content-Security-Policy", "sandbox");
-  headers.set("Cache-Control", "public, max-age=31536000, immutable");
+  headers.set("Cache-Control", IMMUTABLE);
   headers.set("ETag", opts.etag);
   headers.set("X-Image-Transform", opts.transform);
   if (opts.attachment) {
@@ -85,21 +88,40 @@ export async function GET(
     return new Response("bad request", { status: 400 });
   }
 
-  // 2. getFile;null → 404。
+  const variant = parseVariantRequest(new URL(req.url).searchParams);
+
+  // 2. 只要其中一段(影片;iPhone 的 Safari 不支援 Range 就不播)。變體是轉出來的小圖,不分段。
+  const range = variant ? null : parseRange(req.headers.get("range"));
+  if (range) {
+    const partial = await rangeResponse(joined, range, req.headers.get("if-range"));
+    if (partial) return partial;
+  }
+
+  // 3. getFile;null → 404。
   const obj = await getFile(joined);
   if (!obj) {
     return new Response("not found", { status: 404 });
   }
 
-  // 3. headers 是安全邊界,一條不可少。
+  // 4. headers 是安全邊界,一條不可少。
   const stored = obj.httpMetadata?.contentType ?? "application/octet-stream";
   const whitelisted = isWhitelisted(stored);
   const contentType = whitelisted ? stored : "application/octet-stream";
 
-  // 4. 變體。先看 binding 在不在,**再**決定要不要碰 body —— 順序是刻意的:
+  // 5. 瀏覽器手上那一份還是對的:只回 304,不送內容,也不再轉一次圖。
+  const known = req.headers.get("if-none-match");
+  const current = [obj.httpEtag, ...(variant ? [variantEtag(obj.httpEtag, variant)] : [])].find((etag) => etagMatches(known, etag));
+  if (current !== undefined) {
+    await obj.body?.cancel();
+    return new Response(null, {
+      status: 304,
+      headers: { ETag: current, "Cache-Control": IMMUTABLE, "X-Content-Type-Options": "nosniff" },
+    });
+  }
+
+  // 6. 變體。先看 binding 在不在,**再**決定要不要碰 body —— 順序是刻意的:
   //    images.input() 會鎖住 obj.body,一旦鎖了就沒辦法再拿它送原檔。binding
   //    不存在(最常見的降級情境)時整段跳過,原檔路徑零額外成本。
-  const variant = parseVariantRequest(new URL(req.url).searchParams);
   const images = getImages();
   if (
     variant &&
@@ -128,13 +150,56 @@ export async function GET(
     });
   }
 
-  return new Response(obj.body, {
-    headers: buildHeaders({
-      contentType,
-      etag: obj.httpEtag,
-      attachment: !whitelisted,
-      transform: "none",
-    }),
+  const headers = buildHeaders({
+    contentType,
+    etag: obj.httpEtag,
+    attachment: !whitelisted,
+    transform: "none",
+  });
+  if (!variant) headers.set("Accept-Ranges", "bytes");
+  return new Response(obj.body, { headers });
+}
+
+/**
+ * 只送要的那一段(206),起點超過檔尾是 416。回傳 null = 照整份送:檔案不在(由呼叫端回 404),或
+ * If-Range 說的是另一個版本。
+ */
+async function rangeResponse(key: string, range: ByteRange, ifRange: string | null): Promise<Response | null> {
+  let obj: R2ObjectBody | null;
+  try {
+    obj = await getFile(key, range);
+  } catch (error) {
+    // R2 對不在檔案裡的範圍丟錯。讀一次整份的 metadata 才知道是不是這個原因。
+    const whole = await getFile(key);
+    if (!whole) return null;
+    await whole.body?.cancel();
+    if (resolveRange(range, whole.size) !== null) throw error;
+    return unsatisfiable(whole.size);
+  }
+  if (!obj) return null;
+  const part = resolveRange(range, obj.size);
+  if (part === null || (ifRange !== null && ifRange.trim() !== obj.httpEtag)) {
+    await obj.body?.cancel();
+    return part === null ? unsatisfiable(obj.size) : null;
+  }
+  const stored = obj.httpMetadata?.contentType ?? "application/octet-stream";
+  const whitelisted = isWhitelisted(stored);
+  const headers = buildHeaders({
+    contentType: whitelisted ? stored : "application/octet-stream",
+    etag: obj.httpEtag,
+    attachment: !whitelisted,
+    transform: "none",
+  });
+  headers.set("Accept-Ranges", "bytes");
+  headers.set("Content-Range", `bytes ${part.start}-${part.end}/${obj.size}`);
+  headers.set("Content-Length", String(part.end - part.start + 1));
+  return new Response(obj.body, { status: 206, headers });
+}
+
+function unsatisfiable(size: number): Response {
+  return new Response(null, {
+    status: 416,
+    headers: { "Content-Range": `bytes */${size}`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
   });
 }
 

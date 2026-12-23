@@ -4,7 +4,9 @@
 - Each file is one `FieldComponent<T>` implementation.
 - `field-values.ts`: shared toFieldValue/buildFieldValue — used by both top-level and nested fields (group/repeater/blocks). `buildUpdateValues` sends `null` for a field emptied since it was loaded (the update API merges).
 - `richtext-blank.ts`: is a richtext value visually empty (dependency-free).
-- `types.ts`: FieldComponentProps contract.
+- `types.ts`: FieldComponentProps contract. `fieldAria()` gives a control its required / invalid / error
+  description attributes; whoever draws the message uses `fieldErrorId()` as its id. `inputKind` (phone
+  keyboard, autofill) is only passed by the public form.
 - `richtext-schema.ts`: Tiptap doc validator + plain-text extractor.
 - `richtext-markdown.ts`: rich text ↔ Markdown, for the agent tools. Every node and mark the editor allows
   must survive a round trip (test/richtext-markdown.test.ts); a new node or mark needs a rule there.

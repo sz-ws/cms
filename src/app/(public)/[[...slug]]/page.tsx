@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import { PublicMetadata, PublicViewport } from "@/ext/core-slots";
 import { getExtRuntime, type ExtRuntime } from "@/ext/loader";
+import { homeMetadata, withSiteTitle } from "@/ext/dx/public-seo";
 import { decodePathSegments } from "@/ext/dx/route-matcher";
 import { matchPublicRoute, runPublicSteps, type PublicPageRoute, type PublicRouteMatch } from "@/ext/public-pages";
 import { getSetting } from "@/lib/settings";
@@ -61,12 +62,14 @@ function routeOf({ segments, hit }: Resolved): PublicPageRoute {
   return { kind: "not-found", path: segments, ext: null };
 }
 
-// route 沒給 metadata、也沒有人填 PublicMetadata = 回 {}:head 跟沒有這個函式時一樣。
+// 接住的 route 自己的 metadata(宣告式插件的頁面由 dx/public-seo.tsx 給);沒有 route 接的首頁用站名與站台描述。
+// 之後才是 PublicMetadata 的每一步。route 沒給、也沒有人填 = {}:head 只有根 layout 的站名與描述。
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const resolved = await resolveParams(params);
-  const { rt, hit } = resolved;
-  const base = hit?.route.metadata ? await hit.route.metadata(hit.params) : {};
-  return runPublicSteps(base, rt.slots.value(PublicMetadata, []), { route: routeOf(resolved) });
+  const { rt, segments, hit } = resolved;
+  const base = hit ? ((await hit.route.metadata?.(hit.params)) ?? {}) : segments?.length === 0 ? await homeMetadata() : {};
+  const metadata = await runPublicSteps(base, rt.slots.value(PublicMetadata, []), { route: routeOf(resolved) });
+  return hit?.route.siteTitle ? withSiteTitle(metadata, base) : metadata;
 }
 
 export async function generateViewport({ params }: { params: Params }): Promise<Viewport> {
