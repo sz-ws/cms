@@ -1,7 +1,10 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
 import { Streamdown, type Components } from "streamdown";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n/I18nProvider";
 
 // docs/spec-admin-agent.md §5:GAIA UI 的 Message Bubble 在這個系統裡的樣子。
 //
@@ -54,13 +57,57 @@ const MARKDOWN_COMPONENTS: Components = {
 
 interface MessageBubbleProps {
   variant: "user" | "assistant";
-  /** 說話者標籤(11.5px 小字);助理的每一段都標,使用者的不標(對齊已經說明了)。 */
+  /** 說話者標籤(11.5px 小字);助理接話的第一段才標,使用者的不標(對齊已經說明了)。 */
   label?: string;
   /** 訊息內文。assistant 走 markdown,user 原樣顯示。 */
   children: string;
   /** 助理訊息還在串流中(未定稿)。只影響 streamdown 的補完策略,不影響外觀。 */
   streaming?: boolean;
+  /** 底下放一顆「複製」(一輪的最後一段才放)。 */
+  copyable?: boolean;
   className?: string;
+}
+
+const COPIED_MS = 2_000;
+
+/** 複製回答。貼到編輯器裡格式還在,貼到純文字的地方沒有 `**`。 */
+function CopyReply({ source }: { source: React.RefObject<HTMLDivElement | null> }) {
+  const t = useT();
+  const [result, setResult] = useState<"copied" | "copyFailed" | null>(null);
+  useEffect(() => {
+    if (!result) return;
+    const timer = setTimeout(() => setResult(null), COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [result]);
+
+  async function copy(): Promise<void> {
+    const node = source.current;
+    if (!node) return;
+    try {
+      const blob = (type: string, text: string) => new Blob([text], { type });
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/plain": blob("text/plain", node.innerText),
+          "text/html": blob("text/html", node.innerHTML),
+        }),
+      ]);
+      setResult("copied");
+    } catch {
+      // 不是 https、或瀏覽器不給:字還在畫面上,可以自己選取。
+      setResult("copyFailed");
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => void copy()}
+      className="-ml-1.5 inline-flex h-7 w-fit items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-1.5 text-[11.5px] text-ink/35 transition-colors duration-150 hover:bg-ink/[0.03] hover:text-ink/70"
+    >
+      {result === "copied" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+      <span aria-live="polite">{t(`agent.${result ?? "copy"}`)}</span>
+    </button>
+  );
 }
 
 export function MessageBubble({
@@ -68,8 +115,10 @@ export function MessageBubble({
   label,
   children,
   streaming = false,
+  copyable = false,
   className,
 }: MessageBubbleProps) {
+  const contentRef = useRef<HTMLDivElement>(null);
   if (variant === "user") {
     return (
       <div className={cn("flex justify-end", className)}>
@@ -83,14 +132,17 @@ export function MessageBubble({
   return (
     <div className={cn("flex flex-col gap-1", className)}>
       {label && <span className="text-[11px] text-ink/30">{label}</span>}
-      <Streamdown
-        mode={streaming ? "streaming" : "static"}
-        controls={false}
-        components={MARKDOWN_COMPONENTS}
-        className="agent-markdown max-w-[46rem] text-[14px] leading-[1.7] text-ink/85"
-      >
-        {children}
-      </Streamdown>
+      <div ref={contentRef}>
+        <Streamdown
+          mode={streaming ? "streaming" : "static"}
+          controls={false}
+          components={MARKDOWN_COMPONENTS}
+          className="agent-markdown max-w-[46rem] text-[14px] leading-[1.7] text-ink/85"
+        >
+          {children}
+        </Streamdown>
+      </div>
+      {copyable && <CopyReply source={contentRef} />}
     </div>
   );
 }

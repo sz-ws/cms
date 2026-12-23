@@ -1,18 +1,17 @@
 "use client";
 
 import { Fragment, useState } from "react";
-import { motion, useReducedMotion } from "motion/react";
 import { AlertTriangle, ArrowUpRight, Check, ChevronDown, Minus, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useImeGuard } from "@/lib/ime";
 import { useT } from "@/lib/i18n/I18nProvider";
 import { Checkbox } from "@/components/ui/checkbox";
-import { RingDot } from "@/components/admin/dashboard/RingDot";
 import type { AgentChangeItem, AgentChangeSet } from "@/ext/agent-loop";
 import type { AgentPreview, AgentPreviewLine } from "@/ext/agent-preview";
 import type { AgentChangeDecision, AgentChangeResult } from "@/ext/agent-runs";
 import type { ChangesResolution } from "./transcript";
 import { flattenArgs } from "./args";
+import { CardButton, CardHeading, CardShell } from "./CardShell";
 import { changeExcerpt, type ExcerptPart } from "./excerpt";
 import { ToolName } from "./ToolName";
 import { useUnsaved } from "./unsaved";
@@ -36,12 +35,7 @@ import { useUnsaved } from "./unsaved";
 // 只有一項時沒有勾選框:「要不要做」就是那兩顆按鈕。不要的時候可以順手寫一句理由,助理
 // 會照著改;理由選填,直接按 Enter 就是不附理由。
 //
-// 視覺沿 docs/admin-design-language.md:20px shell → 14px 卡 → 8px 控制項的同心
-// 圓角,shadow 而非 border 造層次,右對齊的表單動作列,主動作黑底白字。
-//
-// 動效紅線(再次確認):**沒有任何 pulsing / ping / 呼吸光暈**。等待中
-// 的狀態是靜態的 RingDot 加一句文字,不是會跳動的點。進場只有一次 opacity + y 的
-// 位移(compositor-friendly),且 prefers-reduced-motion 時直接關掉。
+// 外框、標題列與按鈕在 CardShell。
 
 interface ProposalCardProps {
   /** 目前登入的人:看這幾筆有沒有還沒儲存的修改用。 */
@@ -58,18 +52,6 @@ interface ProposalCardProps {
 /** 這麼多項以內,內容直接攤開;再多就只看摘錄,先看得到整組有哪些。 */
 const OPEN_ITEMS_MAX = 3;
 const REASON_MAX_CHARS = 500;
-
-/** 動作列按鈕:黑底主動作 / 白底次動作,同 8px 圓角、同 h-9(admin 表單語彙)。 */
-function actionClasses(tone: "primary" | "secondary"): string {
-  return cn(
-    "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-3.5 text-[13px] font-medium",
-    "transition-[background-color,box-shadow,transform,opacity] duration-150 ease-out",
-    "active:scale-[0.96] disabled:pointer-events-none disabled:opacity-45",
-    tone === "primary"
-      ? "bg-ink text-white hover:bg-ink/85"
-      : "bg-surface text-ink/65 shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(20,18,22,0.07),0_1px_2px_-1px_rgba(20,18,22,0.06))] hover:text-ink/90",
-  );
-}
 
 const TOGGLE_CLASSES =
   "w-fit cursor-pointer list-none py-0.5 text-[11.5px] text-ink/40 transition-colors duration-150 hover:text-ink/70";
@@ -426,7 +408,6 @@ function headingKey(
 
 export function ProposalCard({ userId, set, resolution, results = [], running, onDecide }: ProposalCardProps) {
   const t = useT();
-  const reduced = useReducedMotion();
   /** 取消勾選的項目 → 理由(可以是空的)。 */
   const [skipped, setSkipped] = useState<ReadonlyMap<string, string>>(new Map());
   /** 按了「不要」之後:整組的理由。null = 還沒按。 */
@@ -438,6 +419,14 @@ export function ProposalCard({ userId, set, resolution, results = [], running, o
   const pending = resolution === "pending";
   const single = set.items.length === 1;
   const approved = set.items.filter((item) => !skipped.has(item.id));
+  const notDrafts = approved.filter((item) => item.risk !== "draft").length;
+  const settled = results.filter((result) => ["done", "failed", "stale", "rejected"].includes(result.state)).length;
+  /** 按鈕旁邊的那一句:執行中是做到第幾項,還沒決定時是要特別看的有幾項。 */
+  const beside = running
+    ? t("agent.plan.progress", { done: settled, total: set.items.length })
+    : notDrafts > 0 && declining === null
+      ? t("agent.changes.notDrafts", { count: notDrafts })
+      : null;
   const resultOf = new Map(results.map((result) => [result.id, result]));
 
   const isOpen = (item: AgentChangeItem): boolean =>
@@ -470,142 +459,112 @@ export function ProposalCard({ userId, set, resolution, results = [], running, o
   }
 
   return (
-    <motion.div
-      initial={reduced ? false : { opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-      // 同心圓角:20px halo → 14px 卡 → 8px 控制項(admin-design-language.md)。
-      // halo 只給這一個 surface —— 它是這一頁唯一需要「停下來」的東西。
-      className={cn(
-        "w-full max-w-[36rem] rounded-[calc(20px*var(--admin-radius-scale,1))] p-1.5 backdrop-blur-md",
-        pending
-          ? "bg-surface/55 shadow-[var(--admin-shadow-panel,0_0_0_1px_rgba(0,0,0,0.05),0_16px_48px_-12px_rgba(30,20,50,0.18))]"
-          : "bg-transparent",
-      )}
-    >
-      <div
-        className={cn(
-          "flex flex-col gap-3.5 rounded-[calc(14px*var(--admin-radius-scale,1))] bg-surface p-4",
-          "shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(20,18,22,0.055),0_1px_2px_-1px_rgba(20,18,22,0.06))]",
-          !pending && "opacity-90",
-        )}
+    <CardShell pending={pending}>
+      <CardHeading
+        pending={pending}
+        text={
+          !pending
+            ? t(headingKey(resolution, results))
+            : single
+              ? t("agent.proposal.heading")
+              : t("agent.changes.heading", { count: set.items.length })
+        }
       >
-        <div className="flex items-center gap-2">
-          {/* 靜態 ring-dot。等待中不閃、不跳、不呼吸 —— 見檔頭的動效紅線。 */}
-          <RingDot accent={pending} />
-          <span className="text-[11.5px] text-ink/40">
-            {!pending
-              ? t(headingKey(resolution, results))
-              : single
-                ? t("agent.proposal.heading")
-                : t("agent.changes.heading", { count: set.items.length })}
+        {!single && (
+          <span className="ml-auto shrink-0">
+            <ExpandButton
+              open={allOpen}
+              onToggle={() => setOpen(set.items, !allOpen)}
+              label={t(allOpen ? "agent.changes.collapseAll" : "agent.changes.expandAll")}
+            />
           </span>
-          {!single && (
-            <span className="ml-auto shrink-0">
-              <ExpandButton
-                open={allOpen}
-                onToggle={() => setOpen(set.items, !allOpen)}
-                label={t(allOpen ? "agent.changes.collapseAll" : "agent.changes.expandAll")}
-              />
-            </span>
-          )}
-        </div>
+        )}
+      </CardHeading>
 
-        <ul className="flex flex-col divide-y divide-ink/[0.06]">
-          {set.items.map((item) => {
-            const reason = skipped.get(item.id);
-            const result = resultOf.get(item.id);
-            const choosable = pending && !single;
-            const open = isOpen(item);
-            return (
-              <li key={item.id} className="flex items-start gap-3 py-3.5 first:pt-0 last:pb-0">
-                {choosable && (
-                  <Checkbox
-                    checked={reason === undefined}
-                    disabled={running}
-                    aria-label={item.title ? `${item.summary} · ${item.title}` : item.summary}
-                    onCheckedChange={(checked) => setSkip(item.id, checked ? null : "")}
-                    className="mt-0.5"
+      <ul className="flex flex-col divide-y divide-ink/[0.06]">
+        {set.items.map((item) => {
+          const reason = skipped.get(item.id);
+          const result = resultOf.get(item.id);
+          const choosable = pending && !single;
+          const open = isOpen(item);
+          return (
+            <li key={item.id} className="flex items-start gap-3 py-3.5 first:pt-0 last:pb-0">
+              {choosable && (
+                <Checkbox
+                  checked={reason === undefined}
+                  disabled={running}
+                  aria-label={item.title ? `${item.summary} · ${item.title}` : item.summary}
+                  onCheckedChange={(checked) => setSkip(item.id, checked ? null : "")}
+                  className="mt-0.5"
+                />
+              )}
+              <div className="flex min-w-0 flex-1 flex-col gap-2.5">
+                <div className={cn(reason !== undefined && "opacity-45")}>
+                  <ItemHeading item={item} />
+                </div>
+                {choosable && reason !== undefined && !running && (
+                  <ReasonInput value={reason} onChange={(value) => setSkip(item.id, value)} />
+                )}
+                {pending && !running && <UnsavedNote userId={userId} entry={item.entry} text="agent.unsaved.pending" />}
+                {/* 打開之後就是完整的內容,摘錄不必再重複一次。 */}
+                {open ? <ItemContent item={item} /> : <ItemExcerpt item={item} />}
+                {!(single && pending) && (
+                  <ExpandButton
+                    open={open}
+                    onToggle={() => setOpen([item], !open)}
+                    label={t(open ? "agent.changes.collapse" : "agent.changes.expand")}
                   />
                 )}
-                <div className="flex min-w-0 flex-1 flex-col gap-2.5">
-                  <div className={cn(reason !== undefined && "opacity-45")}>
-                    <ItemHeading item={item} />
-                  </div>
-                  {choosable && reason !== undefined && !running && (
-                    <ReasonInput value={reason} onChange={(value) => setSkip(item.id, value)} />
-                  )}
-                  {pending && !running && <UnsavedNote userId={userId} entry={item.entry} text="agent.unsaved.pending" />}
-                  {/* 打開之後就是完整的內容,摘錄不必再重複一次。 */}
-                  {open ? <ItemContent item={item} /> : <ItemExcerpt item={item} />}
-                  {!(single && pending) && (
-                    <ExpandButton
-                      open={open}
-                      onToggle={() => setOpen([item], !open)}
-                      label={t(open ? "agent.changes.collapse" : "agent.changes.expand")}
-                    />
-                  )}
-                  {result && (!pending || running) && <ResultLine result={result} />}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                {result && (!pending || running) && <ResultLine result={result} />}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
 
-        {!pending && results.some((result) => result.undo) && <UndoLink />}
+      {!pending && results.some((result) => result.undo) && <UndoLink />}
 
-        {pending && (
-          <>
-            <p className="text-[11.5px] leading-relaxed text-ink/35">
-              {t(single ? "agent.proposal.note" : "agent.changes.note")}
-            </p>
+      {pending && (
+        <>
+          <p className="text-[11.5px] leading-relaxed text-ink/35">
+            {t(single ? "agent.proposal.note" : "agent.changes.note")}
+          </p>
+          {/* 卡片比畫面高時,決定那一列貼在對話區底邊:核對到一半不必捲到最後才按得到。貼著的時候
+              下面還有沒看到的項目,所以把「不只是草稿」的有幾項寫在按鈕旁邊。 */}
+          <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex flex-col gap-2 rounded-b-[calc(14px*var(--admin-radius-scale,1))] bg-surface px-4 pt-3 pb-4 shadow-[0_-1px_0_rgba(20,18,22,0.06)]">
             {declining !== null && !running && (
-              <ReasonInput
-                autoFocus
-                value={declining}
-                onChange={setDeclining}
-                onEnter={() => decide([], declining)}
-              />
+              <ReasonInput autoFocus value={declining} onChange={setDeclining} onEnter={() => decide([], declining)} />
             )}
             {/* 表單動作靠右,主動作最右(admin-design-language.md「Controls」)。 */}
             <div className="flex flex-wrap items-center justify-end gap-2">
+              {!single && beside && <p className="w-full text-[12px] leading-snug text-ink/70 sm:mr-auto sm:w-auto">{beside}</p>}
               {declining !== null && !running ? (
                 <>
-                  <button type="button" onClick={() => setDeclining(null)} className={actionClasses("secondary")}>
+                  <CardButton tone="secondary" onClick={() => setDeclining(null)}>
                     {t("agent.changes.back")}
-                  </button>
-                  <button type="button" onClick={() => decide([], declining)} className={actionClasses("primary")}>
+                  </CardButton>
+                  <CardButton tone="primary" onClick={() => decide([], declining)}>
                     {t(single ? "agent.changes.decline" : "agent.changes.declineAll")}
-                  </button>
+                  </CardButton>
                 </>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => setDeclining("")}
-                    disabled={running}
-                    className={actionClasses("secondary")}
-                  >
+                  <CardButton tone="secondary" onClick={() => setDeclining("")} disabled={running}>
                     {t(single ? "agent.changes.decline" : "agent.changes.declineAll")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => decide(approved)}
-                    disabled={running || approved.length === 0}
-                    className={actionClasses("primary")}
-                  >
+                  </CardButton>
+                  <CardButton tone="primary" onClick={() => decide(approved)} disabled={running || approved.length === 0}>
                     {running
                       ? t("agent.proposal.running")
                       : single
                         ? t("agent.proposal.confirm")
                         : t("agent.changes.approve", { count: approved.length })}
-                  </button>
+                  </CardButton>
                 </>
               )}
             </div>
-          </>
-        )}
-      </div>
-    </motion.div>
+          </div>
+        </>
+      )}
+    </CardShell>
   );
 }

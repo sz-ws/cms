@@ -1,11 +1,10 @@
 "use client";
 
-import { motion, useReducedMotion } from "motion/react";
 import { Check, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n/I18nProvider";
-import { RingDot } from "@/components/admin/dashboard/RingDot";
 import type { AgentCode, AgentCodeOutput } from "@/ext/agent-loop";
+import { CardButton, CardHeading, CardShell } from "./CardShell";
 import type { CodeResolution } from "./transcript";
 
 // docs/spec-admin-agent.md §4.7:JS 沙盒卡。
@@ -21,13 +20,7 @@ import type { CodeResolution } from "./transcript";
 // 「不要執行」是一條**出口**而不是一道關卡:預設會跑,admin 覺得不對可以按掉。
 // 按掉照樣補一則 tool_result(「admin 沒有執行」),不是錯誤 —— 見 transcript.ts。
 //
-// 視覺完全沿 ProposalCard / AskCard 的語彙(同心圓角 20 → 14 → 8、shadow 造層次、
-// 靜態 RingDot、右對齊動作列),差別只在中間那一塊是 <pre>。
-//
-// 動效紅線:**沒有任何 pulsing / ping / 呼吸光暈 / 閃爍游標**。
-// 「執行中」是一顆**靜態**的 RingDot 加一行字 —— 它只會停留幾百毫秒到幾秒,而一個
-// 會跳的點在那幾秒裡唯一的作用是讓人焦慮。進場只有一次 opacity + y 位移,
-// prefers-reduced-motion 時直接關掉。
+// 外框同 ProposalCard / AskCard(CardShell),差別只在中間那一塊是 <pre>。
 
 interface CodeCardProps {
   code: AgentCode;
@@ -36,14 +29,6 @@ interface CodeCardProps {
   output?: AgentCodeOutput;
   onDecline: () => void;
 }
-
-/** 動作列按鈕:同 ProposalCard 的次動作(白底 + shadow 造框)。 */
-const DECLINE_CLASSES = cn(
-  "inline-flex h-9 items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] px-3.5 text-[13px] font-medium",
-  "bg-surface text-ink/65 shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(20,18,22,0.07),0_1px_2px_-1px_rgba(20,18,22,0.06))]",
-  "transition-[background-color,box-shadow,transform,opacity] duration-150 ease-out",
-  "hover:text-ink/90 active:scale-[0.96] disabled:pointer-events-none disabled:opacity-45",
-);
 
 /** 等寬區塊:程式碼、結果、輸出三處共用,所以三者的尺度不會各走各的。 */
 function MonoBlock({ children, tone = "ink" }: { children: string; tone?: "ink" | "error" }) {
@@ -126,7 +111,6 @@ function Outcome({ output }: { output?: AgentCodeOutput }) {
 
 export function CodeCard({ code, resolution, output, onDecline }: CodeCardProps) {
   const t = useT();
-  const reduced = useReducedMotion();
 
   const pending = resolution === "pending";
   const ok = resolution === "ran" && output?.ok === true;
@@ -139,71 +123,39 @@ export function CodeCard({ code, resolution, output, onDecline }: CodeCardProps)
         : t("agent.code.failed");
 
   return (
-    <motion.div
-      initial={reduced ? false : { opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-      className={cn(
-        "w-full max-w-[36rem] rounded-[calc(20px*var(--admin-radius-scale,1))] p-1.5 backdrop-blur-md",
-        pending
-          ? "bg-surface/55 shadow-[var(--admin-shadow-panel,0_0_0_1px_rgba(0,0,0,0.05),0_16px_48px_-12px_rgba(30,20,50,0.18))]"
-          : "bg-transparent",
+    <CardShell pending={pending}>
+      <CardHeading pending={pending} failed={resolution === "ran" && !ok} text={heading}>
+        {resolution === "ran" &&
+          (ok ? <Check className="size-3.5 text-ink/45" /> : <X className="size-3.5 text-red-700" />)}
+      </CardHeading>
+
+      {/* 模型自己寫的一句話。沒給就不佔一行 —— 程式碼本身才是這張卡的主體。 */}
+      {code.reason && (
+        <p className="text-[14px] leading-relaxed text-ink/85">{code.reason}</p>
       )}
-    >
-      <div
-        className={cn(
-          "flex flex-col gap-3.5 rounded-[calc(14px*var(--admin-radius-scale,1))] bg-surface p-4",
-          "shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(20,18,22,0.055),0_1px_2px_-1px_rgba(20,18,22,0.06))]",
-          !pending && "opacity-90",
-        )}
-      >
-        <div className="flex items-center gap-2">
-          {/* 靜態 ring-dot。執行中不閃、不跳、不呼吸 —— 見檔頭的動效紅線。 */}
-          <RingDot accent={pending} />
-          <span
-            className={cn(
-              "text-[11.5px]",
-              resolution === "ran" && !ok ? "text-red-700" : "text-ink/40",
-            )}
-          >
-            {heading}
-          </span>
-          {resolution === "ran" &&
-            (ok ? (
-              <Check className="size-3.5 text-ink/45" />
-            ) : (
-              <X className="size-3.5 text-red-700" />
-            ))}
-        </div>
 
-        {/* 模型自己寫的一句話。沒給就不佔一行 —— 程式碼本身才是這張卡的主體。 */}
-        {code.reason && (
-          <p className="text-[14px] leading-relaxed text-ink/85">{code.reason}</p>
-        )}
+      <Section label={t("agent.code.codeLabel")}>
+        <MonoBlock>{code.code}</MonoBlock>
+      </Section>
 
-        <Section label={t("agent.code.codeLabel")}>
-          <MonoBlock>{code.code}</MonoBlock>
-        </Section>
-
-        {pending ? (
-          <>
-            <p className="text-[11.5px] leading-relaxed text-ink/35">
-              {t("agent.code.note")}
-            </p>
-            {/* 表單動作靠右(admin-design-language.md「Controls」)。這裡只有一顆:
-                「執行」不需要按鈕 —— 它已經在跑了。 */}
-            <div className="flex items-center justify-end gap-2">
-              <button type="button" onClick={onDecline} className={DECLINE_CLASSES}>
-                {t("agent.code.decline")}
-              </button>
-            </div>
-          </>
-        ) : resolution === "declined" ? (
-          <p className="text-[12px] text-ink/40">{t("agent.code.declinedNote")}</p>
-        ) : (
-          <Outcome output={output} />
-        )}
-      </div>
-    </motion.div>
+      {pending ? (
+        <>
+          <p className="text-[11.5px] leading-relaxed text-ink/35">
+            {t("agent.code.note")}
+          </p>
+          {/* 表單動作靠右(admin-design-language.md「Controls」)。這裡只有一顆:
+              「執行」不需要按鈕 —— 它已經在跑了。 */}
+          <div className="flex items-center justify-end gap-2">
+            <CardButton tone="secondary" onClick={onDecline}>
+              {t("agent.code.decline")}
+            </CardButton>
+          </div>
+        </>
+      ) : resolution === "declined" ? (
+        <p className="text-[12px] text-ink/40">{t("agent.code.declinedNote")}</p>
+      ) : (
+        <Outcome output={output} />
+      )}
+    </CardShell>
   );
 }

@@ -50,7 +50,7 @@ import {
 } from "../src/ext/agent-tools";
 import type { AgentTool, AgentToolCtx } from "../src/ext/agent-tools";
 import { runAgentChat } from "../src/ext/agent-loop";
-import type { AgentToolCallLog } from "../src/ext/agent-loop";
+import type { AgentLoopEvent, AgentToolCallLog } from "../src/ext/agent-loop";
 import {
   applyChatOutcome,
   emptyTranscript,
@@ -362,19 +362,18 @@ describe("agent-loop 的 display 接線", () => {
     expect(outcome.toolCalls.every((c) => c.display === undefined)).toBe(true);
   });
 
-  it("display 只搭 outcome 走,不進串流事件", async () => {
-    const events: string[] = [];
+  it("display 做完那一步就到面板,跟 outcome 裡的是同一筆", async () => {
+    const events: AgentLoopEvent[] = [];
     const outcome = await runAgentChat({
       messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
       system: "s",
       registry: registryOf([readToolWith(() => DISPLAY)]),
       ctx: CTX,
-      onEvent: (event) => events.push(JSON.stringify(event)),
+      onEvent: (event) => events.push(event),
       ...chatCalling("probe.read.run"),
     });
     expect(outcome.toolCalls[0].display).toEqual(DISPLAY);
-    expect(events.some((e) => e.includes("display"))).toBe(false);
-    expect(events.some((e) => e.includes("tool_done"))).toBe(true);
+    expect(events.flatMap((event) => (event.type === "tool_done" ? [event.log] : []))).toEqual(outcome.toolCalls);
   });
 
   it("locale 一路傳到 display(確認卡摘要走的是同一條路)", async () => {

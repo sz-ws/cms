@@ -1,4 +1,5 @@
-import type { AgentLoopEvent, AgentPlanStep } from "@/ext/agent-loop";
+import type { AgentLoopEvent, AgentPlanStep, AgentToolCallLog } from "@/ext/agent-loop";
+import type { TranscriptEntry } from "./transcript";
 
 // docs/spec-admin-agent.md §5(1.32.0 streaming):面板的串流層,抽成純函式。
 //
@@ -14,8 +15,7 @@ import type { AgentLoopEvent, AgentPlanStep } from "@/ext/agent-loop";
 // outcome 裡的正式內容有任何差異時,以 outcome 為準 —— 面板在收到 outcome 的當下
 // 就把整段暫態內容丟掉,換成正式的條目。
 //
-// 這不是潔癖:delta 只帶「模型說了什麼」,outcome 還帶著工具跑了幾個、有沒有失敗、
-// 有沒有被截斷、以及要送回上游的那份 messages。拿 delta 當真相等於讓畫面上的對話
+// 這不是潔癖:outcome 還帶著要送回上游的那份 messages。拿事件當真相等於讓畫面上的對話
 // 與送回上游的對話分岔。
 
 // ---------------------------------------------------------------------------
@@ -80,9 +80,13 @@ export type StreamingStatus =
   | { kind: "thinking" }
   | { kind: "tool"; name: string; label?: string };
 
+/** 這個請求裡已經發生的事,依先後:說的話、做完的工具。一步裡同一種的合成一段。 */
+export type StreamingPart =
+  | { kind: "text"; step: number; text: string }
+  | { kind: "tools"; step: number; calls: AgentToolCallLog[] };
+
 export interface StreamingState {
-  /** 這一輪目前為止串流出來的文字(暫態,見檔頭)。 */
-  text: string;
+  parts: readonly StreamingPart[];
   /** 最近一次 step 事件的編號(1-based;0 = 還沒開始)。 */
   step: number;
   /** 這個請求裡更新過的任務清單;null = 還沒更新,顯示 transcript 記著的那一份。 */
@@ -91,17 +95,26 @@ export interface StreamingState {
   status: StreamingStatus | null;
 }
 
+/** 送出的那一刻就說「思考中」,不等第一個事件:網路慢的時候才看得出它收到了。 */
 export function emptyStreaming(): StreamingState {
-  return { text: "", step: 0, plan: null, status: null };
+  return { parts: [], step: 0, plan: null, status: { kind: "thinking" } };
 }
 
-/**
- * 套用一個 loop 事件。
- *
- * 段落規則:新的一步開始時,若上一步已經說過話就補一個空行 —— 中間步驟的發言
- * (「我先查一下訂單」)與下一步的內容是兩段話,黏在一起會讀成一句。不清空是
- * 刻意的:已經看到的字不該在畫面上消失,那比多一個空行更讓人困惑。
- */
+/** 接在最後一段後面;步數或種類不同就另起一段。 */
+function addPart(parts: readonly StreamingPart[], part: StreamingPart): StreamingPart[] {
+  const last = parts.at(-1);
+  if (last?.step === part.step) {
+    if (last.kind === "text" && part.kind === "text") {
+      return [...parts.slice(0, -1), { ...last, text: last.text + part.text }];
+    }
+    if (last.kind === "tools" && part.kind === "tools") {
+      return [...parts.slice(0, -1), { ...last, calls: [...last.calls, ...part.calls] }];
+    }
+  }
+  return [...parts, part];
+}
+
+/** 套用一個 loop 事件。已經看到的東西不會消失:新的一步只會另起一段。 */
 export function applyLoopEvent(
   state: StreamingState,
   event: AgentLoopEvent,
@@ -113,20 +126,40 @@ export function applyLoopEvent(
     case "plan":
       return { ...state, plan: event.steps };
     case "step":
+      return { ...state, step: event.step, status: { kind: "thinking" } };
+    case "text_delta":
       return {
         ...state,
-        text: state.text.length > 0 ? `${state.text}\n\n` : "",
-        step: event.step,
-        status: { kind: "thinking" },
+        parts: addPart(state.parts, { kind: "text", step: state.step, text: event.text }),
+        status: null,
       };
-    case "text_delta":
-      return { ...state, text: state.text + event.text, status: null };
     case "tool":
       return { ...state, status: { kind: "tool", name: event.name, ...(event.label ? { label: event.label } : {}) } };
     case "tool_done":
-      // 工具跑完但下一步的 step 事件還沒到 —— 回到「思考中」而不是留在工具名上,
-      // 否則畫面會停在一個已經結束的動作上。成敗不在這裡表達:它會出現在
-      // outcome 的 toolCalls 摺疊區,那份是有紀錄的。
-      return { ...state, status: { kind: "thinking" } };
+      // 下一步的 step 事件還沒到 —— 回到「思考中」而不是留在工具名上,否則畫面會停在一個
+      // 已經結束的動作上。
+      return {
+        ...state,
+        parts: addPart(state.parts, { kind: "tools", step: state.step, calls: [event.log] }),
+        status: { kind: "thinking" },
+      };
   }
+}
+
+/**
+ * 進行中的這一輪 → 對話條目,畫法與正式的條目相同。
+ *
+ * id 接著 transcript 的序號往下編,切法也跟 transcript.ts 的 foldAppended 一樣(一步的話一條、
+ * 一步的工具一條):outcome 到達、換成正式條目時是同一個 key,畫面不會重掛、打開的不會收起來。
+ * 對不上的後果只是重掛一次。
+ */
+export function liveEntries(streaming: StreamingState, seq: number): TranscriptEntry[] {
+  return streaming.parts
+    .filter((part) => part.kind === "tools" || part.text.trim().length > 0)
+    .map((part, index) => {
+      const id = `e${seq + index}`;
+      return part.kind === "tools"
+        ? { kind: "toolCalls", id, calls: part.calls }
+        : { kind: "assistant", id, text: part.text.trim() };
+    });
 }

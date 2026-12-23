@@ -27,8 +27,8 @@ import { applySlashSelection, matchTools, readSlashQuery } from "./tools";
 
 interface ComposerProps {
   tools: readonly AgentToolSummary[];
-  /** 有卡片在等 / 已在送出中 → 不能再送。 */
-  disabled: boolean;
+  /** 有卡片在等 / 正在工作 → 還不能送。字照樣可以打:下一句可以先寫好。 */
+  blocked: boolean;
   /** /chat 進行中(顯示 loader)。 */
   busy: boolean;
   /** 被卡片鎖住時顯示的說明;null = 沒被鎖。 */
@@ -48,7 +48,7 @@ const MAX_TEXTAREA_PX = 200;
 
 export function Composer({
   tools,
-  disabled,
+  blocked,
   busy,
   lockedNote,
   mode,
@@ -100,7 +100,7 @@ export function Composer({
 
   function submit(): void {
     const value = text.trim();
-    if (value.length === 0 || disabled) return;
+    if (value.length === 0 || blocked) return;
     setText("");
     setCaret(0);
     setSlashDismissed(false);
@@ -136,7 +136,7 @@ export function Composer({
     }
   }
 
-  const canSubmit = text.trim().length > 0 && !disabled;
+  const canSubmit = text.trim().length > 0 && !blocked;
 
   return (
     <div className="relative flex flex-col gap-1.5">
@@ -156,15 +156,12 @@ export function Composer({
           "shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(20,18,22,0.06),0_1px_2px_-1px_rgba(20,18,22,0.06),0_3px_10px_-4px_rgba(30,20,50,0.08))]",
           "transition-shadow duration-150 ease-out",
           "focus-within:shadow-[0_0_0_1px_rgba(20,18,22,0.10),0_0_0_3px_color-mix(in_srgb,var(--admin-accent)_8%,transparent),0_3px_10px_-4px_rgba(30,20,50,0.10)]",
-          // 停止鈕在這個殼裡:工作中不能整個變淡,只有輸入的字變淡。
-          disabled && !onStop && "opacity-60",
         )}
       >
         <textarea
           ref={taRef}
           rows={1}
           value={text}
-          disabled={disabled}
           placeholder={t("agent.placeholder")}
           onChange={(e) => {
             setText(e.target.value);
@@ -227,7 +224,7 @@ export function Composer({
       <div className="flex items-center justify-between gap-3">
         <ModeSwitch mode={mode} disabled={busy || onStop !== null} onChange={onModeChange} />
         <p className="min-w-0 truncate px-1 text-right text-[11px] text-ink/30">
-          {lockedNote ?? t("agent.toolsAvailable", { count: tools.length })}
+          {lockedNote ?? (blocked && text.trim() ? t("agent.sendLater") : t("agent.toolsAvailable", { count: tools.length }))}
         </p>
       </div>
     </div>

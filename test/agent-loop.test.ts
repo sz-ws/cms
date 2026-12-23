@@ -1081,7 +1081,7 @@ describe("loop 過程事件(AgentChatParams.onEvent,1.32.0)", () => {
       { type: "text_delta", text: "我先" },
       { type: "text_delta", text: "查一下" },
       { type: "tool", name: "test.thing.list" },
-      { type: "tool_done", name: "test.thing.list", ok: true },
+      { type: "tool_done", name: "test.thing.list", ok: true, log: expect.objectContaining({ toolName: "test.thing.list", ok: true }) },
       { type: "step", step: 2 },
       { type: "text_delta", text: "查到了" },
     ]);
@@ -1137,8 +1137,8 @@ describe("loop 過程事件(AgentChatParams.onEvent,1.32.0)", () => {
     });
 
     expect(events.filter((e) => e.type === "tool_done")).toEqual([
-      { type: "tool_done", name: "test.thing.list", ok: false },
-      { type: "tool_done", name: "test.nope.list", ok: false },
+      { type: "tool_done", name: "test.thing.list", ok: false, log: expect.objectContaining({ toolName: "test.thing.list", ok: false }) },
+      { type: "tool_done", name: "test.nope.list", ok: false, log: expect.objectContaining({ toolName: "test.nope.list", ok: false }) },
     ]);
   });
 
@@ -1164,7 +1164,7 @@ describe("loop 過程事件(AgentChatParams.onEvent,1.32.0)", () => {
       { type: "run", id: outcome.runId },
       { type: "step", step: 1 },
       { type: "tool", name: "test.thing.list" },
-      { type: "tool_done", name: "test.thing.list", ok: true },
+      { type: "tool_done", name: "test.thing.list", ok: true, log: expect.objectContaining({ toolName: "test.thing.list", ok: true }) },
       { type: "step", step: 2 },
     ]);
     // 這已經是 UX 的主要收益:多步 loop 不再是整段黑箱。

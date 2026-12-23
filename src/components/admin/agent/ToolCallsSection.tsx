@@ -38,6 +38,13 @@ function CallName({ call }: { call: AgentToolCallLog }) {
   );
 }
 
+/** 收著也看得出做了什麼:「搜尋食譜 · 讀取食譜 ×10」。同一種只寫一次,依先後。 */
+function whatItDid(calls: readonly AgentToolCallLog[]): string {
+  const counts = new Map<string, number>();
+  for (const { label } of calls) if (label) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return [...counts].map(([label, count]) => (count > 1 ? `${label} ×${count}` : label)).join(" · ");
+}
+
 export function ToolCallsSection({ calls }: ToolCallsSectionProps) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -46,6 +53,7 @@ export function ToolCallsSection({ calls }: ToolCallsSectionProps) {
 
   const failed = calls.filter((c) => !c.ok).length;
   const truncated = calls.some((c) => c.truncated);
+  const did = whatItDid(calls);
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -53,21 +61,22 @@ export function ToolCallsSection({ calls }: ToolCallsSectionProps) {
         type="button"
         onClick={() => setOpen((was) => !was)}
         aria-expanded={open}
-        className="group/tools flex w-fit items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] py-1 pr-2 pl-1 text-[11.5px] text-ink/40 transition-colors duration-150 hover:bg-ink/[0.03] hover:text-ink/70"
+        className="group/tools flex w-fit max-w-full items-center gap-1.5 rounded-[calc(8px*var(--admin-radius-scale,1))] py-1 pr-2 pl-1 text-[11.5px] text-ink/40 transition-colors duration-150 hover:bg-ink/[0.03] hover:text-ink/70"
       >
         <Wrench className="size-3.5 shrink-0 text-ink/25 transition-colors group-hover/tools:text-ink/45" />
-        <span className="tabular-nums">
+        <span className="shrink-0 tabular-nums">
           {calls.length === 1
             ? t("agent.toolCountOne")
             : t("agent.toolCount", { count: calls.length })}
         </span>
+        {did && <span className="min-w-0 truncate text-ink/55">{did}</span>}
         {failed > 0 && (
-          <span className="rounded-[calc(5px*var(--admin-radius-scale,1))] bg-red-50 px-1.5 py-px text-[10.5px] text-red-700 shadow-[0_0_0_1px_rgba(220,38,38,0.15)]">
+          <span className="shrink-0 rounded-[calc(5px*var(--admin-radius-scale,1))] bg-red-50 px-1.5 py-px text-[10.5px] text-red-700 shadow-[0_0_0_1px_rgba(220,38,38,0.15)]">
             {t("agent.toolFailed")}
           </span>
         )}
         {truncated && (
-          <span className="rounded-[calc(5px*var(--admin-radius-scale,1))] bg-ink/[0.045] px-1.5 py-px text-[10.5px] text-ink/45">
+          <span className="shrink-0 rounded-[calc(5px*var(--admin-radius-scale,1))] bg-ink/[0.045] px-1.5 py-px text-[10.5px] text-ink/45">
             {t("agent.toolTruncated")}
           </span>
         )}

@@ -648,6 +648,8 @@ describe("POST /api/admin/agent/chat — SSE(Accept: text/event-stream)", () => 
       type: "tool_done",
       name: "content.gallery_item.list",
       ok: true,
+      // 跟 outcome 裡的是同一筆:面板邊做邊畫的,就是最後留下來的。
+      log: (events.at(-1)!.data as { toolCalls: unknown[] }).toolCalls[0],
     });
     expect(events[events.length - 1]!.data).toMatchObject({
       status: "text",

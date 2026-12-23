@@ -1984,6 +1984,7 @@
 // Unversioned (2026-12-23): a visitor's message opens at `<list>?open=<id>` (`entryHref`; `DeclarativeTypeInfo.submission`).
 // New setting text `format: "origin"`. `POST /api/setup` accepts an optional `locale`. `displayValue` takes an optional
 // locale. `guardAdminPage()`: an admin-only page answers 404 to everyone else instead of an error page.
+// Unversioned (2026-12-23): the `tool_done` event of /api/admin/agent/chat carries `log`, the same entry `outcome.toolCalls` gets.
 // Unversioned (2026-12-23): `putFile` removes the place, time and device from photos and videos (nothing is re-encoded);
 // `StoredFile.location` says whether a file was checked. POST /api/registry/install answers 409
 // `webhooks_review_required` (or `webhooks_changed`) with `webhooks` and `hash` when a manifest would send site data to

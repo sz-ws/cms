@@ -224,7 +224,8 @@ describe("確認卡的參數表", () => {
 // 邊界不保證對齊網路 chunk,而「大部分時候剛好對齊」讓漏字只在正式環境的長回覆裡
 // 偶爾出現。眼睛驗不出來,只能用測試釘。
 
-import { applyLoopEvent, emptyStreaming, splitSseFrames } from "../src/components/admin/agent/stream";
+import { applyLoopEvent, emptyStreaming, liveEntries, splitSseFrames } from "../src/components/admin/agent/stream";
+import { appendUserMessage, applyChatOutcome, emptyTranscript } from "../src/components/admin/agent/transcript";
 import type { AgentLoopEvent } from "../src/ext/agent-loop";
 
 describe("SSE frame 切割", () => {
@@ -288,6 +289,8 @@ describe("SSE frame 切割", () => {
 describe("串流顯示狀態", () => {
   const fold = (events: AgentLoopEvent[]) =>
     events.reduce(applyLoopEvent, emptyStreaming());
+  const log = { toolName: "shop.orders.list", label: "查看訂單", ok: true, truncated: false };
+  const done: AgentLoopEvent = { type: "tool_done", name: log.toolName, ok: true, log };
 
   it("delta 累積成文字,狀態行讓位給文字本身", () => {
     const state = fold([
@@ -295,7 +298,7 @@ describe("串流顯示狀態", () => {
       { type: "text_delta", text: "你" },
       { type: "text_delta", text: "好" },
     ]);
-    expect(state).toEqual({ text: "你好", step: 1, status: null, plan: null });
+    expect(state).toEqual({ parts: [{ kind: "text", step: 1, text: "你好" }], step: 1, status: null, plan: null });
   });
 
   it("任務清單整份換掉,執行 id 不影響畫面", () => {
@@ -307,50 +310,74 @@ describe("串流顯示狀態", () => {
     expect(state.plan).toEqual([{ text: "查文章", status: "done" }]);
   });
 
-  it("工具開始/結束切換狀態行,不動已經長出來的文字", () => {
+  it("工具開始時換狀態行,做完就留下一筆紀錄,已經長出來的文字不動", () => {
     const running = fold([
       { type: "step", step: 1 },
       { type: "text_delta", text: "先查一下" },
       { type: "tool", name: "shop.orders.list" },
     ]);
-    expect(running).toEqual({
-      text: "先查一下",
-      step: 1,
-      status: { kind: "tool", name: "shop.orders.list" },
-      plan: null,
-    });
+    expect(running.status).toEqual({ kind: "tool", name: "shop.orders.list" });
+    expect(running.parts).toEqual([{ kind: "text", step: 1, text: "先查一下" }]);
 
-    const done = applyLoopEvent(running, {
-      type: "tool_done",
-      name: "shop.orders.list",
-      ok: true,
-    });
-    expect(done.text).toBe("先查一下");
-    expect(done.status).toEqual({ kind: "thinking" });
+    const after = applyLoopEvent(running, done);
+    expect(after.status).toEqual({ kind: "thinking" });
+    expect(after.parts).toEqual([...running.parts, { kind: "tools", step: 1, calls: [log] }]);
   });
 
-  it("新的一步:已說過的話留著,補一個空行分段(不清空)", () => {
+  it("同一步的工具合成一段;新的一步另起一段,看過的都留著", () => {
     const state = fold([
       { type: "step", step: 1 },
-      { type: "text_delta", text: "先查一下" },
-      { type: "tool", name: "shop.orders.list" },
-      { type: "tool_done", name: "shop.orders.list", ok: true },
+      done,
+      done,
       { type: "step", step: 2 },
-      { type: "text_delta", text: "查到三筆。" },
+      done,
+      { type: "step", step: 3 },
+      { type: "text_delta", text: "查到" },
+      { type: "text_delta", text: "三筆。" },
     ]);
-    expect(state.text).toBe("先查一下\n\n查到三筆。");
-    expect(state.step).toBe(2);
+    expect(state.parts).toEqual([
+      { kind: "tools", step: 1, calls: [log, log] },
+      { kind: "tools", step: 2, calls: [log] },
+      { kind: "text", step: 3, text: "查到三筆。" },
+    ]);
   });
 
-  it("第一步沒說話就跑工具 → 不會生出一個開頭的空行", () => {
-    const state = fold([
-      { type: "step", step: 1 },
-      { type: "tool", name: "shop.orders.list" },
-      { type: "tool_done", name: "shop.orders.list", ok: true },
-      { type: "step", step: 2 },
-      { type: "text_delta", text: "查到三筆。" },
-    ]);
-    expect(state.text).toBe("查到三筆。");
+  it("邊做邊畫的條目,跟結束時留下來的一模一樣(連 id)—— 換過去時畫面不會跳", () => {
+    const before = appendUserMessage(emptyTranscript(), "有幾筆訂單?");
+    const live = liveEntries(
+      fold([
+        { type: "step", step: 1 },
+        { type: "text_delta", text: "先查一下 " },
+        done,
+        { type: "step", step: 2 },
+        done,
+        { type: "step", step: 3 },
+        { type: "text_delta", text: "\n" },
+        { type: "text_delta", text: "三筆。" },
+      ]),
+      before.seq,
+    );
+    const call = (id: string) => ({ type: "tool_use" as const, id, name: log.toolName, input: {} });
+    const result = (toolUseId: string) => ({ type: "tool_result" as const, toolUseId, content: "{}" });
+    const after = applyChatOutcome(before, {
+      status: "text",
+      text: "三筆。",
+      steps: 3,
+      toolCalls: [log, log],
+      appended: [
+        { role: "assistant", content: [{ type: "text", text: "先查一下 " }, call("a")] },
+        { role: "user", content: [result("a")] },
+        { role: "assistant", content: [call("b")] },
+        { role: "user", content: [result("b")] },
+        { role: "assistant", content: [{ type: "text", text: "\n三筆。" }] },
+      ],
+    });
+    expect(live).toHaveLength(4);
+    expect(live).toEqual(after.entries.slice(1));
+  });
+
+  it("只有空白的字不佔一條", () => {
+    expect(liveEntries(fold([{ type: "step", step: 1 }, { type: "text_delta", text: "\n" }]), 0)).toEqual([]);
   });
 
   it("是純函式:輸入的 state 不被改動", () => {

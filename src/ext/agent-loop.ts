@@ -121,8 +121,8 @@ import type {
 //
 // ── 1.33.0:結果卡(AgentToolCallLog.display)──────────────────────────────────
 // read tool **執行成功之後**,由 tool 自己的 display() 把那份結果轉成 widget spec
-// (見 agent-display.ts:呈現一律由 tool 宣告,不由模型宣告)。只搭最後的 outcome 走,
-// 不進 AgentLoopEvent;失敗或被截斷的結果不附卡片。
+// (見 agent-display.ts:呈現一律由 tool 宣告,不由模型宣告)。跟著 tool_done 與 outcome 走,
+// 失敗或被截斷的結果不附卡片。
 //
 // ── 1.34.0:token 用量(ai_usage)────────────────────────────────────────────
 // **每一次上游呼叫之後記一列**(./ai-usage.ts),成功與失敗都記 —— 失敗的請求一樣
@@ -328,7 +328,8 @@ export type AgentLoopEvent =
   | { type: "plan"; steps: AgentPlanStep[] }
   /** 一個工具開始執行。 */
   | { type: "tool"; name: string; label?: string }
-  | { type: "tool_done"; name: string; ok: boolean };
+  /** log 與之後 outcome.toolCalls 裡的那一筆相同:面板邊做邊畫,畫的跟最後留下來的一樣。 */
+  | { type: "tool_done"; name: string; ok: boolean; log: AgentToolCallLog };
 
 export interface AgentChatParams {
   /** 前端持有的 transcript(spec §4)。**不可信**:它只是模型的脈絡,不是任何事的證據。 */
@@ -777,7 +778,7 @@ class AgentLoop {
       const result = await this.handle(use);
       if (label) result.log.label = label;
       handled.push({ use, result });
-      this.emit({ type: "tool_done", name: use.name, ok: result.log.ok });
+      this.emit({ type: "tool_done", name: use.name, ok: result.log.ok, log: result.log });
     }
 
     if (handled.length > 0) {
