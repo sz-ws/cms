@@ -94,26 +94,38 @@ const REMOVE_ENTRY = [
   `DELETE FROM "content_revisions" WHERE "content_id" ${MINE}`,
   `DELETE FROM "content_translations" WHERE "content_id" ${MINE}`,
   `DELETE FROM "content_submissions" WHERE "content_id" ${MINE}`,
-  `DELETE FROM "contents" WHERE "type" = ?1 AND "id" = ?2`,
+  `DELETE FROM "contents" WHERE "type" = ?1 AND "id" = ?2 RETURNING "status", "data"`,
 ];
 const REMOVE_TRASHED = [
   `DELETE FROM "content_trash_revisions" WHERE "content_id" ${MINE_IN_TRASH}`,
   `DELETE FROM "content_trash" WHERE "type" = ?1 AND "id" = ?2`,
 ];
 
-/** 一次做完(D1 的 batch 是一個交易)。回傳每一句動到幾列。 */
-async function atomically(statements: readonly { sql: string; binds: unknown[] }[]): Promise<number[]> {
+/** 一次做完(D1 的 batch 是一個交易)。回傳每一句動到幾列,與它 RETURNING 的列。 */
+async function atomically(statements: readonly { sql: string; binds: unknown[] }[]): Promise<{ changes: number; rows: unknown[] }[]> {
   const d1 = getDB();
   const results = await d1.batch(statements.map((s) => d1.prepare(s.sql).bind(...s.binds)));
-  return results.map((r) => r.meta.changes);
+  return results.map((r) => ({ changes: r.meta.changes, rows: r.results }));
 }
 
-/** 搬進垃圾桶。回傳有沒有搬(那一筆不在就是 false)。失敗會丟錯,而且什麼都沒動。 */
-export async function moveToTrash(type: string, id: string, now: number = Date.now()): Promise<boolean> {
+/** 離開 contents 的那一列,在離開的那一刻。 */
+export interface RemovedEntry {
+  status: "draft" | "published";
+  data: Record<string, unknown>;
+}
+
+/** REMOVE_ENTRY 最後一句刪掉的那一列;那一筆不在就是 null。 */
+function removed(results: { rows: unknown[] }[]): RemovedEntry | null {
+  const row = results[results.length - 1].rows[0] as { status: string; data: string } | undefined;
+  return row ? { status: row.status === "published" ? "published" : "draft", data: parse(row.data) } : null;
+}
+
+/** 搬進垃圾桶。回傳搬走的那一筆(不在就是 null)。失敗會丟錯,而且什麼都沒動。 */
+export async function moveToTrash(type: string, id: string, now: number = Date.now()): Promise<RemovedEntry | null> {
   const agent = agentWriteScope();
   const actorId = agent?.actorId ?? (await currentActorId());
   const origin = agent ? agent.origin.kind : actorId ? "person" : null;
-  const [moved] = await atomically([
+  const results = await atomically([
     {
       // 外鍵要對得上:帳號剛被刪掉的那種 id 寫成 NULL。
       sql: `INSERT OR REPLACE INTO "content_trash" (${quoted(CONTENT_COLUMNS)}, "translation", "submission", "deleted_at", "deleted_by", "deleted_origin")
@@ -129,12 +141,12 @@ export async function moveToTrash(type: string, id: string, now: number = Date.n
     },
     ...REMOVE_ENTRY.map((sql) => ({ sql, binds: [type, id] })),
   ]);
-  return moved > 0;
+  return removed(results);
 }
 
 /** 不經垃圾桶直接刪(保留期限到了的訪客資料)。 */
-export async function deleteForGood(type: string, id: string): Promise<void> {
-  await atomically(REMOVE_ENTRY.map((sql) => ({ sql, binds: [type, id] })));
+export async function deleteForGood(type: string, id: string): Promise<RemovedEntry | null> {
+  return removed(await atomically(REMOVE_ENTRY.map((sql) => ({ sql, binds: [type, id] }))));
 }
 
 /** 垃圾桶裡的一筆;不在就是 null。 */
@@ -175,7 +187,7 @@ export async function moveOutOfTrash(
     { sql: restoreSideRow(contentSubmissions, "submission"), binds: mine },
     ...REMOVE_TRASHED.map((sql) => ({ sql, binds: mine })),
   ]);
-  return moved > 0;
+  return moved.changes > 0;
 }
 
 // ---- 垃圾桶頁 ----
@@ -239,7 +251,7 @@ export async function countTrash(type: string, now: number = Date.now()): Promis
 /** 從垃圾桶永久刪除一筆。回傳那一筆在不在。 */
 export async function deleteTrashed(type: string, id: string): Promise<boolean> {
   const [, gone] = await atomically(REMOVE_TRASHED.map((sql) => ({ sql, binds: [type, id] })));
-  return gone > 0;
+  return gone.changes > 0;
 }
 
 // ---- 清除 ----

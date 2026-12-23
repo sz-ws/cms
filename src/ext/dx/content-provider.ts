@@ -528,6 +528,9 @@ function rowToEntry(row: ContentRow): ContentEntry {
 
 // ---- provider 實作 ----
 
+/** 沒給版本的更新最多重做幾次(同一筆同時有這麼多人在寫才會用完)。 */
+const UPDATE_TRIES = 10;
+
 export class CoreContentProvider implements ContentProvider {
   // type def 快取:僅供 validation 用(ensureType 無 DDL 副作用)。
   private readonly typeDefs = new Map<string, ContentTypeDef>();
@@ -770,11 +773,27 @@ export class CoreContentProvider implements ContentProvider {
     data: Record<string, unknown>,
     options: ContentUpdateOptions = {},
   ): Promise<ContentEntry> {
+    // 沒給版本的寫入(列表的批次發佈、API、插件)是「改這幾個欄位」:讀完到寫入之間別人存了,就用
+    // 新的內容重做一次,兩邊的改動都留著。每一輪至少有一個人寫成功,所以重試有盡頭。
+    for (let tries = 0; tries < UPDATE_TRIES; tries++) {
+      const entry = await this.tryUpdate(type, id, data, options.expectedUpdatedAt);
+      if (entry) return entry;
+      if (options.expectedUpdatedAt !== undefined) break;
+    }
+    throw new ContentConflictError(type, id);
+  }
+
+  /** 一次更新。null = 讀完到寫入之間這一筆變了(或不在了),什麼都沒寫。 */
+  private async tryUpdate(
+    type: string,
+    id: string,
+    data: Record<string, unknown>,
+    expected: number | undefined,
+  ): Promise<ContentEntry | null> {
     const existing = await this.get(type, id);
     if (!existing) {
       throw new ContentValidationError(`entry "${id}" not found in "${type}"`);
     }
-    const expected = options.expectedUpdatedAt;
     if (expected !== undefined && expected !== existing.updatedAt) {
       throw new ContentConflictError(type, id);
     }
@@ -863,13 +882,11 @@ export class CoreContentProvider implements ContentProvider {
         and(
           eq(contents.type, type),
           eq(contents.id, id),
-          expected === undefined ? undefined : eq(contents.updatedAt, expected),
+          eq(contents.updatedAt, existing.updatedAt),
         ),
       )
       .returning({ id: contents.id });
-    if (expected !== undefined && written.length === 0) {
-      throw new ContentConflictError(type, id);
-    }
+    if (written.length === 0) return null;
 
     const entry: ContentEntry = {
       ...existing,
@@ -907,9 +924,8 @@ export class CoreContentProvider implements ContentProvider {
    * 路徑都不必知道有垃圾桶。`permanent` 直接刪。搬不成就丟錯、什麼都不動。
    */
   async delete(type: string, id: string, options: ContentDeleteOptions = {}): Promise<void> {
-    const existing = await this.get(type, id);
-    if (options.permanent) await deleteForGood(type, id);
-    else await moveToTrash(type, id);
+    // 用「刪掉的那一刻」的樣子,不是先讀的:中間剛好排程發佈了,公開頁一樣要重算。
+    const existing = await (options.permanent ? deleteForGood(type, id) : moveToTrash(type, id));
     // FTS 全文索引移除(best-effort,見 unindex();搜尋本來就 JOIN contents,漏刪也查不出來)。
     await this.unindex(id);
     await this.hooks.doAction("content:deleted", {
