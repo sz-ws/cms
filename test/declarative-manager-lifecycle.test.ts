@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { createDeleteTables } from "./content-tables";
 
 vi.mock("@/lib/cf", () => ({
   getEnv: () => env,
@@ -55,6 +56,7 @@ beforeAll(async () => {
       "CREATE TABLE IF NOT EXISTS contents (id TEXT PRIMARY KEY, type TEXT NOT NULL, locale TEXT NOT NULL DEFAULT 'en', translation_group TEXT NOT NULL DEFAULT '', slug TEXT, status TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);",
   );
 });
+beforeAll(createDeleteTables);
 
 beforeEach(async () => {
   staleRead.enabled = null;

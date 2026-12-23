@@ -15,6 +15,7 @@ import { readExtraValues } from "@/lib/extra-fields";
 import { ExtraFieldsPanel } from "@/ext/dx/fields/ExtraFieldsPanel";
 import { useExtT } from "@/ext/dx/ext-locale";
 import { StatusToggle, type EntryStatus } from "@/ext/dx/views/StatusToggle";
+import { PublishCheck } from "@/ext/dx/views/PublishCheck";
 import { PublishScheduleControl } from "@/ext/dx/views/PublishScheduleControl";
 import { stopEnterSubmit } from "@/ext/dx/views/enter-submit";
 import { SignInAgain } from "@/ext/dx/views/SignInAgain";
@@ -147,6 +148,8 @@ export function BlogLayout(props: LayoutComponentProps) {
     const field = props.fields.find((f) => f.key === key);
     return field ? fieldLabel(field, props.locale) : key;
   };
+  // 空的欄位這個版面本來就送(空字串),不必對照被蓋掉的那一份。
+  const build = () => buildBlogPayload({ strings: str, body, status, publishAt, extraFields, extra });
   const editing = useEntryEditing({
     props,
     m,
@@ -159,8 +162,7 @@ export function BlogLayout(props: LayoutComponentProps) {
       type: props.fields.find((f) => f.key === key)?.type ?? "text",
     })),
     toSnapshot: (entry) => toSnapshot(entry, timeZone),
-    // 空的欄位這個版面本來就送(空字串),不必對照被蓋掉的那一份。
-    build: () => buildBlogPayload({ strings: str, body, status, publishAt, extraFields, extra }),
+    build,
     onRestore: (copy) => {
       setShowBar(true);
       applySnapshot(copy);
@@ -389,6 +391,7 @@ export function BlogLayout(props: LayoutComponentProps) {
                 onChange={updateStatus}
                 m={m}
                 disabled={props.readOnly}
+                scheduled={publishAt !== null}
               />
               {status === "draft" && (
                 <PublishScheduleControl
@@ -398,6 +401,16 @@ export function BlogLayout(props: LayoutComponentProps) {
                 />
               )}
             </div>
+            <PublishCheck
+              extId={props.extId}
+              typeName={props.typeName}
+              fields={props.fields}
+              locale={props.locale}
+              m={m}
+              active={dirty && (status === "published" || publishAt !== null)}
+              snapshot={snapshot}
+              build={build}
+            />
           </div>
         </div>
       </div>

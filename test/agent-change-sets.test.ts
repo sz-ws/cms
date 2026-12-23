@@ -1,3 +1,4 @@
+import { createDeleteTables } from "./content-tables";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:test";
 import { createAgentRunTables } from "./fixtures/agent-tables";
@@ -48,6 +49,7 @@ const provider = new CoreContentProvider(new HookBus());
 const ctx = { user: ADMIN, services: { providers: { get: () => provider } } } as unknown as AgentToolCtx;
 let registry: AgentToolRegistryImpl;
 
+beforeAll(createDeleteTables);
 beforeAll(async () => {
   await createAgentRunTables(d1());
   for (const ddl of [
@@ -129,7 +131,7 @@ describe("一次改很多筆", () => {
     expect(set.items.map((item) => [item.summary, item.entry])).toEqual([
       ["Update Post", { type: "blog.post", id: "a" }],
       ["Update Post", { type: "blog.post", id: "b" }],
-      ["Permanently delete Post (cannot be undone)", { type: "blog.post", id: "b" }],
+      ["Delete Post (moves to the trash, can be restored for 30 days)", { type: "blog.post", id: "b" }],
     ]);
     expect(set.items[0]!.preview!.lines).toEqual([
       { change: "removed", text: "old", label: "summary" },
@@ -140,7 +142,7 @@ describe("一次改很多筆", () => {
     const { results } = await d1().prepare("SELECT summary FROM agent_audit WHERE kind = 'write' ORDER BY at, rowid").all<{ summary: string }>();
     expect(results.map((row) => row.summary)).toEqual([
       "Update Post · Title a",
-      "Permanently delete Post (cannot be undone) · Title b",
+      "Delete Post (moves to the trash, can be restored for 30 days) · Title b",
     ]);
   });
 

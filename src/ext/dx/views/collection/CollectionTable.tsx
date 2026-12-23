@@ -24,6 +24,8 @@ export interface ColumnMeta {
 export interface RowData {
   id: string;
   status: string;
+  /** 排定的發佈時間(只有草稿有)。 */
+  publishAt?: number | null;
   editHref: string;
   cells: ReactNode[]; // 對應 columns 順序
   /** 批次動作樂觀套上、server 還沒確認(見 ./optimistic.ts)。 */
@@ -36,6 +38,8 @@ const reduceRows = stableReducer<RowData[], BulkAction>(applyBulkAction);
 interface CollectionTableProps {
   extId: string;
   typeName: string;
+  /** 編輯頁的網址(不含 ?id=);複製之後連過去。 */
+  editBase?: string;
   columns: ColumnMeta[];
   rows: RowData[];
   activeSort?: { field: string; dir: "asc" | "desc" };
@@ -85,6 +89,7 @@ function RingCheckbox({
 export function CollectionTable({
   extId,
   typeName,
+  editBase,
   columns,
   rows,
   activeSort,
@@ -207,7 +212,7 @@ export function CollectionTable({
                     </td>
                   ))}
                   <td className="px-4 py-2.5 text-right align-middle">
-                    <StatusBadge status={row.status} />
+                    <StatusBadge status={row.status} publishAt={row.publishAt} />
                   </td>
                 </tr>
               );
@@ -220,6 +225,7 @@ export function CollectionTable({
         <BulkActionBar
           extId={extId}
           typeName={typeName}
+          editBase={editBase}
           ids={[...selected]}
           onDone={clearSelection}
           onOptimistic={applyOptimistic}

@@ -28,6 +28,10 @@
   settings memo and the extension loader use it only when its stamps equal the
   request's; invalidation drops it.
 - `revisions.ts` (capture, prune, list) and `revision-restore.ts`: content version history.
+- `content-trash.ts` (migration 0031): a deleted entry moves, with its history, to its own tables for
+  `trash-window.ts` days, then `jobs.ts` (`trash-purge`) deletes it. It is the ONLY file that may read
+  those tables, so nothing that reads `contents` can show a deleted entry. A new column on `contents` or
+  `content_revisions` needs the same column there (`test/content-trash.test.ts` fails otherwise).
   A version knows its origin (person, assistant, one MCP connection); only a person's own
   quick saves merge. People's and agents' versions are kept in separate quotas, plus the
   newest version of each published slug. Restoring brings back content, never the published

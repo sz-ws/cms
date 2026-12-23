@@ -16,7 +16,7 @@ import { AuditUndo } from "./AuditUndo";
 
 // 稽核列表。視覺沿用面板內的 ToolCallsSection(同一種資料,同一種讀法):白底
 // rounded-[calc(12px*var(--admin-radius-scale,1))] 容器、每列一個 ring-dot、做了什麼一句話、失敗紅字。
-// tool 名在展開之後(0031 之前、推不出那句話的列才直接顯示)。
+// tool 名在展開之後(0033 之前、推不出那句話的列才直接顯示)。
 // 這裡多了三樣面板沒有的東西 —— 誰(email)、什麼時候、以及展開後的
 // args / result / error 全文(截斷版,上限見 src/ext/agent-audit.ts)。
 //

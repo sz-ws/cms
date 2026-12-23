@@ -1,13 +1,15 @@
 import { nanoid } from "nanoid";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { contents } from "@/lib/schema";
 import type {
+  ContentDeleteOptions,
   ContentEntry,
   ContentFieldDef,
   ContentProvider,
   ContentQuery,
+  ContentRestoreResult,
   ContentTypeDef,
   ContentUpdateOptions,
 } from "../capabilities";
@@ -21,11 +23,8 @@ import {
   DEFAULT_CONTENT_LOCALE,
   getDefaultContentLocale,
 } from "@/lib/settings";
-import {
-  captureRevision,
-  deleteRevisionsFor,
-  revisionKeep,
-} from "@/lib/revisions";
+import { captureRevision, revisionKeep } from "@/lib/revisions";
+import { deleteForGood, getTrashed, moveOutOfTrash, moveToTrash } from "@/lib/content-trash";
 
 // core-v2 §2.4:default ContentProvider("core")over the `contents` table。
 //
@@ -42,6 +41,7 @@ import {
 
 const PER_PAGE_CAP = 100;
 const SLUG_UNIQUE_MAX = 50; // 唯一化嘗試上限(禁止無界迴圈)。
+const GET_MANY_CHUNK = 90; // 加上 type 仍在 D1 一句 100 個綁定值之內。
 
 // Phase E §3: DoS caps. repeater/blocks arrays were previously unbounded
 // whenever a manifest omitted `max` (and a manifest-declared `max` was
@@ -458,6 +458,24 @@ export async function getContentPublishAt(id: string): Promise<number | null> {
   return rows[0]?.publishAt ?? null;
 }
 
+/** 這幾筆裡排了發佈時間的:id → 時間(列表的「已排程」用)。已發佈的沒有排程。 */
+export async function getPublishTimes(ids: readonly string[]): Promise<Map<string, number>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db()
+    .select({ id: contents.id, publishAt: contents.publishAt })
+    .from(contents)
+    .where(and(sql`${contents.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`, isNotNull(contents.publishAt)));
+  return new Map(rows.flatMap((row) => (row.publishAt === null ? [] : [[row.id, row.publishAt]])));
+}
+
+/** filter.status 的一個值 → 條件(收得下哪些值見 ./entry-state.ts 的 STATUS_FILTERS)。 */
+function statusCondition(value: string): SQL | undefined {
+  if (value.includes(",")) return or(...value.split(",").map(statusCondition));
+  if (value === "scheduled") return and(eq(contents.status, "draft"), isNotNull(contents.publishAt));
+  if (value === "unscheduled") return and(eq(contents.status, "draft"), isNull(contents.publishAt));
+  return eq(contents.status, value);
+}
+
 // ---- row <-> entry ----
 
 interface ContentRow {
@@ -524,13 +542,14 @@ export class CoreContentProvider implements ContentProvider {
   // 索引失敗(如 migration 尚未套用、content_fts 不存在)絕不連累主要內容寫入 ——
   // 索引只是次級結構,失去一次同步可由 reindexAll/惰性 backfill 補回。故此處吞掉
   // 例外(不 throw),但主寫入的成功與否完全由上游的 insert/update/delete 決定。
-  private async index(entry: ContentEntry): Promise<void> {
+  private async index(entry: ContentEntry, isNew = false): Promise<void> {
     try {
       await indexContentEntry(
         entry.id,
         entry.type,
         entry.locale ?? DEFAULT_CONTENT_LOCALE,
         entry.data,
+        { isNew },
       );
     } catch {
       // 見上方註解:FTS 為 best-effort,不阻斷寫入。
@@ -575,34 +594,31 @@ export class CoreContentProvider implements ContentProvider {
     excludeId?: string,
   ): Promise<string> {
     const safeBase = base.length > 0 ? base : type.split(".").pop() ?? "item";
-    if (!(await this.slugTaken(type, locale, safeBase, excludeId)))
-      return safeBase;
-    for (let n = 2; n <= SLUG_UNIQUE_MAX; n++) {
-      const candidate = `${safeBase}-${n}`;
-      if (!(await this.slugTaken(type, locale, candidate, excludeId)))
-        return candidate;
-    }
-    return `${safeBase}-${nanoid(6)}`;
+    if ((await this.slugsTaken(type, locale, [safeBase], excludeId)).size === 0) return safeBase;
+    // 撞名才問其餘的,一次問完:同名的第 10 篇以前要問 10 次。
+    const candidates = Array.from({ length: SLUG_UNIQUE_MAX - 1 }, (_, i) => `${safeBase}-${i + 2}`);
+    const taken = await this.slugsTaken(type, locale, candidates, excludeId);
+    return candidates.find((slug) => !taken.has(slug)) ?? `${safeBase}-${nanoid(6)}`;
   }
 
-  private async slugTaken(
+  /** 這些 slug 裡已經被別的項目用掉的。筆數上限 SLUG_UNIQUE_MAX,在 D1 一句 100 個綁定值之內。 */
+  private async slugsTaken(
     type: string,
     locale: string,
-    slug: string,
+    slugs: readonly string[],
     excludeId?: string,
-  ): Promise<boolean> {
+  ): Promise<Set<string>> {
     const rows = await this.conn()
-      .select({ id: contents.id })
+      .select({ id: contents.id, slug: contents.slug })
       .from(contents)
       .where(
         and(
           eq(contents.type, type),
           eq(contents.locale, locale),
-          eq(contents.slug, slug),
+          inArray(contents.slug, [...slugs]),
         ),
-      )
-      .limit(2);
-    return rows.some((r) => r.id !== excludeId);
+      );
+    return new Set(rows.flatMap((r) => (r.id !== excludeId && r.slug ? [r.slug] : [])));
   }
 
   private deriveSlug(
@@ -676,7 +692,7 @@ export class CoreContentProvider implements ContentProvider {
 
     const entry = rowToEntry(row);
     // FTS 全文索引(best-effort,見 index()):draft/published 皆索引。
-    await this.index(entry);
+    await this.index(entry, true);
     // 版本歷史:create 一定留一筆「初始狀態」,而且永不被後續 update 合併覆寫
     // (見 src/lib/revisions.ts 的合併規則),所以「回到最初」永遠做得到。
     // 與 index() 同為 best-effort,內部已吞掉例外,絕不連累這次寫入。
@@ -706,6 +722,22 @@ export class CoreContentProvider implements ContentProvider {
       .where(and(eq(contents.type, type), eq(contents.id, id)))
       .limit(1);
     return rows[0] ? rowToEntry(rows[0]) : null;
+  }
+
+  /** 一次拿多筆;順序不保證,查無的 id 不在結果裡。D1 一句最多 100 個綁定值,所以分批。 */
+  async getMany(type: string, ids: readonly string[]): Promise<ContentEntry[]> {
+    const unique = [...new Set(ids)];
+    const chunks: string[][] = [];
+    for (let i = 0; i < unique.length; i += GET_MANY_CHUNK) chunks.push(unique.slice(i, i + GET_MANY_CHUNK));
+    const found = await Promise.all(
+      chunks.map((chunk) =>
+        this.conn()
+          .select()
+          .from(contents)
+          .where(and(eq(contents.type, type), inArray(contents.id, chunk))),
+      ),
+    );
+    return found.flat().map(rowToEntry);
   }
 
   /**
@@ -870,18 +902,16 @@ export class CoreContentProvider implements ContentProvider {
     return entry;
   }
 
-  async delete(type: string, id: string): Promise<void> {
+  /**
+   * 刪除:整列連同版本紀錄搬到垃圾桶(src/lib/content-trash.ts),不留在 contents,所以每一條讀取
+   * 路徑都不必知道有垃圾桶。`permanent` 直接刪。搬不成就丟錯、什麼都不動。
+   */
+  async delete(type: string, id: string, options: ContentDeleteOptions = {}): Promise<void> {
     const existing = await this.get(type, id);
-    await this.conn()
-      .delete(contents)
-      .where(and(eq(contents.type, type), eq(contents.id, id)));
-    // FTS 全文索引移除(best-effort,見 unindex())。
+    if (options.permanent) await deleteForGood(type, id);
+    else await moveToTrash(type, id);
+    // FTS 全文索引移除(best-effort,見 unindex();搜尋本來就 JOIN contents,漏刪也查不出來)。
     await this.unindex(id);
-    // 版本歷史一併清除。migration 已宣告 ON DELETE CASCADE,但 D1 是否開啟 FK
-    // enforcement 不在本層的掌控內,故明確再刪一次(best-effort,內部吞例外)。
-    // 註:因此「還原已刪除的整筆內容」不在此功能範圍內 —— 那要另外處理 id/slug
-    // 與現存列的衝突,屬於獨立的一件事。
-    await deleteRevisionsFor(id);
     await this.hooks.doAction("content:deleted", {
       type,
       id,
@@ -889,6 +919,37 @@ export class CoreContentProvider implements ContentProvider {
     });
     // 2.0:刪的是已發佈的內容才讓存起來的公開頁重算(見 contentWritten)。
     contentWritten(type, existing?.status, null);
+  }
+
+  /**
+   * 從垃圾桶還原:內容、版本紀錄、slug 都回來,一律是沒有排程的草稿。刪除之後別人用了同一個
+   * slug → 換一個;同一組翻譯裡這個語言已經有新的一筆 → 自己成為一組。不需要 ensureType:內容在
+   * 寫入時驗過,欄位定義後來變嚴也不該擋住還原(同 revision-restore)。
+   */
+  async restore(type: string, id: string): Promise<ContentRestoreResult | null> {
+    const trashed = await getTrashed(type, id);
+    if (!trashed) return null;
+    const { locale, data } = trashed;
+    const slug = trashed.slug ? await this.uniqueSlug(type, locale, trashed.slug, id) : trashed.slug;
+    const now = Date.now();
+    const place = { slug, translationGroup: await this.freeGroup(trashed.translationGroup, locale, id) };
+    if (!(await moveOutOfTrash(trashed, place, now))) return null;
+
+    const entry = await this.get(type, id);
+    if (!entry) return null;
+    await this.index(entry);
+    await captureRevision({ contentId: id, type, slug, status: "draft", publishAt: null, data, reason: "restore" });
+    await this.hooks.doAction("content:created", { type, id, data });
+    contentWritten(type, null, "draft");
+    return { entry, slugChanged: slug !== trashed.slug };
+  }
+
+  /** 這個翻譯群組的這個語言還空著就用它;不然自己一組(自己的 id 也可能正是那一組)。 */
+  private async freeGroup(group: string, locale: string, id: string): Promise<string> {
+    const taken = async (candidate: string) =>
+      (await this.conn().$count(contents, and(eq(contents.translationGroup, candidate), eq(contents.locale, locale)))) > 0;
+    if (!(await taken(group))) return group;
+    return (await taken(id)) ? nanoid() : id;
   }
 
   async query(
@@ -918,7 +979,8 @@ export class CoreContentProvider implements ContentProvider {
         continue;
       }
       if (key === "status") {
-        conds.push(eq(contents.status, String(value)));
+        const condition = statusCondition(String(value));
+        if (condition) conds.push(condition);
       } else if (key === "slug") {
         conds.push(eq(contents.slug, String(value)));
       } else if (key === "locale" || key === "translationGroup") {

@@ -58,7 +58,7 @@ export function LoginEntry({
   }, [kind, href]);
 
   // 一定會轉走的頁不畫表單:還沒有人、或有插件的登入頁而網址不是 ?form=1(還不知道網址時也不畫)。
-  if (needsSetup || (signInPage && kind !== "form" && kind !== "signed-in")) return null;
+  if ((needsSetup || signInPage) && kind !== "form" && kind !== "signed-in") return null;
   const form = decision?.kind === "form" ? decision : null;
   return (
     <LoginScreen

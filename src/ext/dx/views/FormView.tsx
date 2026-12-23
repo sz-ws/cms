@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { Label } from "@/components/ui/label";
 import { Stepper, StepperItem, StepperList } from "@/components/ui/stepper";
@@ -17,7 +18,6 @@ import { SlugField } from "../fields/SlugField";
 import { fieldErrorId, type InputKind } from "../fields/types";
 import { toFieldValue, buildFieldValue, buildUpdateValues } from "../fields/field-values";
 import { sameFieldValues } from "./form-dirty";
-import { PublishScheduleControl } from "./PublishScheduleControl";
 import { StatusToggle } from "./StatusToggle";
 import { ExtraFieldsPanel } from "../fields/ExtraFieldsPanel";
 import {
@@ -30,6 +30,10 @@ import { stopEnterSubmit } from "./enter-submit";
 import { useEntryEditing, type SaveFailure } from "./use-entry-editing";
 import { SignInAgain } from "./SignInAgain";
 import { TextMorph } from "torph/react";
+
+// 只有後台的表單有發佈時間;它帶著日曆,公開表單不必下載。
+const PublishCheck = dynamic(() => import("./PublishCheck").then((m) => m.PublishCheck));
+const PublishScheduleControl = dynamic(() => import("./PublishScheduleControl").then((m) => m.PublishScheduleControl));
 
 // core-v2 §3.3: generic declarative form client. Admin create/edit and public
 // anonymous create now share the same field-rendering path (FIELD_COMPONENTS +
@@ -838,6 +842,7 @@ function FormViewInner(props: FormViewProps) {
                   onChange={setEntryStatusDirty}
                   m={m}
                   disabled={readOnly}
+                  scheduled={publishAt !== null}
                 />
                 {entryStatus === "draft" && (
                   <PublishScheduleControl
@@ -847,6 +852,16 @@ function FormViewInner(props: FormViewProps) {
                   />
                 )}
               </div>
+              <PublishCheck
+                extId={props.extId}
+                typeName={props.typeName}
+                fields={fields}
+                locale={props.locale}
+                m={m}
+                active={dirty && !readOnly && (entryStatus === "published" || publishAt !== null)}
+                snapshot={snapshot}
+                build={buildData}
+              />
             </div>
           </>
         ),

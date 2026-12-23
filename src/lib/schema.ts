@@ -1,5 +1,5 @@
 import { sqliteTable, text, integer, index, uniqueIndex, primaryKey } from "drizzle-orm/sqlite-core";
-import { eq, isNotNull } from "drizzle-orm";
+import { eq, isNotNull, sql } from "drizzle-orm";
 
 // migrations/0021_staff_roles.sql:站台自己取名的角色(會計、訂單管理人……)。
 // access = JSON 物件 { "<後台頁路徑>": "view" | "edit" },沒列的頁 = 無權限;規則與
@@ -210,8 +210,19 @@ export const contents = sqliteTable(
     // locale-agnostic 掃描(seo-cache / dashboard aggregate / widget trend)保留 ——
     // (type, locale, updated_at) 的前綴不涵蓋 (type, updated_at)。
     index("contents_type_updated").on(t.type, t.updatedAt),
+    // migrations/0032:公開頁不帶語言查 slug(getBySlug)。不是 unique:同 slug 跨 locale 合法。
+    index("contents_type_slug").on(t.type, t.slug).where(isNotNull(t.slug)),
+    // migrations/0032:等待排程的草稿。cron 每分鐘問一次(src/lib/wake.ts、jobs.ts 的 publish-due)。
+    index("contents_scheduled").on(t.publishAt).where(sql`status = 'draft' AND publish_at IS NOT NULL`),
   ],
 );
+
+// migrations/0032:哪一筆內容在全文索引 content_fts 的哪一個 rowid。content_fts 的 content_id 沒有索引,
+// 沒有這張表,每次存檔都要掃完整個索引才找得到舊的那一列。只有 src/lib/search.ts 讀寫它。
+export const searchIndexRows = sqliteTable("search_index_rows", {
+  contentId: text("content_id").primaryKey(),
+  ftsRowid: integer("fts_rowid").notNull(),
+});
 
 // 內容版本歷史(migrations/0010_content_revisions.sql,手寫,照 0006–0009 precedent)。
 // 每次有意義的寫入在此留一列**完整快照**(非 diff):slug/status/publishAt/data 合起來
@@ -252,6 +263,57 @@ export const contentRevisions = sqliteTable(
     // migrations/0028:舊網址查詢(lib/forwarding-address.ts)。
     index("content_revisions_type_slug").on(t.type, t.slug, t.createdAt),
   ],
+);
+
+// 垃圾桶(migrations/0031):刪除的內容整列搬到這裡,不留在 contents。讀 contents 的地方因此不必
+// 知道有垃圾桶這件事,也就漏不出去。除了 src/lib/content-trash.ts,任何地方都不該讀這兩張表。
+// 欄位與 contents / content_revisions 同名(搬的時候照名字對);那兩張加欄位時這裡也要加。
+export const contentTrash = sqliteTable(
+  "content_trash",
+  {
+    id: text("id").primaryKey(),
+    type: text("type").notNull(),
+    locale: text("locale").notNull(),
+    translationGroup: text("translation_group").notNull(),
+    slug: text("slug"),
+    /** 刪除前的狀態,只拿來顯示;還原一律是草稿。 */
+    status: text("status").notNull(),
+    data: text("data").notNull(), // JSON
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    // 原本掛在這一筆上的 content_translations / content_submissions 那一列(JSON)。
+    translation: text("translation"),
+    submission: text("submission"),
+    deletedAt: integer("deleted_at").notNull(),
+    deletedBy: text("deleted_by").references(() => users.id, { onDelete: "set null" }),
+    deletedOrigin: text("deleted_origin", { enum: ["person", "assistant", "mcp"] }),
+  },
+  (t) => [
+    index("content_trash_type_deleted").on(t.type, t.deletedAt),
+    index("content_trash_deleted").on(t.deletedAt),
+  ],
+);
+
+export const contentTrashRevisions = sqliteTable(
+  "content_trash_revisions",
+  {
+    id: text("id").primaryKey(),
+    contentId: text("content_id")
+      .notNull()
+      .references(() => contentTrash.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    slug: text("slug"),
+    status: text("status").notNull(),
+    publishAt: integer("publish_at"),
+    data: text("data").notNull(),
+    actorId: text("actor_id").references(() => users.id, { onDelete: "set null" }),
+    reason: text("reason", { enum: ["create", "update", "restore"] }).notNull(),
+    createdAt: integer("created_at").notNull(),
+    origin: text("origin", { enum: ["person", "assistant", "mcp"] }),
+    originId: text("origin_id"),
+    originApp: text("origin_app"),
+  },
+  (t) => [index("content_trash_revisions_content").on(t.contentId)],
 );
 
 // core-v2 §3.2:declarative extension —— 儲存於 D1 的驗證後 manifest,request 時由 core 解讀。
@@ -425,7 +487,7 @@ export const agentAudit = sqliteTable(
     // 沒寫內容、或一次寫了不只一筆 = NULL。無 FK:稽核列比版本活得久。
     revisionId: text("revision_id"),
     previousRevisionId: text("previous_revision_id"),
-    // migrations/0031:這次做的是什麼,給人看的一句(「更新食譜 · 家常菜」)。記當下的說法:
+    // migrations/0033:這次做的是什麼,給人看的一句(「更新食譜 · 家常菜」)。記當下的說法:
     // 之後改名或刪掉,紀錄還是當時那件事。之前的列是 NULL。
     summary: text("summary"),
   },

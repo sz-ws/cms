@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { createDeleteTables } from "./content-tables";
 
 // 2.0 頁面快取的記號 visitorFacing(src/lib/visitor-facing.ts):「訪客看得到依賴它的輸出」。
 // 一條規則:寫到帶著記號的東西,存起來的公開頁全部重算。這個檔案逐項走過每一種會、不會讓頁面
@@ -114,6 +115,7 @@ beforeAll(async () => {
     "CREATE TABLE IF NOT EXISTS content_revisions (id TEXT PRIMARY KEY, content_id TEXT NOT NULL, type TEXT NOT NULL, slug TEXT, status TEXT NOT NULL, publish_at INTEGER, data TEXT NOT NULL, actor_id TEXT, reason TEXT NOT NULL, created_at INTEGER NOT NULL, origin TEXT, origin_id TEXT, origin_app TEXT);",
   );
 });
+beforeAll(createDeleteTables);
 
 beforeEach(async () => {
   await d1().exec("DELETE FROM contents;");

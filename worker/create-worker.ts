@@ -2,7 +2,7 @@ import { runCronTick } from "../extensions/cron/scheduled";
 import { withScheduledReporting } from "../extensions/sentry/scheduled";
 import { runInRequestScope } from "../src/lib/request-scope";
 import { runTimed, startTiming, timedEnv, withServerTiming } from "../src/lib/server-timing";
-import { storedPageRequest } from "./stored-page-request";
+import { keepQueryOnRedirect, storedPageRequest } from "./stored-page-request";
 
 /** OpenNext 產出的 handler(`.open-next/worker.js` 或拆分後的 `.open-next/split/worker.js`)的 default export。 */
 export interface OpenNextHandler {
@@ -24,11 +24,11 @@ export function createWorker(openNextHandler: OpenNextHandler) {
       return runInRequestScope(async () => {
         const forNext = storedPageRequest(request);
         if ((env as unknown as { CMS_SERVER_TIMING?: string }).CMS_SERVER_TIMING !== "1") {
-          return openNextHandler.fetch(forNext, env, ctx);
+          return keepQueryOnRedirect(request, forNext, await openNextHandler.fetch(forNext, env, ctx));
         }
         const timing = startTiming();
         const response = await runTimed(timing, () => openNextHandler.fetch(forNext, timedEnv(env, timing), ctx));
-        return withServerTiming(request, response, timing, ctx);
+        return withServerTiming(request, keepQueryOnRedirect(request, forNext, response), timing, ctx);
       });
     },
 

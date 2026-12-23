@@ -67,10 +67,14 @@ vi.mock("@/ext/loader", () => ({
 vi.mock("@/ext/dx/theme-scope", () => ({ ExtThemeScope: ({ children }: { children: ReactNode }) => children }));
 vi.mock("@/ext/dx/views/CollectionView", () => ({ CollectionView: () => null }));
 vi.mock("@/ext/dx/views/InboxView", () => ({ InboxView: () => null }));
+vi.mock("@/ext/dx/views/TrashView", () => ({ TrashView: () => null }));
 vi.mock("@/ext/dx/views/FormViewPage", () => ({ FormViewPage: () => null }));
 vi.mock("@/ext/dx/views/FormView", () => ({ FormView: () => null }));
 // client 元件:resolveTree 只走得了 server 元件。
-vi.mock("@/ext/dx/views/PreviewBar", () => ({ PreviewBar: ({ path }: { path: string }) => <aside data-preview={path} /> }));
+vi.mock("@/ext/dx/views/lazy", async (actual) => ({
+  ...(await actual<typeof import("../src/ext/dx/views/lazy")>()),
+  PreviewBar: ({ path }: { path: string }) => <aside data-preview={path} />,
+}));
 
 import PublicPage, { generateMetadata } from "../src/app/(public)/[[...slug]]/page";
 import { interpretManifest } from "../src/ext/dx/interpret";

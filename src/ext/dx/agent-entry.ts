@@ -141,10 +141,17 @@ export async function contentWarnings(
   ct: DeclarativeContentType,
   entries: readonly ContentEntry[],
   maxImages: number,
-): Promise<Map<string, ContentProblem[]>> {
+): Promise<Map<string, WriteWarning[]>> {
   try {
     const problems = await checkContent(entries.map((entry) => ({ fields: ct.fields, data: entry.data })), { maxImages });
-    return new Map(entries.map((entry, i) => [entry.id, problems[i] ?? []]));
+    // subject 已經寫在 message 裡,不必再給模型一次。
+    const warning = ({ kind, field, block, message }: ContentProblem): WriteWarning => ({
+      kind,
+      field,
+      ...(block === undefined ? {} : { block }),
+      message,
+    });
+    return new Map(entries.map((entry, i) => [entry.id, (problems[i] ?? []).map(warning)]));
   } catch (error) {
     console.error("[agent-entry] content checks failed", error);
     return new Map();

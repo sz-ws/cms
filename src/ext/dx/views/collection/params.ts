@@ -1,5 +1,6 @@
 import type { ContentFilterValue } from "../../../capabilities";
 import type { DeclarativeField } from "../../manifest";
+import { ENTRY_STATES, stateFilter, type EntryState } from "../../entry-state";
 import { coversAllStatuses, parseStatusList } from "@/lib/status-filter";
 
 // collection view 的 URL state 解析 / 序列化。分頁·排序·filter 全部住在 searchParams,
@@ -9,9 +10,9 @@ export const DEFAULT_PER_PAGE = 20;
 export const PER_PAGE_OPTIONS = [10, 20, 50, 100] as const;
 export const PER_PAGE_CAP = 100;
 
-/** 內容的狀態,照篩選列的順序。 */
-export const CONTENT_STATUSES = ["published", "draft"] as const;
-export type ContentStatus = (typeof CONTENT_STATUSES)[number];
+/** 內容的狀態,照篩選列的順序。「草稿」不含已排程的(../../entry-state.ts)。 */
+export const CONTENT_STATUSES = ENTRY_STATES;
+export type ContentStatus = EntryState;
 /**
  * 1.56.0:狀態篩選可以一次勾好幾個(lib/status-filter.ts)。空陣列 = 全部。
  * 以前是單選的 "all" | "draft" | "published";舊網址的 ?status=draft 照收。
@@ -87,10 +88,8 @@ export function parseState(
 /** state → ContentProvider filter 物件。 */
 export function toFilter(state: CollectionState): Record<string, ContentFilterValue> {
   const filter: Record<string, ContentFilterValue> = {};
-  // 內容只有兩種狀態(capabilities 的 ContentEntry.status):勾一個才需要條件,
-  // 兩個都勾等於全部 —— 所以不必讓 provider 的 filter 支援 IN。
-  if (!coversAllStatuses(state.status, CONTENT_STATUSES) && state.status.length === 1) {
-    filter.status = state.status[0];
+  if (!coversAllStatuses(state.status, CONTENT_STATUSES)) {
+    filter.status = state.status.map(stateFilter).join(",");
   }
   for (const [key, value] of Object.entries(state.selects)) filter[key] = value;
   if (state.search && state.searchField) {

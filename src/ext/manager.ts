@@ -14,6 +14,7 @@ import {
 import { and, eq, like, notLike, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { db } from "@/lib/db";
+import { purgeExtensionTrash } from "@/lib/content-trash";
 import {
   extensions,
   extMigrations,
@@ -569,6 +570,7 @@ export async function uninstallDeclarative(
       batch.length - 1,
       0,
       db().delete(contents).where(like(contents.type, `${extId}.%`)),
+      purgeExtensionTrash(extId),
     );
   }
   await db().batch(

@@ -187,7 +187,7 @@ export interface AgentAuditRow {
   error: string | null;
   /** source = "mcp" 的列才有:那個 App 的名字。 */
   app: string | null;
-  /** 這次做的是什麼。0031 之前的列是 null。 */
+  /** 這次做的是什麼。0033 之前的列是 null。 */
   summary: string | null;
   /** 改了一筆既有內容、而且前後兩版都還在才有;其餘(查詢、建立、刪除、版本已修剪)是 null。 */
   undo: AgentAuditUndo | null;

@@ -77,11 +77,12 @@ describe("collection view status filter", () => {
   it("keeps the old single-status URL working", () => {
     const state = parseState({ status: "draft" }, opts);
     expect(state.status).toEqual(["draft"]);
-    expect(toFilter(state)).toEqual({ status: "draft" });
+    // 「已排程」是自己的一種狀態,草稿不含它。
+    expect(toFilter(state)).toEqual({ status: "unscheduled" });
   });
 
-  it("drops the condition when both statuses are ticked", () => {
-    for (const status of ["draft,published", ["published", "draft"]]) {
+  it("drops the condition when every status is ticked", () => {
+    for (const status of ["draft,scheduled,published", ["published", "draft", "scheduled"]]) {
       const state = parseState({ status }, opts);
       expect(state.status).toEqual([...CONTENT_STATUSES]);
       expect(toFilter(state)).toEqual({});

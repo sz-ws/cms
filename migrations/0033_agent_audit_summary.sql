@@ -1,6 +1,6 @@
 -- 執行紀錄記得這次做的是什麼:agent_audit 多一欄 `summary`(「更新食譜 · 家常菜」)。
 --
--- Hand-written (NOT drizzle-kit generated),沿用 0006..0030 的體例。drizzle 的
+-- Hand-written (NOT drizzle-kit generated),沿用 0006..0032 的體例。drizzle 的
 -- journal (migrations/meta/_journal.json) 凍結在 0004,0005 起全部是 out-of-journal
 -- 手寫檔,且 `pnpm db:generate` 已停用。`wrangler d1 migrations apply` 依檔名順序
 -- 撿每一個 *.sql,並在 D1 自己的 d1_migrations 表記錄已套用者,所以本檔即足夠。

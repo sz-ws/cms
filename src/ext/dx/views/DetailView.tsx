@@ -17,7 +17,7 @@ import { LEAD_IMAGE, MediaImage } from "@/components/ui/media-image";
 import { currentAddress } from "@/lib/forwarding-address";
 import { siteOrigins } from "@/lib/site-origins";
 import { detailPath } from "../route-matcher";
-import { PreviewBar } from "./PreviewBar";
+import { PreviewBar } from "./lazy";
 import { publicAuthorName } from "../public-author";
 
 const STRUCTURAL_TYPES = new Set<DeclarativeField["type"]>([

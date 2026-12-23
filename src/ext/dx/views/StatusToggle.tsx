@@ -19,12 +19,15 @@ export function StatusToggle({
   onChange,
   m,
   disabled = false,
+  scheduled = false,
 }: {
   value: EntryStatus;
   onChange: (next: EntryStatus) => void;
   m: Messages;
   /** 1.50.0:只能檢視時停用(不能切換、不能聚焦到另一個選項)。 */
   disabled?: boolean;
+  /** 排了發佈時間:草稿那一格寫成「已排程」。 */
+  scheduled?: boolean;
 }) {
   const options: EntryStatus[] = ["draft", "published"];
   const selectedIndex = options.indexOf(value);
@@ -72,7 +75,7 @@ export function StatusToggle({
             }
           >
             {opt === "draft"
-              ? m["collection.filter.draft"]
+              ? m[scheduled ? "collection.filter.scheduled" : "collection.filter.draft"]
               : m["collection.filter.published"]}
           </button>
         );

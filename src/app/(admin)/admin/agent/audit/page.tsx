@@ -30,7 +30,7 @@ function requestTimestamp(): number {
 }
 
 /**
- * 0031 之前的列沒有存那句話:用 tool 名與參數推一句。標題推不出來(內容可能已經改名或刪掉),
+ * 0033 之前的列沒有存那句話:用 tool 名與參數推一句。標題推不出來(內容可能已經改名或刪掉),
  * 參數被截斷、tool 已經移除的就維持 null,列表顯示 tool 名。
  */
 async function withSummaries(rows: AgentAuditRow[], locale: Locale): Promise<AgentAuditRow[]> {

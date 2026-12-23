@@ -17,9 +17,10 @@ import { CollectionView } from "./views/CollectionView";
 import type { CollectionViewProps } from "./views/CollectionView";
 import { InboxView } from "./views/InboxView";
 import type { InboxViewProps } from "./views/InboxView";
+import { TrashView } from "./views/TrashView";
 import { FormViewPage } from "./views/FormViewPage";
 import type { FormViewPageProps } from "./views/FormViewPage";
-import { FormView } from "./views/FormView";
+import { FormView } from "./views/lazy";
 import { ListView } from "./views/ListView";
 import type { ListViewProps } from "./views/ListView";
 import { DetailView } from "./views/DetailView";
@@ -102,6 +103,22 @@ function typeByName(
 
 // ---- admin pages(collection + edit form)----
 
+/**
+ * 垃圾桶頁(不進選單,從列表與收件匣的連結進去)。能開列表的人就能開;能不能還原與永久刪除看
+ * CRUD API 的「編輯」。
+ */
+function trashPage(extId: string, slug: string, title: AdminPage["title"], ct: DeclarativeContentType, inbox: boolean): AdminPage {
+  return {
+    slug: slug ? `${slug}/trash` : "trash",
+    title,
+    showInMenu: false,
+    accessAs: slug ? `${extId}/${slug}` : extId,
+    component: ({ searchParams }) => (
+      <TrashView extId={extId} title={title} adminSlug={slug} contentType={ct} searchParams={searchParams} inbox={inbox} />
+    ),
+  };
+}
+
 function buildAdminPages(
   extId: string,
   manifest: DeclarativeManifest,
@@ -109,6 +126,8 @@ function buildAdminPages(
   submissions: Set<string>,
 ): AdminPage[] {
   const pages: AdminPage[] = [];
+  // 排在最後:manifest 自己有一頁叫 trash 的話,先到先贏的是它。
+  const trashPages: AdminPage[] = [];
   for (const ap of manifest.adminPages ?? []) {
     const ct = types.get(ap.contentType);
     if (!ct) continue; // 指向不存在的 type:跳過(schema 不強制交叉檢查)。
@@ -139,6 +158,7 @@ function buildAdminPages(
           />
         ),
       });
+      trashPages.push(trashPage(extId, slug, ap.title, ct, true));
       continue;
     }
 
@@ -204,8 +224,9 @@ function buildAdminPages(
         );
       },
     });
+    trashPages.push(trashPage(extId, slug, ap.title, ct, false));
   }
-  return pages;
+  return [...pages, ...trashPages];
 }
 
 // ---- public form body(spec §1 #3/#14:public 頁無 I18nProvider,故 title / success

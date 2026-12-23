@@ -51,6 +51,7 @@ import {
 } from "./fields/richtext-edit";
 import type { JSONContent } from "@tiptap/core";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
+import { TRASH_KEEP_DAYS } from "@/lib/trash-window";
 import type { ExtraFieldDef, ExtraFieldsSetting } from "@/lib/extra-fields";
 import { getExtraFieldsSetting } from "@/lib/extra-fields-server";
 
@@ -401,14 +402,18 @@ export function contentTypeAgentTools(
   const deleteTool = defineAgentTool({
     name: `content.${slug}.delete`,
     description:
-      `Permanently delete one "${label}" (${def.type}) ${noun} by id. This cannot be undone.`,
+      `Move one "${label}" (${def.type}) ${noun} to the trash by id. It disappears from the site and from every tool at once. ` +
+      `A person can restore it from the trash in the admin for ${TRASH_KEEP_DAYS} days (it comes back as a draft); after that it is gone for good.`,
     kind: "write",
     risk: "sensitive",
     subject: async (ctx, args) => entrySubject(ct, await (await providerFor(ctx)).get(def.type, args.id)),
     schema: z.object({ id: z.string().min(1) }).strict(),
     summarize: (_args, locale) => {
       const l = localizedTypeLabel(type, locale);
-      return locale === "zh-Hant" ? `${zhPhrase("永久刪除", l)}（無法復原）` : `Permanently delete ${l} (cannot be undone)`;
+      // 還原期限留在句尾:最重的那句話要最後被讀到。
+      return locale === "zh-Hant"
+        ? `${zhPhrase("刪除", l)}（移到垃圾桶，${TRASH_KEEP_DAYS} 天內可以還原）`
+        : `Delete ${l} (moves to the trash, can be restored for ${TRASH_KEEP_DAYS} days)`;
     },
     // 會不見的內容:按下去之前看得到是哪一篇。
     preview: async (ctx, args) => {
@@ -424,7 +429,7 @@ export function contentTypeAgentTools(
       // 而其實什麼都沒發生 —— 對確認制而言,那是最糟的一種回報。
       if (!existing) throw new Error(`not_found: ${args.id}`);
       await provider.delete(def.type, args.id);
-      return { deleted: args.id };
+      return { deleted: args.id, inTrashForDays: TRASH_KEEP_DAYS };
     },
   });
 

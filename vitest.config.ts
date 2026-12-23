@@ -39,6 +39,9 @@ export default defineConfig(async () => {
     resolve: {
       alias: {
         "@": path.resolve(process.cwd(), "src"),
+        // next/dynamic 是 CJS,在 workers pool 裡載不起來(它的 _interop_require_default 拿到 undefined)。
+        // 測試用同一個意思的替身:先載入、再畫。
+        "next/dynamic": path.resolve(process.cwd(), "test/helpers/next-dynamic.tsx"),
         // 測試輸出裡那串「Failed to import …/@opentelemetry/api/build/esm/baggage/utils」
         // 的來源:next/dist/server/lib/trace/tracer.js 會 `require("@opentelemetry/api")`
         // (包在 try/catch 裡,失敗就退到 next 自帶的打包副本)。pool-workers 的模組
@@ -60,7 +63,9 @@ export default defineConfig(async () => {
     },
     // CLI 測試(cli/**)與建置腳本測試(scripts/**)是純 Node,走 vitest.cli.config.ts;絕不進 workers pool。
     test: {
-      exclude: [...configDefaults.exclude, "cli/**", "scripts/**"],
+      // .claude/worktrees/ 底下是別的分支的整份 checkout,不是這個 repo 的測試。前面不加 **/:在 worktree 裡跑
+      // 測試時,根目錄本身的路徑就含 .claude/worktrees,不能把自己也排掉。
+      exclude: [...configDefaults.exclude, "cli/**", "scripts/**", ".claude/**"],
     },
   };
 });

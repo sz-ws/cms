@@ -149,6 +149,11 @@ describe("瀏覽器決定:轉到網站的登入頁", () => {
       href: "/setup",
     });
   });
+
+  it("/setup 說已經有人了(存起來的頁是舊的):留下來登入,不再來回轉", () => {
+    expect(decide("?from=setup", { needsSetup: true })).toEqual({ kind: "form", next: undefined, oauthError: undefined });
+    expect(decide("?from=setup", { needsSetup: true, hint: true }).kind).toBe("signed-in");
+  });
 });
 
 describe("瀏覽器決定:已經登入", () => {

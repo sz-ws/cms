@@ -16,11 +16,7 @@ import { sentry } from "./sentry";
 // 掛入。import 需在 registry 陣列建立前發生,故置於檔案頂部。
 import "./gallery-enhance";
 
-// Progressive custom-layout fixed entry: `extensions/blog/layout.tsx` ships a
-// Notion-style editor Layout and self-registers for the declarative `blog`
-// extension at module load. (docs/su-ext-cli-ideas.md §3)
-import "./blog/layout";
-// 同一個 blog 給 AI 助理的技能(agent-skills.ts registerAgentSkills)。
+// 同一個 repo 的 blog 給 AI 助理的技能(agent-skills.ts registerAgentSkills)。
 import "./blog/skills";
 
 // 03 §3:Registry。唯一需要「手動維護」的檔案。
