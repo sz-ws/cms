@@ -1,18 +1,21 @@
+import { and, eq, inArray, isNotNull, or } from "drizzle-orm";
+import { db } from "@/lib/db";
 import { getMessages } from "@/lib/i18n/index";
 import type { Locale } from "@/lib/i18n/index";
+import { contents } from "@/lib/schema";
 import { agentWriteScope } from "@/lib/write-origin";
 import type { AgentToolRisk, AgentToolSubject } from "../agent-tools";
 import type { ContentEntry } from "../capabilities";
 import {
   AGENT_PREVIEW_MAX_LABEL,
   AGENT_PREVIEW_MAX_LINES,
-  AGENT_PREVIEW_MAX_TEXT,
+  previewPair,
+  previewText,
   type AgentPreview,
   type AgentPreviewLine,
 } from "../agent-preview";
 import type { DeclarativeContentType, DeclarativeField } from "./manifest";
 import { checkContent, type ContentProblem } from "./content-checks";
-import { getContentPublishAt } from "./content-provider";
 import { richtextChangeLines, type RichtextStep } from "./fields/richtext-edit";
 import { richtextImageSrc, toDoc } from "./fields/richtext-schema";
 import {
@@ -190,25 +193,35 @@ export async function writeResult(
  * 改這幾筆內容訪客看不看得到:現在是已發佈、這次要發佈、或排了發佈時間(時間到會自己上線,
  * 不會再問人)→ live;都不是 → draft。讀現在的資料,不看模型怎麼說。
  */
-export async function entriesRisk(
-  entries: readonly (Pick<ContentEntry, "id" | "status"> | null)[],
-  publishing: boolean,
-): Promise<AgentToolRisk> {
-  if (publishing || entries.some((entry) => entry?.status === "published")) return "live";
-  for (const entry of entries) {
-    if (entry && (await getContentPublishAt(entry.id)) !== null) return "live";
-  }
-  return "draft";
+export async function entriesRisk(typeKey: string, ids: readonly string[], publishing: boolean): Promise<AgentToolRisk> {
+  if (publishing) return "live";
+  if (ids.length === 0) return "draft";
+  const [visible] = await db()
+    .select({ id: contents.id })
+    .from(contents)
+    .where(
+      and(
+        eq(contents.type, typeKey),
+        inArray(contents.id, [...new Set(ids)]),
+        or(eq(contents.status, "published"), isNotNull(contents.publishAt)),
+      ),
+    )
+    .limit(1);
+  return visible ? "live" : "draft";
+}
+
+/**
+ * 這次寫入會不會讓內容上線:status 說要發佈,或 data 裡有這兩個字。插件的欄位可以剛好叫 status 或
+ * publishAt,而 provider 會拿它當發佈狀態與發佈時間。
+ */
+export function publishes(args: { data?: Record<string, unknown>; status?: string }): boolean {
+  const { status, publishAt } = args.data ?? {};
+  return args.status === "published" || status === "published" || (publishAt !== undefined && publishAt !== null);
 }
 
 // ── 預覽 ────────────────────────────────────────────────────────────────────
 
-const clip = (text: string): string => {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > AGENT_PREVIEW_MAX_TEXT ? `${flat.slice(0, AGENT_PREVIEW_MAX_TEXT - 1)}…` : flat;
-};
-
-export const headingLine = (text: string): AgentPreviewLine => ({ change: "kept", text: clip(text), heading: true });
+export const headingLine = (text: string): AgentPreviewLine => ({ change: "kept", text: previewText(text), heading: true });
 
 const isEmpty = (value: unknown): boolean =>
   value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
@@ -248,11 +261,31 @@ function plainValue(field: DeclarativeField, value: unknown, { locale, names }: 
   return displayValue(field, value);
 }
 
-const clipLabel = (label: string): string => clip(label).slice(0, AGENT_PREVIEW_MAX_LABEL);
+const clipLabel = (label: string): string => previewText(label).slice(0, AGENT_PREVIEW_MAX_LABEL);
 
 /** 一行改動,帶著它是哪個欄位。 */
 export function valueLine(change: "added" | "removed", label: string, text: string) {
-  return { change, label: clipLabel(label), text: clip(text) };
+  return { change, label: clipLabel(label), text: previewText(text) };
+}
+
+/** 同一格的前後兩行。null = 那一邊是空的,不寫。 */
+export function changedLines(label: string, before: string | null, after: string | null): AgentPreviewLine[] {
+  if (before === null || after === null) {
+    return [...(before === null ? [] : [valueLine("removed", label, before)]), ...(after === null ? [] : [valueLine("added", label, after)])];
+  }
+  const [removed, added] = previewPair(before, after);
+  return [
+    { change: "removed", label: clipLabel(label), text: removed },
+    { change: "added", label: clipLabel(label), text: added },
+  ];
+}
+
+function fieldLines(field: DeclarativeField, old: unknown, value: unknown, words: PreviewWords): AgentPreviewLine[] {
+  if (field.type !== "media") {
+    const text = (v: unknown) => (isEmpty(v) ? null : plainValue(field, v, words));
+    return changedLines(fieldLabel(field, words.locale), text(old), text(value));
+  }
+  return [...(isEmpty(old) ? [] : [fieldLine("removed", field, old, words)]), ...(isEmpty(value) ? [] : [fieldLine("added", field, value, words)])];
 }
 
 function fieldLine(change: "added" | "removed", field: DeclarativeField, value: unknown, words: PreviewWords): AgentPreviewLine {
@@ -286,8 +319,7 @@ export function fieldChangeLines(
       continue;
     }
     if (JSON.stringify(old ?? "") === JSON.stringify(value ?? "")) continue;
-    if (!isEmpty(old)) lines.push(fieldLine("removed", field, old, words));
-    if (!isEmpty(value)) lines.push(fieldLine("added", field, value, words));
+    lines.push(...fieldLines(field, old, value, words));
   }
   return lines;
 }

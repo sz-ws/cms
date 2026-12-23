@@ -914,6 +914,14 @@ class AgentLoop {
         failed.push({ error: "stopped", detail: "The administrator pressed stop. Nothing was executed." });
         break;
       }
+      // 前面幾筆在做的時候,這一筆可能被人發布或排了時間:那就跟其他上線中的一樣,等人核可。
+      if (now.length > 1) {
+        part.risk = await resolveToolRisk(tool, ctx, part.args);
+        if (part.risk !== "draft") {
+          fresh.push(part);
+          continue;
+        }
+      }
       const subject = await toolSubject(tool, ctx, part.args);
       const summary = changeSummary(tool, part.args, this.locale, subject);
       const outcome = await invokeAgentTool(tool, ctx, part.args);

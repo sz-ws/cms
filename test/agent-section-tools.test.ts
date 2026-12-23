@@ -176,6 +176,14 @@ describe("ids and addresses already in use", () => {
   });
 });
 
+it("what a card rests on: another plugin taking the address after it was shown makes it a different thing", async () => {
+  const versions = async () => (await tool("install").subject!(admin, { section: section() })).versions;
+  const before = await versions();
+  expect(await versions()).toEqual(before);
+  rt.enabled = [{ id: "other", name: "Other", publicRoutes: [{ match: (s: string[]) => (s[0] === "events" && s.length === 1 ? {} : null) }] }];
+  expect(await versions()).not.toEqual(before);
+});
+
 describe("changing a section", () => {
   beforeEach(() => run("install", { section: section() }));
 

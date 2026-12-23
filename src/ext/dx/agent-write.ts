@@ -1,6 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { getMessages } from "@/lib/i18n/index";
 import type { Locale } from "@/lib/i18n/index";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
 import { getLocale } from "@/lib/i18n/server";
@@ -22,6 +23,8 @@ import {
   headingLine,
   removedLinkWarnings,
   statusLines,
+  changedLines,
+  publishes,
   valueLine,
   type PreviewWords,
   type WriteResult,
@@ -29,7 +32,7 @@ import {
 import { EXTRA_KEY, contentDataSchema } from "./agent-field-schema";
 import { findAgentType, type AgentContentType } from "./agent-types";
 import { entryFromRow } from "./content-find";
-import { validateFieldSet } from "./content-provider";
+import { derivedSlug, validateFieldSet } from "./content-provider";
 import { resolveRelations } from "./relation-resolve";
 import { dataFromMarkdown, linkOrigin, type DroppedLink } from "./richtext-fields";
 import { toTypeDef } from "./runtime";
@@ -144,17 +147,15 @@ function extraLines(type: AgentContentType, before: unknown, after: unknown): Ag
   const next = readExtraValues(after);
   return usableExtras(type).flatMap(({ key, label }) => {
     if (JSON.stringify(old[key] ?? "") === JSON.stringify(next[key] ?? "")) return [];
-    return [
-      ...(old[key] === undefined ? [] : [valueLine("removed", label, String(old[key]))]),
-      ...(next[key] === undefined ? [] : [valueLine("added", label, String(next[key]))]),
-    ];
+    const text = (value: unknown) => (value === undefined ? null : String(value));
+    return changedLines(label, text(old[key]), text(next[key]));
   });
 }
 
 /** 一筆寫入的預覽:真的會變的欄位與狀態。`entry` 是 null = 新增,每個填了的欄位都是新的。 */
 export async function writeLines(
   type: AgentContentType,
-  entry: Pick<ContentEntry, "status" | "data"> | null,
+  entry: Pick<ContentEntry, "status" | "data" | "slug"> | null,
   payload: Record<string, unknown>,
 ): Promise<AgentPreviewLine[]> {
   const before = entry?.data ?? {};
@@ -166,11 +167,31 @@ export async function writeLines(
   const [locale, names] = await Promise.all([getLocale(), relationNames(type, before, data)]);
   const words: PreviewWords = { locale, names };
   return [
+    // 上線或下架排在最前面:改得很多的時候,後面的會畫不下。新增的預設就是草稿,不必寫。
+    ...statusLines(entry?.status ?? "draft", typeof status === "string" ? status : undefined, locale),
+    ...addressLines(type, entry, payload, locale),
     ...fieldChangeLines(type.ct.fields, before, extras ? fields : data, words),
     ...(extras ? extraLines(type, before[EXTRA_KEY], extra) : []),
-    // 新增的預設就是草稿,不必寫。
-    ...statusLines(entry?.status ?? "draft", typeof status === "string" ? status : undefined, locale),
   ];
+}
+
+/**
+ * 網址代稱會變時的那幾行:新增時自己指定的,或改已發布那一筆的標題,網址跟著換(外面的連結會失效)。
+ * 欄位本身就是網址代稱時,那一格已經列出來了。撞名時 provider 還會在後面加數字。
+ */
+function addressLines(
+  type: AgentContentType,
+  entry: Pick<ContentEntry, "status" | "data" | "slug"> | null,
+  payload: Record<string, unknown>,
+  locale: Locale,
+): AgentPreviewLine[] {
+  if (Object.hasOwn(payload, "slug") && type.ct.fields.some((f) => f.key === "slug")) return [];
+  const def = toTypeDef(type.extId, type.ct);
+  const label = getMessages(locale)["revisions.slugLabel"];
+  if (!entry) return Object.hasOwn(payload, "slug") ? changedLines(label, null, derivedSlug(def, payload)) : [];
+  if (entry.status !== "published" || !entry.slug) return [];
+  const next = derivedSlug(def, { ...entry.data, ...payload });
+  return next && next !== derivedSlug(def, entry.data) && next !== entry.slug ? changedLines(label, entry.slug, next) : [];
 }
 
 /** 這個動作一句話怎麼說(後台語言):「更新食譜」「發布食譜」。參數是模型送來的原樣,逐欄讀。 */
@@ -309,10 +330,7 @@ export function updateManyTool(): AgentTool {
       // 型別的名字要查才有(subject);查不到時才輪到這一句。
       return locale === "zh-Hant" ? `更新 ${count} 筆內容` : `Update ${count} ${count === 1 ? "entry" : "entries"}`;
     },
-    risk: async (_ctx, args) => {
-      const entries = await readEntries(args.type, args.items.map((item) => item.id));
-      return entriesRisk([...entries.values()], args.items.some((item) => item.status === "published"));
-    },
+    risk: (_ctx, args) => entriesRisk(args.type, args.items.map((item) => item.id), args.items.some(publishes)),
     split: (args) => args.items.map((item) => ({ type: args.type, items: [item] })),
     subject: async (_ctx, args) => {
       const type = await editableType(args.type);

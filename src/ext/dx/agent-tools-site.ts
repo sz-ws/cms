@@ -502,7 +502,7 @@ function translationTools(): AgentTool[] {
       risk: async (_ctx, args) => {
         if (args.markOnly) return "draft";
         const { sibling } = await loadPair(await editableType(args.type), args.id, args.to);
-        return entriesRisk([sibling], false);
+        return entriesRisk(args.type, sibling ? [sibling.id] : [], false);
       },
       subject: async (_ctx, args) => {
         const type = await editableType(args.type);
@@ -511,7 +511,8 @@ function translationTools(): AgentTool[] {
           title: entryTitle(type.ct, source),
           ...(sibling ? { entry: { type: args.type, id: sibling.id } } : {}),
           // 還沒有譯文時也要記:等核可的時候別人先建了一份,就不是原來那件事了。
-          versions: { [`${args.id}:${args.to}`]: sibling ? sibling.updatedAt : 0 },
+          // 原文也算:圖片、日期這些欄位是從它抄過來的。
+          versions: { [`${args.id}:${args.to}`]: sibling ? sibling.updatedAt : 0, [source.id]: source.updatedAt },
         };
       },
       check: async (_ctx, args) => {

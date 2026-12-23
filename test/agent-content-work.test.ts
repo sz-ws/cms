@@ -374,13 +374,13 @@ describe("core.content.update_many", () => {
     expect(await many().preview!(ctx, { type: "blog.post", items: [{ id: "a", data: { summary: "new", body: "one\n\n2" }, status: "published" }] })).toEqual({
       kind: "changes",
       lines: [
+        { change: "removed", text: "Draft", label: "Status" },
+        { change: "added", text: "Published", label: "Status" },
         { change: "removed", text: "old", label: "summary" },
         { change: "added", text: "new", label: "summary" },
         { change: "kept", text: "one", label: "body" },
         { change: "removed", text: "two", label: "body" },
         { change: "added", text: "2", label: "body" },
-        { change: "removed", text: "Draft", label: "Status" },
-        { change: "added", text: "Published", label: "Status" },
       ],
     });
   });
@@ -466,6 +466,15 @@ describe("core.site.worklist", () => {
 });
 
 describe("core.translation", () => {
+  it("what a card rests on includes the original: pictures and dates are copied from it", async () => {
+    await seed("src", { title: "原文" }, { locale: "zh-Hant" });
+    const { subject } = tools.get("core.translation.save")!;
+    const versions = async () => (await subject!(ctx, { type: "blog.post", id: "src", to: "en", data: { title: "Original" } })).versions;
+    const before = await versions();
+    await d1().prepare("UPDATE contents SET updated_at = updated_at + 5 WHERE id = 'src'").run();
+    expect(await versions()).not.toEqual(before);
+  });
+
   type Saved = { id: string; slug: string; status: string; created: boolean; upToDate: boolean; remaining?: { fields: string[]; blocks: Record<string, number[]> }; alsoUpdated?: string[] };
   type Started = { translation: { id: string } | null; upToDate: boolean; more: boolean; fields: { field: string; source: unknown; current?: unknown }[]; blocks: Record<string, { index: number; source: string; current?: string }[]>; replaceWhole?: string[] };
   type Pairs = { items: { id: string; changed?: string[] }[]; nextCursor: string | null };

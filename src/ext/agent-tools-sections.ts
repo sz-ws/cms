@@ -8,7 +8,7 @@ import { getLocale } from "@/lib/i18n/server";
 import { contents, declarativeExtensions as dxTable, extensions as extTable } from "@/lib/schema";
 import type { AgentPreview } from "./agent-preview";
 import { defineAgentTool } from "./agent-tools";
-import type { AgentTool, AgentToolCtx } from "./agent-tools";
+import type { AgentTool, AgentToolCtx, AgentToolSubject } from "./agent-tools";
 import { isBuiltinDeclarative } from "./builtin-declaratives";
 import { commitDeclarativeInstall, type InstalledDeclarativeRow } from "./dx/install-commit";
 import { parseManifest } from "./dx/manifest";
@@ -216,6 +216,12 @@ async function checkSection(ctx: AgentToolCtx, input: unknown, baseVersion: stri
   }
 }
 
+/** 卡片發出時寫在上面的事:現在是哪一版、哪些網址已經有人用。核可前變了就不做。 */
+async function sectionSubject(input: unknown, baseVersion: string | undefined): Promise<AgentToolSubject> {
+  const result = await planSection(input, baseVersion, await getLocale());
+  return { versions: result.ok ? { section: result.plan.existing?.version ?? "", taken: JSON.stringify(result.plan.conflicts) } : { section: "refused" } };
+}
+
 const SECTION_ARG = "The whole section, exactly as core.section.draft accepted it";
 
 /** 摘要拿到的是沒驗過的參數:讀不到名字就用 id,再讀不到就不寫。 */
@@ -314,6 +320,7 @@ export function sectionAgentTools(): AgentTool[] {
         return locale === "zh-Hant" ? `在網站加上新的區塊「${name}」` : `Add a new section "${name}" to the site`;
       },
       check: (ctx, args) => checkSection(ctx, args.section, undefined),
+      subject: (_ctx, args) => sectionSubject(args.section, undefined),
       preview: async (_ctx, args) => {
         const result = await planSection(args.section, undefined, await getLocale());
         return result.ok ? result.plan.preview : undefined;
@@ -340,6 +347,7 @@ export function sectionAgentTools(): AgentTool[] {
         return locale === "zh-Hant" ? `更改區塊「${name}」` : `Change the section "${name}"`;
       },
       check: (ctx, args) => checkSection(ctx, args.section, args.baseVersion),
+      subject: (_ctx, args) => sectionSubject(args.section, args.baseVersion),
       preview: async (_ctx, args) => {
         const result = await planSection(args.section, args.baseVersion, await getLocale());
         return result.ok ? result.plan.preview : undefined;
