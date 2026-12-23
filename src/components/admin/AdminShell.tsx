@@ -37,6 +37,8 @@ interface AdminShellProps {
   shopLabels: { browse: string; installed: string };
   /** Breadcrumb titles for core sub-pages that are not sidebar items (href → title). */
   crumbTitles?: Record<string, string>;
+  /** AI 小幫手能用 → 頂欄的入口帶著目前這一頁。 */
+  agent?: boolean;
 }
 
 export function AdminShell({
@@ -50,6 +52,7 @@ export function AdminShell({
   statusSets = {},
   shopLabels,
   crumbTitles,
+  agent = false,
 }: AdminShellProps) {
   const groups = buildAdminNavGroups(menu, sections, shopLabels);
 
@@ -100,6 +103,7 @@ export function AdminShell({
           folderTitles={folderTitles}
           pageSearch={pageSearch}
           hrefSections={sectionsByHref(groups)}
+          agent={agent}
         />
         <main className="flex-1 p-4 lg:p-6">
           {/* 頁面標題跟側欄同名(站台改名後也一致),見 admin-titles.tsx。 */}

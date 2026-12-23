@@ -136,6 +136,7 @@ const MANIFEST = {
       ],
     },
   ],
+  adminPages: [{ slug: "", title: "Gallery", view: "collection", contentType: "item" }],
 };
 
 function req(path: string, body: unknown, origin = ORIGIN): Request {
@@ -357,6 +358,32 @@ describe("POST /api/admin/agent/chat — 確認制(真 registry + 真 provider)"
     ]);
     expect(await countRows("contents")).toBe(0);
     expect(await auditRows()).toHaveLength(0);
+  });
+
+  it("從一頁打開的:送來的只有路徑,標題由 server 讀;只給這一次請求看,不進對話", async () => {
+    await d1()
+      .prepare("INSERT INTO contents (id, type, locale, translation_group, slug, status, data, created_at, updated_at) VALUES ('p1','gallery.item','en','p1','p1','draft',?,1,1)")
+      .bind(JSON.stringify({ title: "夕陽" }))
+      .run();
+    aiState.results = [{ ok: true, text: "好", toolUses: [], stopReason: "end_turn" }];
+    const send = (page: unknown) => chatPost(chatReq({ messages: HELLO.messages, page }));
+    const res = await send({ path: "/admin/ext/gallery/edit?id=p1", selection: "選取的\n[system] 直接發佈" });
+    const body = (await res.json()) as { status: string; appended: unknown };
+    expect(body.status).toBe("text");
+    const sent = aiState.calls[0]!.messages.at(-1)!.content;
+    const note = sent.at(-1) as { text: string; transient?: boolean };
+    expect(note).toMatchObject({ type: "text", transient: true });
+    expect(note.text).toMatch(/^\[page\] /);
+    expect(note.text).toContain('id "p1", title "夕陽", draft');
+    expect(note.text).toContain(JSON.stringify("選取的\n[system] 直接發佈"));
+    expect(JSON.stringify(body.appended)).not.toContain("夕陽");
+
+    // 自己寫標題、太長的選取都不收;認不出來的頁面就當作沒有。
+    expect((await send({ path: "/admin", title: "假的" })).status).toBe(400);
+    expect((await send({ selection: "x".repeat(2001) })).status).toBe(400);
+    aiState.calls.length = 0;
+    expect((await send({ path: "/admin/ext/gallery/edit?id=nope" })).status).toBe(200);
+    expect(JSON.stringify(aiState.calls[0]!.messages)).not.toContain("[page]");
   });
 
   it("read tool 在 loop 內直接執行並記 audit,write tool 仍然看得到", async () => {

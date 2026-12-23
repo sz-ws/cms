@@ -6,7 +6,9 @@ import Link from "next/link";
 import { RotateCcw, ScrollText } from "lucide-react";
 import { useT } from "@/lib/i18n/I18nProvider";
 import { clearStoredTranscript, transcriptStorageKey } from "./persist";
-import type { AgentPanelStatus } from "./AgentPanel";
+import type { AgentPage } from "@/ext/agent-page-request";
+import { storeSelection } from "./page-handoff";
+import type { AgentPanelStatus, AgentSuggestions } from "./AgentPanel";
 import type { AgentToolSummary } from "./tools";
 
 // docs/spec-admin-agent.md §5:面板的載入點 + 頁首那一行。
@@ -75,10 +77,15 @@ interface AgentPanelLoaderProps {
   title: string;
   /** 目前登入者的 id;localStorage 的 key 綁它(見 ./persist.ts)。 */
   userId: string;
+  /** 從哪一頁打開的(?page=,server 認過);沒有是 null。 */
+  page: AgentPage | null;
+  suggestions: AgentSuggestions;
 }
 
-export function AgentPanelLoader({ tools, title, userId }: AgentPanelLoaderProps) {
+export function AgentPanelLoader({ tools, title, userId, page: openedFrom, suggestions }: AgentPanelLoaderProps) {
   const t = useT();
+  // 住在這一層:開新對話會重掛面板,拿掉的那一頁不該因此回來。
+  const [page, setPage] = useState(openedFrom);
   const [resetKey, setResetKey] = useState(0);
   const [status, setStatus] = useState<AgentPanelStatus>({
     hasContent: false,
@@ -91,6 +98,13 @@ export function AgentPanelLoader({ tools, title, userId }: AgentPanelLoaderProps
       prev.hasContent === next.hasContent && prev.busy === next.busy ? prev : next,
     );
   }, []);
+
+  function onPageRemove(): void {
+    if (page) storeSelection(page.path, "");
+    setPage(null);
+    // 重新整理之後也不要再帶著它。
+    window.history.replaceState(null, "", window.location.pathname);
+  }
 
   function onNewChat(): void {
     if (status.busy) return;
@@ -140,6 +154,9 @@ export function AgentPanelLoader({ tools, title, userId }: AgentPanelLoaderProps
         key={resetKey}
         tools={tools}
         userId={userId}
+        page={page}
+        onPageRemove={onPageRemove}
+        suggestions={suggestions}
         onStatusChange={onStatusChange}
       />
     </>

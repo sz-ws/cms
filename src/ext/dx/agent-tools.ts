@@ -408,7 +408,7 @@ export function contentTypeAgentTools(
     schema: z.object({ id: z.string().min(1) }).strict(),
     summarize: (_args, locale) => {
       const l = localizedTypeLabel(type, locale);
-      return locale === "zh-Hant" ? `${zhPhrase("永久刪除", l)}(無法復原)` : `Permanently delete ${l} (cannot be undone)`;
+      return locale === "zh-Hant" ? `${zhPhrase("永久刪除", l)}（無法復原）` : `Permanently delete ${l} (cannot be undone)`;
     },
     // 會不見的內容:按下去之前看得到是哪一篇。
     preview: async (ctx, args) => {

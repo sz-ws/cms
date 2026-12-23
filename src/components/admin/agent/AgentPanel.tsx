@@ -2,19 +2,22 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Check } from "lucide-react";
+import { AlertTriangle, ArrowUp, Check } from "lucide-react";
 import { ThinkingOrb } from "thinking-orbs";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n/I18nProvider";
 import { usePrefersReducedMotion } from "@/lib/dotmatrix-hooks";
 import { RingDot } from "@/components/admin/dashboard/RingDot";
 import type { AgentChatOutcome, AgentLoopEvent, AgentMode, AgentToolCallLog } from "@/ext/agent-loop";
+import type { AgentPage } from "@/ext/agent-page-request";
 import type { AgentChangeDecision, AgentChangeResult } from "@/ext/agent-runs";
 import { AskCard } from "./AskCard";
 import { CodeCard } from "./CodeCard";
 import { Composer } from "./Composer";
 import { DisplayCards } from "./DisplayCard";
 import { MessageBubble } from "./MessageBubble";
+import { PageChips } from "./PageChips";
+import { readSelection, storeSelection } from "./page-handoff";
 import { PlanCard } from "./PlanCard";
 import { OpenLink, ProposalCard, UndoLink, UnsavedNote } from "./ProposalCard";
 import { ToolCallsSection } from "./ToolCallsSection";
@@ -125,14 +128,25 @@ interface AgentPanelProps {
   /** 目前登入者的 id(page.tsx 的 requireAuth 拿到後傳下來)。localStorage 的 key
    *  綁它 —— 同一台機器換人登入不能撿到別人的對話(見 ./persist.ts)。 */
   userId: string;
+  /** 從哪一頁打開的(server 認過的);null = 沒有,或人拿掉了。 */
+  page: AgentPage | null;
+  onPageRemove: () => void;
+  /** 空面板上的建議。按下去就送出。 */
+  suggestions: AgentSuggestions;
   /** 狀態回報。**呼叫端必須給一個穩定的 callback**(見下面 effect 的說明)。 */
   onStatusChange?: (status: AgentPanelStatus) => void;
+}
+
+/** 站上現有的東西算出來的建議(ext/dx/agent-suggestions.ts)。page 是跟打開的那一頁有關的。 */
+export interface AgentSuggestions {
+  page: readonly string[];
+  site: readonly string[];
 }
 
 /** 傳輸層(而非 loop 層)的失敗。loop 的失敗走 transcript 的 notice entry。 */
 type TransportError = "rate_limited" | "network" | "forbidden" | "unknown";
 
-export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
+export function AgentPanel({ tools, userId, page, onPageRemove, suggestions, onStatusChange }: AgentPanelProps) {
   const t = useT();
   const storageKey = transcriptStorageKey(userId);
   // 還原:initializer 只在第一次 render 跑一次,所以不會每次 render 都去解一份
@@ -141,6 +155,8 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
   const [state, setState] = useState<TranscriptState>(
     () => readStoredTranscript(storageKey) ?? emptyTranscript(),
   );
+  /** 人在那一頁選取的字。 */
+  const [selection, setSelection] = useState<string | null>(() => (page ? readSelection(page.path) : null));
   const [busy, setBusy] = useState(false);
   const [executing, setExecuting] = useState(false);
   const [transport, setTransport] = useState<TransportError | null>(null);
@@ -241,6 +257,7 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
         mode: current.mode,
         ...(current.runId ? { runId: current.runId } : {}),
         resume,
+        ...(page || selection ? { page: { ...(page ? { path: page.path } : {}), ...(selection ? { selection } : {}) } } : {}),
       }),
       signal,
     });
@@ -357,6 +374,11 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
     else await runChat(next, true);
   }
 
+  function onSelectionRemove(): void {
+    if (page) storeSelection(page.path, "");
+    setSelection(null);
+  }
+
   function onModeChange(mode: AgentMode): void {
     if (!working) setState((prev) => ({ ...prev, mode }));
   }
@@ -459,7 +481,7 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
         className="min-h-0 flex-1 overflow-y-auto"
       >
         <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-5 pb-4">
-          {!hasContent && <EmptyState />}
+          {!hasContent && <EmptyState suggestions={shownSuggestions(suggestions, page, selection, t)} onPick={onSend} />}
 
           {joinToolCalls(state.entries).map((entry) => {
             switch (entry.kind) {
@@ -567,6 +589,13 @@ export function AgentPanel({ tools, userId, onStatusChange }: AgentPanelProps) {
         {plan.length > 0 && (working || plan.some((step) => step.status !== "done")) && (
           <PlanCard steps={plan} />
         )}
+        <PageChips
+          userId={userId}
+          page={page}
+          selection={selection}
+          onRemovePage={onPageRemove}
+          onRemoveSelection={onSelectionRemove}
+        />
         <Composer
           tools={tools}
           disabled={lockedNote !== null || working}
@@ -778,8 +807,25 @@ function DraftsDone({ calls, userId }: { calls: readonly AgentToolCallLog[]; use
   );
 }
 
-/** 空狀態:一個安靜的 ring-dot 標記 + 一句話(admin-design-language.md)。 */
-function EmptyState() {
+const SUGGESTIONS_MAX = 4;
+
+/** 選取的字 → 那一頁 → 整個網站。拿掉標籤,跟它有關的建議也一起拿掉。 */
+function shownSuggestions(
+  suggestions: AgentSuggestions,
+  page: AgentPage | null,
+  selection: string | null,
+  t: ReturnType<typeof useT>,
+): string[] {
+  const all = [
+    ...(selection ? [t("agent.suggest.selection.improve"), t("agent.suggest.selection.shorten")] : []),
+    ...(page ? suggestions.page : []),
+    ...suggestions.site,
+  ];
+  return [...new Set(all)].slice(0, SUGGESTIONS_MAX);
+}
+
+/** 空狀態:一個安靜的 ring-dot 標記、一句話,與幾件現在就能請它做的事。 */
+function EmptyState({ suggestions, onPick }: { suggestions: readonly string[]; onPick: (text: string) => void }) {
   const t = useT();
   return (
     <div className="flex flex-col items-start gap-2 pt-6">
@@ -790,6 +836,22 @@ function EmptyState() {
       <p className="max-w-[32rem] text-[13px] leading-relaxed text-ink/40">
         {t("agent.emptyBody")}
       </p>
+      {suggestions.length > 0 && (
+        <ul aria-label={t("agent.suggest.label")} className="mt-3 flex w-full max-w-[34rem] flex-col gap-1.5">
+          {suggestions.map((text) => (
+            <li key={text}>
+              <button
+                type="button"
+                onClick={() => onPick(text)}
+                className="group flex min-h-10 w-full items-center justify-between gap-3 rounded-[calc(10px*var(--admin-radius-scale,1))] bg-surface px-3.5 py-2 text-left text-[13.5px] leading-snug text-ink/75 shadow-[var(--admin-shadow-card,0_0_0_1px_rgba(20,18,22,0.07),0_1px_2px_-1px_rgba(20,18,22,0.06))] transition-[color,transform] duration-150 ease-out hover:text-ink active:scale-[0.99]"
+              >
+                {text}
+                <ArrowUp aria-hidden className="size-3.5 shrink-0 text-ink/25 transition-colors duration-150 group-hover:text-ink/60" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

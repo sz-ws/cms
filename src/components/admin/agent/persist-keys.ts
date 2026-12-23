@@ -22,6 +22,9 @@
  */
 export const AGENT_TRANSCRIPT_KEY_ROOT = "sz.agent.transcript.";
 
+/** 從別頁帶過來的選取文字(page-handoff.ts)。同一個根前綴:登出時一起掃掉。 */
+export const AGENT_SELECTION_KEY = `${AGENT_TRANSCRIPT_KEY_ROOT}selection`;
+
 /** 目前世代的完整前綴。格式改變時跳版本號,舊 key 自然對不上而被忽略。 */
 export const AGENT_TRANSCRIPT_KEY_PREFIX = `${AGENT_TRANSCRIPT_KEY_ROOT}v1.`;
 

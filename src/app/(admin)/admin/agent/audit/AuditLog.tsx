@@ -84,7 +84,7 @@ export function AuditLog({ rows, now, view, tool, empty }: AuditLogProps) {
             >
               <StatusDot tone={row.ok ? "good" : "draft"} className="shrink-0" />
               {row.summary ? (
-                <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink/80">{row.summary}</span>
+                <span className={cn("min-w-0 flex-1 text-[12.5px] text-ink/80", open ? "break-words" : "truncate")}>{row.summary}</span>
               ) : (
                 <ToolName name={row.tool} className="min-w-0 flex-1 truncate" />
               )}
@@ -127,8 +127,6 @@ export function AuditLog({ rows, now, view, tool, empty }: AuditLogProps) {
                 {/* 中繼資料一行:來源(自動 / 經確認)、誰(窄視窗時列頭放不下才在這裡補)、
                     絕對時間。都是短句,用 flex 排開就好,不套 dl 語意 —— 沒有真正的
                     term/description 配對。 */}
-                {/* 列上的字放不下會截斷,這裡給完整的。 */}
-                {row.summary && <p className="text-[12.5px] leading-relaxed break-words text-ink/75">{row.summary}</p>}
                 <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[11px] text-ink/45">
                   <span
                     className={cn(

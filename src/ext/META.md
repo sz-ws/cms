@@ -66,14 +66,20 @@
     can't see it and it can be undone, "live" = visitors can see it, "sensitive" = deletes, money, access,
     email, scripts), as a value or a function that reads the current data. A write without one counts as
     sensitive. `subject` says what a write acts on and its current version, so an approval given for an older
-    version is refused; `split` turns one call for many entries into one change each; `moreHint` is added to
-    the notice when a result is cut off.
+    version is refused, and which entry it is (`entry`; the panel warns when that entry has unsaved changes in
+    the editor); its `summary` replaces `summarize` when only the data can say it. `label` is a read tool's name for
+    people: the panel and the activity log show that, and tool names only in the details.
+    `split` turns one call for many entries into one change each; `moreHint` is added to the notice when a result
+    is cut off, for app connections too.
   - The admin assistant's loop. `agent-loop.ts`: one chat request — calls the model, runs reads, and decides
     what happens to a write. `agent-runs.ts`: what is kept on the server between requests (`agent_runs`,
     `agent_changes`): budgets, the stop button, change sets and their approval. The browser's transcript is
     never trusted for any of these. `agent-toolbox.ts`: which tools are sent to the model, and which wait for
     `core.tools.find`. `agent-run-tools.ts`: the tools the loop answers itself (plan, review, read more).
-    `agent-tool-results.ts`: result limits, notices, card text. `agent-prompt.ts`: the system prompt.
+    `agent-tool-results.ts`: result limits, notices, card text, and `plainCall` (what a call did, in words; also
+    stored in `agent_audit.summary`). `agent-prompt.ts`: the system prompt.
+    `agent-page-request.ts`: what the browser may say about the page the assistant was opened from (no imports;
+    every admin page loads it).
   - `agent-tools-media.ts` (1.60.0): `core.media.list` (read), `core.media.upload` (write,
     from a public URL or base64) — stores through `lib/media-upload.ts`, same as the admin uploader —
     and `core.media.set_alt` (write, up to 20 pictures).

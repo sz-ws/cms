@@ -20,6 +20,11 @@ export interface AgentContentType {
   editPath: string | null;
 }
 
+/** 訪客與搜尋結果會看到、空著就少一塊的欄位。只認這幾個常見的名字,其他欄位空著可能是故意的。 */
+export const EXPECTED_FIELDS: ReadonlySet<string> = new Set([
+  "summary", "excerpt", "description", "cover", "image", "thumbnail", "seoDescription", "metaDescription",
+]);
+
 /** 這個型別在後台的編輯頁(規則同 interpret.tsx 的 buildAdminPages:第一個指到它的 adminPage)。 */
 export function adminEditPath(manifest: DeclarativeManifest, typeName: string): string | null {
   const page = (manifest.adminPages ?? []).find((p) => p.contentType === typeName);

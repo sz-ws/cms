@@ -7,12 +7,14 @@ import type {
   AiChatContentBlock,
   AiChatMessage,
 } from "@/ext/providers/ai";
+import { AGENT_PAGE_PATH_MAX, AGENT_SELECTION_MAX, type AgentPageRequest } from "@/ext/agent-page-request";
 import type { AgentChatOutcome, AgentLoopEvent } from "@/ext/agent-loop";
+import type { Locale } from "@/lib/i18n/index";
 
 // docs/spec-admin-agent.md §4:agent loop 的入口。
 //
 //   POST /api/admin/agent/chat   admin session + same-origin
-//   body: { messages, mode?, runId?, resume? }
+//   body: { messages, mode?, runId?, resume?, page? }
 //     messages  transcript 由前端持有。**不可信**:它只是模型的脈絡,不能證明任何事 ——
 //               核可只認 /execute 的 change set,上限記在 server 的 run 上。
 //     mode      人在面板選的工作方式:"ask"(預設)或 "draft"。只有這裡進得來。
@@ -20,9 +22,8 @@ import type { AgentChatOutcome, AgentLoopEvent } from "@/ext/agent-loop";
 //     resume    true = 面板自己接著送的(paused 之後、卡片處理完之後);省略 = 人叫出來的,
 //               上限重新算。
 //
-// 「目前頁面」的位置:之後要讓助理知道管理員正在看哪一頁時,在 bodySchema 加一個 strict 的
-// `page`(路徑、內容類型、項目 id、選取的文字,各有上限),在這裡對站上的資料驗過,整理成
-// 一段字放進 runAgentChat 的 `notes`。那段字只跟著這一個請求,不進 transcript。
+//     page      { path?, selection? } 助理是從哪一頁打開的,與人在那裡選取的字。path 是哪一筆
+//               內容、叫什麼由這裡自己查(dx/agent-page.ts);只跟著這一個請求,不進 transcript。
 //
 // 兩種回應形狀,由請求端的 Accept 決定(1.32.0):
 //   · 預設 → 單一 JSON body,就是 AgentChatOutcome。
@@ -106,6 +107,14 @@ const bodySchema = z
     mode: z.enum(["ask", "draft"]).default("ask"),
     runId: z.string().min(1).max(MAX_ID_CHARS).optional(),
     resume: z.boolean().default(false),
+    // 助理是從哪一頁打開的。只有路徑與選取的字:那是什麼內容、叫什麼,由這裡自己查。
+    page: z
+      .object({
+        path: z.string().min(1).max(AGENT_PAGE_PATH_MAX).optional(),
+        selection: z.string().min(1).max(AGENT_SELECTION_MAX).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -215,10 +224,11 @@ export async function POST(req: Request): Promise<Response> {
   // 因此不可能分叉(agent-tools-runtime.ts 檔頭)。system prompt 裡的說明(1.60.0)
   // 也讀同一份,只寫得出這次真的交給模型的 tool。
   const registryPromise = buildAgentToolRegistry();
-  const [registry, services, system] = await Promise.all([
+  const [registry, services, system, page] = await Promise.all([
     registryPromise,
     createServices("core"),
     registryPromise.then((built) => loadAgentSystemPrompt(locale, built, parsed.mode)),
+    parsed.page ? pageNote(parsed.page, locale) : undefined,
   ]);
 
   const params = {
@@ -228,6 +238,7 @@ export async function POST(req: Request): Promise<Response> {
     ctx: { user, services },
     locale,
     mode: parsed.mode,
+    ...(page ? { page } : {}),
     ...(parsed.runId ? { runId: parsed.runId } : {}),
     startedByPerson: !parsed.resume,
   };
@@ -243,6 +254,21 @@ export async function POST(req: Request): Promise<Response> {
   // 上游/工具層的失敗一律以 200 + status:"error" 透傳(同 /api/ai/generate 的
   // 「provider 結果被動透傳」哲學):HTTP 層只表達「這個請求本身有沒有被接受」。
   return Response.json(outcome);
+}
+
+/** 頁面查不到就當作沒有:少了這一段,對話照樣能用。 */
+async function pageNote(page: AgentPageRequest, locale: Locale): Promise<string | undefined> {
+  const [{ agentPageNote, resolveAgentPage }, { buildAdminMenu }] = await Promise.all([
+    import("@/ext/dx/agent-page"),
+    import("@/lib/admin-nav"),
+  ]);
+  try {
+    const found = page.path ? await resolveAgentPage(page.path, locale, () => buildAdminMenu({ agent: false, people: true })) : null;
+    return agentPageNote(found, page.selection);
+  } catch (error) {
+    console.error("[agent-chat] the page could not be read", error);
+    return agentPageNote(null, page.selection);
+  }
 }
 
 /** 只認明確的 `text/event-stream` 子字串。不接受萬用的 accept-all 值 —— 拿它當判準

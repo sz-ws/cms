@@ -8,7 +8,7 @@ import type { AgentTool, AgentToolCtx } from "../agent-tools";
 import type { ContentEntry } from "../capabilities";
 import { changePreview, entriesRisk, entryTitle, writeResult } from "./agent-entry";
 import { contentDataSchema } from "./agent-field-schema";
-import { listAgentTypes, type AgentContentType } from "./agent-types";
+import { EXPECTED_FIELDS, listAgentTypes, type AgentContentType } from "./agent-types";
 import { contentProviderFor, editableType, updateProblem, writeLines } from "./agent-write";
 import { checkContent, collectRefs, type ContentProblemKind } from "./content-checks";
 import { entryFromRow } from "./content-find";
@@ -58,9 +58,6 @@ const WORK_DEFAULT_LIMIT = 12;
 const WORK_MAX_LIMIT = 50;
 const STALE_DRAFT_DAYS = 60;
 const DAY_MS = 86_400_000;
-
-/** 訪客與搜尋結果會看到、空著就少一塊的欄位。只認這幾個常見的名字,其他欄位空著可能是故意的。 */
-const EXPECTED_FIELDS = new Set(["summary", "excerpt", "description", "cover", "image", "thumbnail", "seoDescription", "metaDescription"]);
 
 interface WorkItem {
   type: string;

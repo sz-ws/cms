@@ -342,11 +342,10 @@ export interface AgentChatParams {
    */
   startedByPerson?: boolean;
   /**
-   * 只給這個請求看的附註(不進 transcript),接在最後一則使用者訊息後面。
-   * 之後要帶「目前頁面」(路徑、內容類型、項目 id、選取的文字)就放這裡:由 route 驗過、
-   * 整理成一段字再傳進來。
+   * 人是從哪一頁打開助理的(dx/agent-page.ts 的 agentPageNote):只給這個請求看,不進 transcript,
+   * 接在最後一則使用者訊息後面。自成一塊、不帶 `[system]` —— 裡面有站上的標題與選取的字。
    */
-  notes?: readonly string[];
+  page?: string;
   /**
    * admin 介面語言,只用來挑確認卡摘要的語言(AgentTool.summarize)。省略 → "en",
    * 與 getLocale() 未設定時的回答一致 —— route 一律傳,預設值是給直接呼叫 loop 的
@@ -498,16 +497,17 @@ async function runStreamStep(
  *
  * **③ 不能讓模型自己加額度。** 附註只說現況與「收口」,不提供任何「請求更多」的協定。
  */
-function withNotes(messages: readonly AiChatMessage[], notes: readonly string[]): AiChatMessage[] {
+function withNotes(messages: readonly AiChatMessage[], notes: readonly string[], page?: string): AiChatMessage[] {
   const last = messages.at(-1);
-  if (notes.length === 0 || !last || last.role !== "user") return [...messages];
+  if ((notes.length === 0 && !page) || !last || last.role !== "user") return [...messages];
   return [
     ...messages.slice(0, -1),
     {
       ...last,
       content: [
         ...last.content,
-        { type: "text", text: `[system] ${notes.join("\n")}`, transient: true },
+        ...(page ? [{ type: "text" as const, text: `[page] ${page}`, transient: true }] : []),
+        ...(notes.length > 0 ? [{ type: "text" as const, text: `[system] ${notes.join("\n")}`, transient: true }] : []),
       ],
     },
   ];
@@ -518,11 +518,10 @@ const FINAL_STEP_NOTE =
 const LAST_CALL_NOTE =
   "You have one tool-calling step left in this run. Prefer to stop calling tools and answer now: what is done, what is only staged, and what you would do next. The administrator can let you continue with everything above still in context. Do not ask for a larger budget; there is no way to grant one.";
 
-function runNotes(run: AgentRun, staged: number, extra: readonly string[]): string[] {
+function runNotes(run: AgentRun, staged: number): string[] {
   const left = AGENT_RUN_MAX_STEPS - run.steps;
   const open = run.plan.filter((step) => step.status !== "done");
   return [
-    ...extra,
     ...(run.plan.length > 0
       ? [
           `Your task list: ${run.plan.length - open.length} of ${run.plan.length} done.` +
@@ -1203,7 +1202,7 @@ class AgentLoop {
     }, STOP_POLL_MS);
 
     const opts: AiChatOptions = {
-      messages: withNotes(this.transcript, runNotes(run, this.staged, params.notes ?? [])),
+      messages: withNotes(this.transcript, runNotes(run, this.staged), params.page),
       tools: this.toolbox.list(),
       system: params.system,
       maxTokens: AGENT_MAX_TOKENS,

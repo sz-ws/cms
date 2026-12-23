@@ -69,6 +69,8 @@ vi.mock("@/ext/dx/views/CollectionView", () => ({ CollectionView: () => null }))
 vi.mock("@/ext/dx/views/InboxView", () => ({ InboxView: () => null }));
 vi.mock("@/ext/dx/views/FormViewPage", () => ({ FormViewPage: () => null }));
 vi.mock("@/ext/dx/views/FormView", () => ({ FormView: () => null }));
+// client 元件:resolveTree 只走得了 server 元件。
+vi.mock("@/ext/dx/views/PreviewBar", () => ({ PreviewBar: ({ path }: { path: string }) => <aside data-preview={path} /> }));
 
 import PublicPage, { generateMetadata } from "../src/app/(public)/[[...slug]]/page";
 import { interpretManifest } from "../src/ext/dx/interpret";
@@ -262,7 +264,15 @@ describe("a content page describes itself", () => {
     await expect(html("/blog/soon")).rejects.toThrow("NEXT_NOT_FOUND");
     state.draft = true;
     expect(await meta("/blog/soon")).toMatchObject({ title: "還沒公開 | 山海書店", robots: { index: false } });
-    expect(jsonLd(await html("/blog/soon"))).toEqual([]);
+    const preview = await html("/blog/soon");
+    expect(jsonLd(preview)).toEqual([]);
+    expect(preview).toContain('data-preview="/blog/soon"');
+  });
+
+  it("the page stored for visitors has no preview bar", async () => {
+    install(blog());
+    add("blog.post", "p", { title: "P" });
+    expect(await html("/blog/p")).not.toContain("data-preview");
   });
 
   it("descriptions are cut between characters, never inside one", () => {

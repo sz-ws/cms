@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 import { SidebarNav, SidebarTrigger } from "@/components/ui/intent/sidebar";
 import { useT } from "@/lib/i18n/I18nProvider";
 import { PageSearch, type PageSearchConfig } from "@/components/admin/PageSearch";
+import { AskAssistantLink } from "@/components/admin/agent/AskAssistantLink";
 import { buildBreadcrumbs } from "@/components/admin/breadcrumbs";
 
 // Top nav bar for the admin inset: sidebar toggle + breadcrumbs derived from
@@ -22,10 +23,17 @@ interface AdminNavProps {
   pageSearch?: Record<string, PageSearchConfig>;
   /** 側欄頁的 href → 分區 id:上一層在別的分區時不列(規則見 breadcrumbs.ts)。 */
   hrefSections?: Record<string, string>;
+  /** AI 小幫手能用(完整管理員,而且設定好了)→ 右側的「請小幫手處理」。 */
+  agent?: boolean;
 }
 
-export function AdminNav({ menuTitles, folderTitles = {}, pageSearch = {}, hrefSections = {} }: AdminNavProps) {
+/** 儀表板沒有可以帶過去的東西;小幫手自己的頁面不必再打開一次。 */
+const canBring = (pathname: string): boolean => pathname !== "/admin" && !pathname.startsWith("/admin/agent");
+
+export function AdminNav({ menuTitles, folderTitles = {}, pageSearch = {}, hrefSections = {}, agent = false }: AdminNavProps) {
   const pathname = usePathname();
+  const entryId = useSearchParams().get("id");
+  const ask = agent && canBring(pathname);
   const t = useT();
   const crumbs = buildBreadcrumbs(pathname, { menuTitles, folderTitles, hrefSections });
 
@@ -62,9 +70,18 @@ export function AdminNav({ menuTitles, folderTitles = {}, pageSearch = {}, hrefS
           })}
         </nav>
       </span>
-      {pageSearch[pathname] ? (
-        <span className="ml-auto flex items-center">
-          <PageSearch {...pageSearch[pathname]} />
+      {pageSearch[pathname] || ask ? (
+        <span className="ml-auto flex min-w-0 items-center gap-2">
+          {pageSearch[pathname] && <PageSearch {...pageSearch[pathname]} />}
+          {ask && (
+            <AskAssistantLink
+              path={entryId ? `${pathname}?id=${encodeURIComponent(entryId)}` : pathname}
+              label={t("agent.page.ask")}
+              newTab={pathname.endsWith("/edit")}
+              className="h-8 shrink-0 justify-center rounded-[calc(8px*var(--admin-radius-scale,1))] px-2.5 text-[12.5px] text-ink/50 transition-[background-color,color] duration-150 hover:bg-ink/[0.04] hover:text-ink/85"
+              labelClassName="hidden md:inline"
+            />
+          )}
         </span>
       ) : null}
     </SidebarNav>

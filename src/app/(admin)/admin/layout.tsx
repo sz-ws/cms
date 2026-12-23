@@ -107,8 +107,9 @@ export default async function AdminLayout({
 
   // 1.39.0:AI 沒設定好時不給入口 —— 點進去只會看到每一句都回「尚未設定」的面板。
   const fullAdmin = user.role === "admin" && !access;
+  const agent = fullAdmin && (await isAgentAvailable());
   let menu: AdminMenuItem[] = await buildAdminMenu({
-    agent: fullAdmin && (await isAgentAvailable()),
+    agent,
     people: fullAdmin,
   });
 
@@ -145,6 +146,7 @@ export default async function AdminLayout({
           statusSets={statusSets}
           shopLabels={shopLabels}
           crumbTitles={crumbTitles}
+          agent={agent}
         >
           {children}
         </AdminShell>

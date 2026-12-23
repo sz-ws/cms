@@ -23,6 +23,8 @@
   - `ListView` (public list, with previous / next links when there are more pages).
   - `DetailView` (public detail). `forwardOrNotFound()` replaces `notFound()` for a slug with
     no published entry: 307 to the entry's present address, else 404. Overrides use it too.
+    In draft preview it ends with `PreviewBar` (edit, ask the assistant, end the preview), which asks
+    `/api/preview/links` what to offer after it shows. A stored page never has it; an override has no bar.
   - `richtext-render.tsx`: the first image of a page loads eagerly, images in text are lazy and keep their
     space (`media-dims.ts`); links inside the site are ordinary links, unsafe ones are printed as text.
   - `media-dims.ts` reads each picture's size and library alt text; the alt text is used where the

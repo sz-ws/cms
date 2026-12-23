@@ -7,6 +7,7 @@ import type { DeclarativeContentType, DeclarativeField } from "../manifest";
 import { displayValue, fieldLabel } from "./field-utils";
 import { renderRichtext } from "./richtext-render";
 import { renderStructural } from "./structural-render";
+import { getMessages, type Locale } from "@/lib/i18n/index";
 import { getLocale } from "@/lib/i18n/server";
 import { getSiteTimeZone } from "@/lib/datetime-server";
 import { resolveRelations, type ResolvedRelation } from "../relation-resolve";
@@ -16,6 +17,7 @@ import { LEAD_IMAGE, MediaImage } from "@/components/ui/media-image";
 import { currentAddress } from "@/lib/forwarding-address";
 import { siteOrigins } from "@/lib/site-origins";
 import { detailPath } from "../route-matcher";
+import { PreviewBar } from "./PreviewBar";
 import { publicAuthorName } from "../public-author";
 
 const STRUCTURAL_TYPES = new Set<DeclarativeField["type"]>([
@@ -246,6 +248,23 @@ export async function DetailView({
           );
         })}
       </dl>
+      {preview && detailBase !== undefined && <DraftPreviewBar path={detailPath(detailBase, slug)} locale={locale} />}
     </main>
+  );
+}
+
+function DraftPreviewBar({ path, locale }: { path: string; locale: Locale }) {
+  const m = getMessages(locale);
+  return (
+    <PreviewBar
+      path={path}
+      labels={{
+        label: m["preview.bar.label"],
+        note: m["preview.bar.note"],
+        edit: m["preview.bar.edit"],
+        exit: m["preview.bar.exit"],
+        ask: m["agent.page.ask"],
+      }}
+    />
   );
 }

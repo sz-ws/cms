@@ -7,7 +7,9 @@
 - `admin/attention`: which admin pages have something waiting, for the dot in the sidebar; any
   signed-in person, only for pages they can open (1.77.0).
 - `admin/agent/*`: the assistant (admin only). `chat` runs one stretch of work, `stop` ends a run, `execute` carries
-  out a change set the server itself issued: it takes item ids, never tool names or arguments.
+  out a change set the server itself issued: it takes item ids, never tool names or arguments. `chat` also takes the
+  page the panel was opened from (a path and the selected text only); what is on that page is read here, never sent.
+- `preview`: turns draft preview on and off for an editor. `preview/links`: what the preview bar offers for one page.
 - `auth/*`: session login/logout.
 - `callback/*`: provider callback ingress (payment/extraction/...).
 - `ext/[extId]/*`: extension API dispatch (auto-CRUD for declarative content).

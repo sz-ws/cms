@@ -685,13 +685,13 @@ describe("summarize:自動生成的 write 動詞(1.31.0)", () => {
 
   it("delete:不可復原那句留在句尾;缺 id 時仍是一句完整的話", () => {
     expect(say("content.gallery_item.delete", { id: "abc" }, "zh-Hant")).toBe(
-      "永久刪除作品(無法復原)",
+      "永久刪除作品（無法復原）",
     );
     expect(say("content.gallery_item.delete", { id: "abc" }, "en")).toBe(
       'Permanently delete Gallery item (cannot be undone)',
     );
     expect(say("content.gallery_item.delete", {}, "zh-Hant")).toBe(
-      "永久刪除作品(無法復原)",
+      "永久刪除作品（無法復原）",
     );
   });
 
