@@ -4,7 +4,7 @@ import { resolveLocalizedString, type LocalizedString } from "@/lib/i18n/localiz
 import { lazySchema } from "@/lib/lazy-schema";
 import { AGENT_PREVIEW_MAX_LINES, type AgentPreview, type AgentPreviewLine } from "../agent-preview";
 import { GALLERY_MAX } from "./media-key";
-import { parseManifest, type DeclarativeManifest } from "./manifest";
+import { parseManifest, type DeclarativeContentType, type DeclarativeManifest } from "./manifest";
 import { compilePattern, type PatternSegment } from "./route-matcher";
 
 // 站上自製的區塊:AI 助理替站主做一個小插件(「加一個活動頁,有日期、地點和報名表單」),站主看過
@@ -406,7 +406,8 @@ export function sectionOfManifest(manifest: DeclarativeManifest): SiteSection | 
   const { id, name, description, icon, contentTypes, adminPages, publicRoutes, dashboardCards, version } = manifest;
   const candidate = defined({
     id, name, description, icon,
-    contentTypes: (contentTypes ?? []).map(({ name: typeKey, label: text, kind, slugField, fields }) =>
+    // DeclarativeContentType 沒有宣告 kind(manifest 的 schema 有收),所以在這裡補上。
+    contentTypes: (contentTypes ?? []).map(({ name: typeKey, label: text, kind, slugField, fields }: DeclarativeContentType & { kind?: string }) =>
       defined({ name: typeKey, label: text, kind, slugField, fields }),
     ),
     adminPages: adminPages?.map(({ slug, title, contentType, layout: pageLayout }) =>
