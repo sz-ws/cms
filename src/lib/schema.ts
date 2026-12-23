@@ -227,6 +227,8 @@ export const contents = sqliteTable(
     // locale-agnostic 掃描(seo-cache / dashboard aggregate / widget trend)保留 ——
     // (type, locale, updated_at) 的前綴不涵蓋 (type, updated_at)。
     index("contents_type_updated").on(t.type, t.updatedAt),
+    // migrations/0035:首頁的內容動態。刻意不帶 type:會搶走以 type 找的查詢(見該檔檔頭)。
+    index("contents_created").on(t.createdAt),
     // migrations/0032:公開頁不帶語言查 slug(getBySlug)。不是 unique:同 slug 跨 locale 合法。
     index("contents_type_slug").on(t.type, t.slug).where(isNotNull(t.slug)),
     // migrations/0032:等待排程的草稿。cron 每分鐘問一次(src/lib/wake.ts、jobs.ts 的 publish-due)。
@@ -512,10 +514,13 @@ export const agentAudit = sqliteTable(
     // 之後改名或刪掉,紀錄還是當時那件事。之前的列是 NULL。
     summary: text("summary"),
   },
-  // 唯一的掃描路徑是「最近 N 列」。migration 的 SQL 建的是 `(at DESC)`;drizzle 的
+  // 掃描路徑是「最近 N 列」,加上「最近 N 列失敗的」(migrations/0035,partial)。migration 的 SQL 建的是 `(at DESC)`;drizzle 的
   // index builder 型別在本版不接受欄位的排序方向,故此處只宣告欄位 —— 名稱與欄位
   // 一致即足夠(db:generate 已停用,schema.ts 是描述不是產生器的輸入)。
-  (t) => [index("agent_audit_at_desc").on(t.at)],
+  (t) => [
+    index("agent_audit_at_desc").on(t.at),
+    index("agent_audit_failed").on(t.at, t.id).where(sql`ok = 0`),
+  ],
 );
 
 // AI token 用量(migrations/0017_ai_usage.sql,手寫,照 0006–0016 precedent)。

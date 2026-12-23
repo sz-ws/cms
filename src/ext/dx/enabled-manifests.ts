@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { requestScope } from "@/lib/request-scope";
 import { declarativeExtensions } from "@/lib/schema";
 import { satisfies } from "../semver";
 import { CORE_API_VERSION } from "../version";
@@ -37,4 +38,25 @@ export async function enabledCompatibleManifests(id?: string): Promise<EnabledMa
     .from(declarativeExtensions)
     .where(id === undefined ? enabled : and(eq(declarativeExtensions.id, id), enabled));
   return rows.filter((row) => storedManifestCompatible(row.manifest));
+}
+
+const SCOPE_SLOT = Symbol.for("cms.enabled-manifests");
+
+/** 從啟用中的 manifest 算出來的東西,同一個請求裡只算一次。不在請求範圍裡就每次重算;失敗的不留。 */
+export function oncePerRequest<T>(key: string, read: () => Promise<T>): Promise<T> {
+  const scope = requestScope();
+  if (!scope) return read();
+  const known = (scope.get(SCOPE_SLOT) ?? new Map()) as Map<string, Promise<unknown>>;
+  scope.set(SCOPE_SLOT, known);
+  const found = known.get(key) as Promise<T> | undefined;
+  if (found) return found;
+  const reading = read();
+  known.set(key, reading);
+  reading.catch(() => known.delete(key));
+  return reading;
+}
+
+/** 這個請求自己改了插件(安裝、啟用、停用、移除):記住的作廢。invalidateExtRuntimeMemo 呼叫。 */
+export function forgetEnabledManifests(): void {
+  requestScope()?.delete(SCOPE_SLOT);
 }

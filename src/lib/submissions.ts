@@ -102,7 +102,8 @@ export async function stampNewSubmission(
  */
 export async function listSubmissions(
   type: string,
-  opts: { state?: SubmissionState; page?: number; perPage?: number } = {},
+  /** `total: false`:呼叫端已經有各狀態的筆數(submissionCounts),不再數一次;回傳的 total 是這一頁的筆數。 */
+  opts: { state?: SubmissionState; page?: number; perPage?: number; total?: boolean } = {},
 ): Promise<{ items: SubmissionRow[]; total: number }> {
   const perPage = Math.min(Math.max(1, Math.floor(opts.perPage ?? 25)), PER_PAGE_CAP);
   const page = Math.max(1, Math.floor(opts.page ?? 1));
@@ -128,11 +129,14 @@ export async function listSubmissions(
     .limit(perPage)
     .offset((page - 1) * perPage);
 
-  const countRows = await db()
-    .select({ n: count() })
-    .from(contents)
-    .leftJoin(contentSubmissions, eq(contentSubmissions.contentId, contents.id))
-    .where(where);
+  const countRows =
+    opts.total === false
+      ? [{ n: rows.length }]
+      : await db()
+          .select({ n: count() })
+          .from(contents)
+          .leftJoin(contentSubmissions, eq(contentSubmissions.contentId, contents.id))
+          .where(where);
 
   return {
     items: rows.map((row) => ({

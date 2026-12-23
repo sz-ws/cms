@@ -6,7 +6,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Clock, Search, X } from "lucide-react";
 import { confirmLeave } from "@/ext/dx/views/leave-guard";
 import { cn } from "@/lib/utils";
-import { useImeGuard } from "@/lib/ime";
+import { isHalfTypedZhuyin, useImeGuard } from "@/lib/ime";
 import { DotmSquare5 } from "@/components/ui/dotm-square-5";
 import { StatusDot } from "@/components/admin/dashboard/StatusDot";
 import { useT } from "@/lib/i18n/I18nProvider";
@@ -64,6 +64,7 @@ export function SearchPalette() {
   const [recent, setRecent] = useState<string[]>([]);
   const [selected, setSelected] = useState(0);
   const [searching, setSearching] = useState(false);
+  const [halfTyped, setHalfTyped] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // 全域快捷鍵:⌘K / Ctrl+K 切換、Esc 關閉。localStorage 在 handler 內讀(事件
@@ -89,7 +90,8 @@ export function SearchPalette() {
 
   // debounce 查詢;AbortController 淘汰過期回應(快打字時舊回應不可蓋新結果)。
   useEffect(() => {
-    if (!open) return;
+    // 注音打到一半:等選好字再查。
+    if (!open || halfTyped) return;
     const query = q.trim();
     const controller = new AbortController();
     // 短 query 的清空也走 timer callback(effect body 同步 setState 會被
@@ -121,7 +123,7 @@ export function SearchPalette() {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [open, q]);
+  }, [open, q, halfTyped]);
 
   function close() {
     setOpen(false);
@@ -207,13 +209,17 @@ export function SearchPalette() {
                   onChange={(e) => {
                     const next = e.target.value;
                     setQ(next);
+                    setHalfTyped(isHalfTypedZhuyin(next, (e.nativeEvent as InputEvent).isComposing));
                     // 打字即亮:loader 涵蓋 debounce + fetch 全程(本機 API 太快,
                     // 只在 in-flight 顯示肉眼看不到)。
                     setSearching(next.trim().length >= 2);
                   }}
                   onKeyDown={onInputKey}
                   onCompositionStart={ime.onCompositionStart}
-                  onCompositionEnd={ime.onCompositionEnd}
+                  onCompositionEnd={() => {
+                    ime.onCompositionEnd();
+                    setHalfTyped(false);
+                  }}
                   placeholder={t("search.placeholder")}
                   className="h-full flex-1 bg-transparent text-[14px] text-ink/85 outline-none placeholder:text-ink/30"
                 />

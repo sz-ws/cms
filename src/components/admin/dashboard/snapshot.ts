@@ -117,15 +117,18 @@ export async function queryDashboardContentSnapshot(
         GROUP BY type`,
     )
     .bind(...keys);
+  // 每個型別各拿最新的幾筆(走 (type, updated_at) 索引),再從裡面挑全站最新的。直接寫 type IN (…) ORDER BY 的話,
+  // 用哪個索引要看 SQLite 的版本,挑錯就讀完每一筆內容再排序。
   const recentStmt = binding
     .prepare(
-      `SELECT id, type, slug, status, data, updated_at
-         FROM contents
-        WHERE type IN (${placeholders})
-        ORDER BY updated_at DESC
-        LIMIT ?`,
+      `SELECT c.id, c.type, c.slug, c.status, c.data, c.updated_at
+         FROM json_each(?1) AS kinds
+         CROSS JOIN contents AS c
+           ON c.id IN (SELECT id FROM contents WHERE type = kinds.value ORDER BY updated_at DESC LIMIT ?2)
+        ORDER BY c.updated_at DESC
+        LIMIT ?2`,
     )
-    .bind(...keys, RECENT_TOTAL);
+    .bind(JSON.stringify(keys), RECENT_TOTAL);
 
   const [countResult, recentResult] = await binding.batch([
     countStmt,

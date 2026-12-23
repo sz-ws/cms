@@ -33,7 +33,8 @@
     Shared by them and the cross-type tools: `agent-types.ts` (the content types a tool can see),
     `agent-entry.ts` (what a read and a write return, risk, previews), `agent-write.ts` (planning and
     checking a change; `core.content.update_many`), `content-find.ts` (filters, sort, cursor),
-    `richtext-fields.ts` (Markdown in and out for every rich text field of an entry).
+    `richtext-fields.ts` (Markdown in and out for every rich text field of an entry),
+    `read-together.ts` (reads by id that start at the same moment become one query; nothing is kept).
   - `content-checks.ts`: dead internal links, pictures without alt text, relations to deleted entries.
     What can't be determined is never reported. Used by write warnings, `core.site.worklist` and
     `publish-check.ts` (title, description and these, on the unsaved form; informs, never blocks).

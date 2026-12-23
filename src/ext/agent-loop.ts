@@ -9,7 +9,6 @@ import type {
   AgentTool,
   AgentToolCtx,
   AgentToolRegistry,
-  AgentToolRisk,
 } from "./agent-tools";
 import { recordAgentToolRun } from "./agent-audit";
 import { compactTranscript, textWeight, transcriptChars } from "./agent-compact";
@@ -24,7 +23,7 @@ import {
   openRun,
   saveRun,
   shortHash,
-  stageChange,
+  stageChanges,
   stagedChanges,
   toolSubject,
 } from "./agent-runs";
@@ -900,12 +899,13 @@ class AgentLoop {
       return this.refuse(use, { error: "too_many_items", detail: `At most ${CHANGE_SET_MAX_ITEMS} entries in one call.` });
     }
     const hash = await argsHash(use.input);
-    const plan: { args: unknown; runNow: boolean; risk: AgentToolRisk }[] = [];
-    for (const args of parts) {
-      const risk = await resolveToolRisk(tool, ctx, args);
-      // panelOnly 的意思就是「一定要有人看過預覽」,風險寫成什麼都一樣。
-      plan.push({ args, risk, runNow: mode === "draft" && risk === "draft" && !tool.panelOnly });
-    }
+    const plan = await Promise.all(
+      parts.map(async (args) => {
+        const risk = await resolveToolRisk(tool, ctx, args);
+        // panelOnly 的意思就是「一定要有人看過預覽」,風險寫成什麼都一樣。
+        return { args, risk, runNow: mode === "draft" && risk === "draft" && !tool.panelOnly };
+      }),
+    );
     const now = plan.filter((part) => part.runNow);
     const later = plan.filter((part) => !part.runNow);
 
@@ -981,8 +981,9 @@ class AgentLoop {
     const items: string[] = [];
     // 同一次呼叫的每一筆做的是同一件事,問一次就夠;標題只有一筆時才寫(卡片上每一筆都有)。
     const what = fresh[0] ? await toolSubject(tool, ctx, fresh[0].args) : null;
-    for (const { args: partArgs, risk } of fresh) {
-      items.push(changeItemId(await stageChange(run, { tool: tool.name, args: jsonText(canonical(partArgs)), risk })));
+    const rows = await stageChanges(run, fresh.map(({ args, risk }) => ({ tool: tool.name, args: jsonText(canonical(args)), risk })));
+    items.push(...rows.map(changeItemId));
+    for (const { args: partArgs } of fresh) {
       changes.push({
         state: "staged",
         summary: changeSummary(tool, partArgs, this.locale, what),

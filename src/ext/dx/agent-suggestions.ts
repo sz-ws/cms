@@ -58,6 +58,15 @@ async function factsOf(type: AgentContentType, locale: Locale): Promise<TypeFact
   };
 }
 
+/** 同一次打開面板數過的類型(typeKey → 結果):這一頁的建議與整站的建議會問到同一種。 */
+export type SuggestionFacts = Map<string, Promise<TypeFacts>>;
+
+function factsOnce(type: AgentContentType, locale: Locale, known: SuggestionFacts): Promise<TypeFacts> {
+  const counted = known.get(type.typeKey) ?? factsOf(type, locale);
+  known.set(type.typeKey, counted);
+  return counted;
+}
+
 /** 查不到就當作沒有:建議少一項,面板照開。 */
 async function orNull<T>(what: string, run: () => Promise<T>): Promise<T | null> {
   try {
@@ -71,14 +80,16 @@ async function orNull<T>(what: string, run: () => Promise<T>): Promise<T | null>
 export interface SuggestionSources {
   registry: AgentToolRegistry;
   locale: Locale;
+  /** 跟 pageSuggestions 給同一個,同一種內容只數一次。 */
+  facts?: SuggestionFacts;
 }
 
 /** 整個網站的建議。 */
-export async function siteSuggestions({ registry, locale }: SuggestionSources): Promise<string[]> {
+export async function siteSuggestions({ registry, locale, facts: counted = new Map() }: SuggestionSources): Promise<string[]> {
   const can = (tool: string) => registry.get(tool) !== null;
   // 後台沒有編輯頁的(收件匣、別的內容用的資料)不是人會去寫的東西。
   const types = (await orNull("content types", listAgentTypes) ?? []).filter((type) => type.editPath !== null);
-  const facts = await Promise.all(types.slice(0, MAX_TYPES).map((type) => orNull(type.typeKey, () => factsOf(type, locale))));
+  const facts = await Promise.all(types.slice(0, MAX_TYPES).map((type) => orNull(type.typeKey, () => factsOnce(type, locale, counted))));
   const known = facts.filter((fact) => fact !== null);
   const most = <T,>(items: readonly T[], size: (item: T) => number): T | undefined => [...items].sort((a, b) => size(b) - size(a))[0];
 
@@ -96,7 +107,7 @@ export async function siteSuggestions({ registry, locale }: SuggestionSources): 
 }
 
 /** 從某一頁打開時,先列跟那一頁有關的。 */
-export async function pageSuggestions(page: AgentPage | null, locale: Locale): Promise<string[]> {
+export async function pageSuggestions(page: AgentPage | null, locale: Locale, counted: SuggestionFacts = new Map()): Promise<string[]> {
   // 收件匣是別人寫的,助理只讀;後台的其他頁沒有現成的事可以提。
   if (!page?.type || page.inbox) return [];
   const say = (key: MessageKey, vars: Record<string, string | number> = {}) => translate(locale, key, { type: page.typeLabel ?? "", ...vars });
@@ -106,7 +117,7 @@ export async function pageSuggestions(page: AgentPage | null, locale: Locale): P
       const type = (await listAgentTypes()).find((item) => item.typeKey === page.type);
       if (!type) return [];
       if (page.kind === "list") {
-        const { blank, total } = await factsOf(type, locale);
+        const { blank, total } = await factsOnce(type, locale, counted);
         return [
           ...(blank ? [say("agent.suggest.blank", { count: blank.count, field: blank.field })] : []),
           say(total === 0 ? "agent.suggest.first" : "agent.suggest.page.another"),

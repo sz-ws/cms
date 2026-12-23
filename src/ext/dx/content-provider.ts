@@ -1026,12 +1026,12 @@ export class CoreContentProvider implements ContentProvider {
     // 同一個時間點,總數不會跟這一頁對不上。排序值相同的(整批匯入的 createdAt)再照 id 排,
     // 翻頁時才不會漏列或重列。總數只在這個類型變過之後才重數(./content-totals.ts)。
     const conn = this.conn();
-    const { rows, total } = await rowsWithTotal(
-      conn,
-      type,
-      where!,
-      conn.select().from(contents).where(where).orderBy(orderExpr, asc(contents.id)).limit(perPage).offset(offset),
-    );
+    const pageRows = conn.select().from(contents).where(where).orderBy(orderExpr, asc(contents.id)).limit(perPage).offset(offset);
+    if (q.total === false) {
+      const items = (await pageRows).map(rowToEntry);
+      return { items, total: items.length };
+    }
+    const { rows, total } = await rowsWithTotal(conn, type, where!, pageRows);
 
     return { items: rows.map(rowToEntry), total };
   }

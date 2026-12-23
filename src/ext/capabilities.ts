@@ -242,6 +242,11 @@ export interface ContentQuery {
   sort?: { field: string; dir: "asc" | "desc" };
   page?: number;
   perPage?: number; // 上限 100
+  /**
+   * 2.3.0:false = 不需要總數(選單、最近幾筆)。數總數要讀完每一筆符合的內容;不要時 `total` 是這一頁的筆數。
+   * 省略 = 照舊算出來。
+   */
+  total?: boolean;
 }
 
 export interface ContentUpdateOptions {

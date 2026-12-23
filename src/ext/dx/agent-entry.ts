@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, or } from "drizzle-orm";
+import { and, eq, isNotNull, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { getMessages } from "@/lib/i18n/index";
 import type { Locale } from "@/lib/i18n/index";
@@ -26,6 +26,7 @@ import {
   type DroppedLink,
   type RichtextRange,
 } from "./richtext-fields";
+import { readTogether } from "./read-together";
 import { displayValue, fieldLabel, pickTitleField } from "./views/field-utils";
 
 // 內容工具共用的三件事:一筆內容讀出來給模型看的樣子、寫入之後回什麼、這次寫入訪客看不看得到。
@@ -196,18 +197,23 @@ export async function writeResult(
 export async function entriesRisk(typeKey: string, ids: readonly string[], publishing: boolean): Promise<AgentToolRisk> {
   if (publishing) return "live";
   if (ids.length === 0) return "draft";
-  const [visible] = await db()
+  return (await readTogether(`visible:${typeKey}`, ids, (all) => visibleAmong(typeKey, all))).size > 0 ? "live" : "draft";
+}
+
+/** 這幾筆裡,訪客看得到、或排了時間會自己上線的那幾筆。 */
+async function visibleAmong(typeKey: string, ids: readonly string[]): Promise<Map<string, true>> {
+  const rows = await db()
     .select({ id: contents.id })
     .from(contents)
     .where(
       and(
-        eq(contents.type, typeKey),
-        inArray(contents.id, [...new Set(ids)]),
+        // json_each:併起來的 id 可能超過 D1 一句 100 個參數的上限。`+type`:照 id 找,不然 SQLite 會讀完整個型別。
+        sql`${contents.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+        sql`+${contents.type} = ${typeKey}`,
         or(eq(contents.status, "published"), isNotNull(contents.publishAt)),
       ),
-    )
-    .limit(1);
-  return visible ? "live" : "draft";
+    );
+  return new Map(rows.map(({ id }) => [id, true]));
 }
 
 /**

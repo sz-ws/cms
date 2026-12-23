@@ -35,6 +35,7 @@
     "0031_content_trash.sql": "d3e99112c12d9ed0cbfd4bf6f74957ae77ffff24fc1bb1631a68bde821eab949",
     "0032_publish_and_search_lookups.sql": "8af23f4e787c42e38e8445a192d890d18353d5803817b36e0c5ef9af85f9175d",
     "0033_agent_audit_summary.sql": "cb82877e10e6156ae168345336d73541b10b584d96c2e926b938af819b27c5bb",
-    "0034_read_costs.sql": "727e4e46b35927d19ab99ddd85d4baef50b0a6bd2bb9b4f19815a9a54d81be23"
+    "0034_read_costs.sql": "727e4e46b35927d19ab99ddd85d4baef50b0a6bd2bb9b4f19815a9a54d81be23",
+    "0035_admin_read_lookups.sql": "809fbb69f9013de65d383885a434a0cb06e6cb4dd44aa912275edd195401e84d"
   }
 }
