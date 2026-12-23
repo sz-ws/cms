@@ -12,6 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { SignInAgain } from "@/ext/dx/views/SignInAgain";
 import { useLeaveGuard } from "@/ext/dx/views/leave-guard";
 import { EmailDomainChips } from "./EmailDomainChips";
 import { ColorSwatchPicker } from "./ColorSwatchPicker";
@@ -188,9 +189,9 @@ function fieldErrorText(code: string, t: ReturnType<typeof useT>): string {
 function statusLine(
   pending: boolean,
   saved: boolean,
-  error: string | null,
+  error: React.ReactNode,
   t: ReturnType<typeof useT>,
-): { title: string; note: string } {
+): { title: string; note: React.ReactNode } {
   if (pending) {
     return {
       title: t("settingsWorkspace.saving"),
@@ -570,7 +571,7 @@ export function SettingsWorkspace({
   // 上次儲存後的值。畫面上一次只有一區,但 state 與這份對照值都是整頁的:
   // 沒顯示的區改過的值留在 state 裡,照樣算「有變更」、照樣一起送出。
   const [baseline, setBaseline] = useState<SettingsState>(state);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<React.ReactNode>(null);
   const [saved, setSaved] = useState(false);
   const [pending, setPending] = useState(false);
   const dirty = !sameState(state, baseline);
@@ -701,6 +702,15 @@ export function SettingsWorkspace({
               : t("settingsWorkspace.invalidKey"),
           );
         }
+      } else if (res.status === 401) {
+        setError(
+          <SignInAgain
+            m={{
+              "extForm.error.signInExpired": t("extForm.error.signInExpired"),
+              "extForm.error.signInAgain": t("extForm.error.signInAgain"),
+            }}
+          />,
+        );
       } else if (res.status === 403) {
         setError(t("settingsWorkspace.notAllowed"));
       } else {

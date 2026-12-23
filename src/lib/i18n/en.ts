@@ -474,7 +474,7 @@ export const en = {
   "settingsWorkspace.duration.minute": "{n} minute",
   "settingsWorkspace.duration.minutes": "{n} minutes",
   "settingsWorkspace.notAllowed": "Not allowed.",
-  "settingsWorkspace.saveFailedError": "Save failed.",
+  "settingsWorkspace.saveFailedError": "Nothing was saved. Please try again.",
   "settingsWorkspace.networkError": "Network error.",
   "settingsWorkspace.core": "Core",
   "settingsWorkspace.style": "Style",

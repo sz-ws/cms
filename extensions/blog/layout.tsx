@@ -165,7 +165,6 @@ export function BlogLayout(props: LayoutComponentProps) {
     toSnapshot: (entry) => toSnapshot(entry, timeZone),
     build,
     onRestore: (copy) => {
-      setShowBar(true);
       applySnapshot(copy);
     },
     onPending: setPending,
@@ -210,37 +209,35 @@ export function BlogLayout(props: LayoutComponentProps) {
 
   useEffect(() => autoGrow(titleRef.current), [titleRef]);
 
+  // 有沒存的才浮上來(同 FormView):編輯器剛掛上時會送一次沒有改變的內文,不能算數。
+  const barActive = dirty || pending || saved;
+  if (barActive && !showBar) setShowBar(true);
   useEffect(() => {
-    if (dirty || pending || saved) return;
+    if (barActive) return;
     const t = window.setTimeout(() => setShowBar(false), 220);
     return () => window.clearTimeout(t);
-  }, [dirty, pending, saved]);
+  }, [barActive]);
 
   function update(key: (typeof STRING_FIELDS)[number], value: string) {
-    setShowBar(true);
     setStr((p) => ({ ...p, [key]: value }));
     if (error) setError(null);
     if (expired) setExpired(false);
   }
 
   function updateStatus(next: EntryStatus) {
-    setShowBar(true);
     setStatus(next);
   }
 
   function updatePublishAt(next: number | null) {
-    setShowBar(true);
     setPublishAt(next);
   }
 
   function updateExtra(key: string, value: unknown) {
-    setShowBar(true);
     setExtra((p) => ({ ...p, [key]: value }));
   }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setShowBar(true);
     setError(null);
     setExpired(false);
     setSaved(false);
@@ -363,7 +360,6 @@ export function BlogLayout(props: LayoutComponentProps) {
                 key={bodyKey}
                 value={body}
                 onChange={(doc: JSONContent) => {
-                  setShowBar(true);
                   setBody(doc);
                 }}
                 disabled={false}

@@ -200,7 +200,7 @@ describe("a plugin that another enabled plugin needs", () => {
     await insert("stock", stock, 0);
     await insert("reviews", needing("reviews", [{ id: "stock" }]), 0);
     staleRead.enabled = ["stock"];
-    await expect(enableDeclarative("reviews")).rejects.toThrow("必要插件剛被停用");
+    await expect(enableDeclarative("reviews")).rejects.toThrow("必要的擴充功能剛被停用");
     staleRead.enabled = null;
     expect(await enabledOf("reviews")).toBe(0);
     const claims = await d1().prepare("SELECT id FROM ext_migrations WHERE ext_id='reviews'").all();

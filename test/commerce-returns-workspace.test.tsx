@@ -130,9 +130,9 @@ describe("退貨明細", () => {
     const several = { enabled: false, unavailable: "several" as const, tracked: {}, taken: {} };
     const html = zh(createElement(ActionForm, { detail: detail("approved", { stock: several }), busy: false, onSubmit: () => {} }));
     expect(html).not.toContain('name="restock"');
-    expect(html).toContain("有兩個以上的插件提供庫存，收到退貨不會放回庫存。只留一個啟用就能放回。");
+    expect(html).toContain("有兩個以上的擴充功能提供庫存，收到退貨不會放回庫存。只留一個啟用就能放回。");
     const none = zh(createElement(ActionForm, { detail: detail("approved", { stock: { enabled: false, tracked: {}, taken: {} } }), busy: false, onSubmit: () => {} }));
-    expect(none).not.toContain("插件提供庫存");
+    expect(none).not.toContain("擴充功能提供庫存");
   });
 
   it("已收到退貨:登記退款說清楚系統不會自動退款,金額預設申請金額", () => {
