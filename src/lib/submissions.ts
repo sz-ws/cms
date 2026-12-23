@@ -146,6 +146,30 @@ export async function listSubmissions(
   };
 }
 
+/** 一封訊息(收件匣的 ?open=:要打開的那一封可能不在目前這一頁)。不是這個 type 的回 null。 */
+export async function getSubmission(type: string, id: string): Promise<SubmissionRow | null> {
+  const [row] = await db()
+    .select({
+      id: contents.id,
+      createdAt: contents.createdAt,
+      data: contents.data,
+      state: contentSubmissions.state,
+      repliedAt: contentSubmissions.repliedAt,
+    })
+    .from(contents)
+    .leftJoin(contentSubmissions, eq(contentSubmissions.contentId, contents.id))
+    .where(and(eq(contents.id, id), eq(contents.type, type)))
+    .limit(1);
+  if (!row) return null;
+  return {
+    id: row.id,
+    state: row.state ?? DEFAULT_SUBMISSION_STATE,
+    repliedAt: row.repliedAt ?? null,
+    createdAt: row.createdAt,
+    data: parseData(row.data),
+  };
+}
+
 /**
  * 狀態述詞。unread 特別處理:側表無列(JOIN 後 state IS NULL)亦屬未讀,
  * 故條件是 `state IS NULL OR state = 'unread'`。未帶 state → 只鎖定 type。

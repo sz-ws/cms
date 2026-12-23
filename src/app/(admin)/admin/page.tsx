@@ -83,6 +83,8 @@ export default async function DashboardPage({
       ofAllContent: m["contentType.ofAllContent"],
       allPublished: m["contentType.allPublished"],
       awaitingReview: m["contentType.awaitingReview"],
+      received: m["contentType.received"],
+      none: m["contentType.none"],
     },
     recent: {
       title: m["recent.title"],
@@ -166,6 +168,7 @@ export default async function DashboardPage({
     locale,
     canOpen: viewer?.canOpen,
     hrefs: data.collectionHrefs,
+    submissions: data.submissionTypes,
   });
   const pluginCards = buildPluginCards(widgets, {
     locale,

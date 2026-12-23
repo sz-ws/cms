@@ -7,6 +7,7 @@ import {
   listDeclarativeTypes,
   type DeclarativeTypeInfo,
 } from "@/ext/dx/type-directory";
+import { entryHref } from "@/ext/dx/submission";
 import { displayValue } from "@/ext/dx/views/field-utils";
 import { getLocale } from "@/lib/i18n/server";
 import type { Locale } from "@/lib/i18n/index";
@@ -38,7 +39,7 @@ export interface DashboardTypeStats extends DashboardType {
   total: number;
   published: number;
   drafts: number;
-  /** 1.52.0:這個人能不能在列表頁新增(自訂角色要那一頁的編輯;預設角色一律可以)。 */
+  /** 1.52.0:這個人能不能在列表頁新增(自訂角色要那一頁的編輯;預設角色一律可以;收件匣型別都不行)。 */
   canCreate: boolean;
 }
 
@@ -68,6 +69,8 @@ export interface DashboardData {
    * 連到真正列出那個類型的頁,也照那一頁判斷打不打得開。
    */
   collectionHrefs: Record<string, string>;
+  /** 收件匣型別的 typeKey(包括這個人看不到的):插件的「最近更新」卡連到收件匣。 */
+  submissionTypes: ReadonlySet<string>;
 }
 
 /** 轉呼叫 type-directory(見上方註解)。type label / ext name 依 locale resolve。 */
@@ -109,7 +112,7 @@ function recentFromSnapshot(
     extName: t.extName,
     status: entry.status,
     updatedAt: entry.updatedAt,
-    editHref: `${t.collectionHref}/edit?id=${encodeURIComponent(entry.id)}`,
+    editHref: entryHref(t.collectionHref, entry.id, t.submission === true),
   };
 }
 
@@ -162,7 +165,7 @@ export async function getDashboardData(
       total,
       published,
       drafts: Math.max(0, total - published),
-      canCreate: viewer ? viewer.canCreate(type.collectionHref) : true,
+      canCreate: !type.submission && (viewer ? viewer.canCreate(type.collectionHref) : true),
     };
   });
   const recent = snapshot.recent
@@ -194,6 +197,9 @@ export async function getDashboardData(
     now: Date.now(),
     collectionHrefs: Object.fromEntries(
       allTypes.map((type) => [type.typeKey, type.collectionHref]),
+    ),
+    submissionTypes: new Set(
+      allTypes.filter((type) => type.submission).map((type) => type.typeKey),
     ),
   };
 }

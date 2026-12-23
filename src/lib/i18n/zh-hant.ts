@@ -127,6 +127,8 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "contentType.ofAllContent": "佔全部內容",
   "contentType.allPublished": "全部已發布",
   "contentType.awaitingReview": "待處理",
+  "contentType.received": "已收到",
+  "contentType.none": "還沒有內容",
 
   // RecentEntries
   "recent.title": "近期活動",
@@ -392,6 +394,16 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "mediaLibrary.someDeletesFailed": "{total} 個檔案中有 {failed} 個刪除失敗。",
   "mediaLibrary.loading": "載入中…",
   "mediaLibrary.loadMore": "載入更多",
+  "mediaAlt.label": "替代文字",
+  "mediaAlt.placeholder": "描述這張圖片",
+  "mediaAlt.saving": "儲存中…",
+  "mediaAlt.save": "儲存替代文字",
+  "mediaAlt.cancel": "取消",
+  "mediaAlt.failed": "替代文字沒有存成功",
+  "mediaAlt.current": "替代文字：{alt}",
+  "mediaAlt.add": "加上替代文字",
+  "ui.close": "關閉",
+  "ui.toggleSidebar": "展開或收合側邊欄",
 
   // settings
   "settings.title": "設定",
@@ -428,8 +440,6 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "settingsWorkspace.savedNote": "新設定已經生效了。",
   "settingsWorkspace.readyToSave": "待儲存",
   "settingsWorkspace.readyNote": "按儲存會一次套用這頁所有改動。",
-  "settingsWorkspace.declarative": "宣告式",
-  "settingsWorkspace.declarativeDesc": "預留給擴充功能資訊清單所宣告的設定工具。目前宣告式擴充功能仍透過擴充功能標籤顯示其一般設定；此標籤則供未來更具體的設定模組發展之用。",
   "settingsWorkspace.invalidKey": "無效的設定鍵。",
   "settingsWorkspace.invalidValues": "一或多個設定值無效。",
   "settingsWorkspace.fixFields": "請先修正這幾項：{fields}",
@@ -441,6 +451,7 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "settingsWorkspace.fieldTooLong": "字數太多",
   "settingsWorkspace.fieldNotPlainText": "只能是一行純文字，不能有 HTML",
   "settingsWorkspace.fieldInvalidLink": "請填站內頁面（例如 /products），或 https:// 開頭的網址",
+  "settingsWorkspace.fieldInvalidOrigin": "請填完整網址，例如 https://example.com，後面不要接頁面路徑",
   "settingsWorkspace.fieldInvalidDate": "請選一個日期",
   // 有單位的數字設定(SettingField.unit):欄位旁的換算,例如 1440 分鐘。
   "settingsWorkspace.unitEquals": "= {value}",
@@ -1026,6 +1037,7 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "extForm.admin.save": "儲存",
   "extForm.admin.discard": "捨棄",
   "extForm.admin.discardConfirm": "要捨棄尚未儲存的變更嗎？",
+  "extForm.admin.notSaved": "還沒儲存",
   "extForm.admin.readyToSave": "可以儲存了",
   "extForm.admin.readyToSchedule": "可以排程了",
   "extForm.admin.upToDate": "已是最新",
@@ -1042,6 +1054,7 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "blogEditor.authorPlaceholder": "王小明",
   "blogEditor.publishDate": "發布日期",
   "blogEditor.slug": "網址代稱",
+  "blogEditor.fieldError": "{field}：{message}",
   "blogEditor.excerpt": "摘要",
   "blogEditor.excerptPlaceholder": "文章列表上顯示的一兩句話",
   "blogEditor.body": "內文",

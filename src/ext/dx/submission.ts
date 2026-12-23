@@ -95,6 +95,15 @@ export function submissionTypeNames(
   return names;
 }
 
+/**
+ * 後台打開一筆的網址:一般內容是列表頁底下的編輯頁;收件匣型別沒有編輯頁(訊息是外面寄來的),
+ * 連到收件匣並打開那一封。搜尋、儀表板的連結都從這裡來。
+ */
+export function entryHref(pageHref: string, id: string, submission: boolean): string {
+  const value = encodeURIComponent(id);
+  return submission ? `${pageHref}?open=${value}` : `${pageHref}/edit?id=${value}`;
+}
+
 /** 以 local type name 判定(Content API 路徑用:它只有 typeName 字串在手)。 */
 export function isSubmissionTypeName(
   manifest: SubmissionManifestShape,

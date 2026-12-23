@@ -132,6 +132,8 @@ export const en = {
   "contentType.ofAllContent": "of all content",
   "contentType.allPublished": "all published",
   "contentType.awaitingReview": "awaiting review",
+  "contentType.received": "received",
+  "contentType.none": "Nothing here yet",
 
   // RecentEntries
   "recent.title": "Recent activity",
@@ -403,6 +405,16 @@ export const en = {
   "mediaLibrary.someDeletesFailed": "{failed} of {total} deletes failed.",
   "mediaLibrary.loading": "Loading…",
   "mediaLibrary.loadMore": "Load more",
+  "mediaAlt.label": "Alt text",
+  "mediaAlt.placeholder": "Describe this image",
+  "mediaAlt.saving": "Saving…",
+  "mediaAlt.save": "Save alt text",
+  "mediaAlt.cancel": "Cancel",
+  "mediaAlt.failed": "Could not save alt text",
+  "mediaAlt.current": "Alt text: {alt}",
+  "mediaAlt.add": "Add alt text",
+  "ui.close": "Close",
+  "ui.toggleSidebar": "Toggle sidebar",
 
   // settings (page.tsx)
   "settings.title": "Settings",
@@ -440,8 +452,6 @@ export const en = {
   "settingsWorkspace.savedNote": "Your changes are live.",
   "settingsWorkspace.readyToSave": "Ready to save",
   "settingsWorkspace.readyNote": "Saving applies every change on this page at once.",
-  "settingsWorkspace.declarative": "Declarative",
-  "settingsWorkspace.declarativeDesc": "Reserved for manifest-declared settings tooling. Today, declarative extensions still expose their ordinary settings through the Extensions tab; this tab is where manifest-described capabilities can grow into richer configuration modules later.",
   "settingsWorkspace.invalidKey": "Invalid settings key.",
   "settingsWorkspace.invalidValues": "One or more setting values are invalid.",
   "settingsWorkspace.fixFields": "Fix these first: {fields}",
@@ -453,6 +463,7 @@ export const en = {
   "settingsWorkspace.fieldTooLong": "Too long",
   "settingsWorkspace.fieldNotPlainText": "Plain text on one line, without HTML",
   "settingsWorkspace.fieldInvalidLink": "Use a page on this site like /products, or an address starting with https://",
+  "settingsWorkspace.fieldInvalidOrigin": "Enter the full address, like https://example.com, with nothing after it",
   "settingsWorkspace.fieldInvalidDate": "Pick a date",
   // Number settings with a unit (SettingField.unit): the equivalent next to the field, e.g. 1440 minutes.
   "settingsWorkspace.unitEquals": "= {value}",
@@ -1057,6 +1068,7 @@ export const en = {
   "extForm.admin.save": "Save",
   "extForm.admin.discard": "Discard",
   "extForm.admin.discardConfirm": "Discard unsaved changes?",
+  "extForm.admin.notSaved": "Not saved yet",
   "extForm.admin.readyToSave": "Ready to save",
   "extForm.admin.readyToSchedule": "Ready to schedule",
   "extForm.admin.upToDate": "Up to date",
@@ -1074,6 +1086,7 @@ export const en = {
   "blogEditor.authorPlaceholder": "Jane Doe",
   "blogEditor.publishDate": "Publish date",
   "blogEditor.slug": "Slug",
+  "blogEditor.fieldError": "{field}: {message}",
   "blogEditor.excerpt": "Excerpt",
   "blogEditor.excerptPlaceholder": "One or two lines shown in the post list",
   "blogEditor.body": "Body",

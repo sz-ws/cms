@@ -8,6 +8,7 @@ import {
   MIN_QUERY_LENGTH,
 } from "@/lib/search";
 import { listDeclarativeTypes } from "@/ext/dx/type-directory";
+import { entryHref } from "@/ext/dx/submission";
 import { getLocale } from "@/lib/i18n/server";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
 import { getDB } from "@/lib/cf";
@@ -80,7 +81,7 @@ export async function GET(req: Request): Promise<Response> {
       ...r,
       typeLabel: t?.typeLabel ?? r.typeKey,
       editHref: t
-        ? `${t.collectionHref}/edit?id=${encodeURIComponent(r.id)}`
+        ? entryHref(t.collectionHref, r.id, t.submission === true)
         : null,
     };
   });
