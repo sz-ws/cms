@@ -329,6 +329,8 @@ function buildPublicRoutes(
         surfaceIds.publicDetail(contentType),
         DetailView,
       );
+      // 舊網址轉址用:這一條路由自己的前綴。`:slug` 不在最後一段的 pattern 組不出網址,就不轉。
+      const detailBase = /^(.*)\/:slug$/.exec(pr.pattern)?.[1];
       routes.push({
         match: (segments) => matchSegments(template, segments),
         component: ({ params }) => (
@@ -337,6 +339,7 @@ function buildPublicRoutes(
               extId={extId}
               contentType={ct}
               slug={params.slug ?? ""}
+              detailBase={detailBase !== undefined && !detailBase.includes(":") ? detailBase : undefined}
             />
           </ExtThemeScope>
         ),

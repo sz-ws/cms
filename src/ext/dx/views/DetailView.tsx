@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { draftMode } from "next/headers";
 import Link from "next/link";
 import { eq } from "drizzle-orm";
@@ -13,6 +13,8 @@ import { resolveRelations, type ResolvedRelation } from "../relation-resolve";
 import { isMediaKey } from "../media-key";
 import { collectMediaKeys, loadMediaDims } from "./media-dims";
 import { MediaImage } from "@/components/ui/media-image";
+import { currentAddress } from "@/lib/forwarding-address";
+import { detailPath } from "../route-matcher";
 import { db } from "@/lib/db";
 import { users } from "@/lib/schema";
 
@@ -29,6 +31,28 @@ export interface DetailViewProps {
   extId: string;
   contentType: DeclarativeContentType;
   slug: string;
+  /** 這個 detail 路由去掉 :slug 段的前綴(例 "/gallery"),舊網址轉去現在的網址用。 */
+  detailBase?: string;
+}
+
+/**
+ * 這個 slug 沒有已發佈的項目時呼叫,一定會中斷渲染:以前發佈在這個 slug、現在還發佈著的項目
+ * → 轉到它現在的網址;沒有就是 404。自訂的 detail 元件(surface override)同樣拿這支代替
+ * notFound()。
+ *
+ * 307(redirect 的預設)而不是永久轉址:瀏覽器會記住永久轉址,那個 slug 之後給別的項目用時,
+ * 有些人就再也到不了新的那一頁。轉址跟頁面一樣被存起來(Next 把狀態碼與 Location 存成這一頁的
+ * 結果,redirect() 不讀請求,dynamic = "error" 不受影響),也跟頁面一樣在 publicContentChanged()
+ * 時失效 —— 項目又改名、下架、刪除,或有人發佈了用這個 slug 的新項目,都會重算。
+ */
+export async function forwardOrNotFound(
+  type: string,
+  slug: string,
+  detailBase: string | undefined,
+): Promise<never> {
+  const current = detailBase === undefined ? null : await currentAddress(type, slug);
+  if (current !== null && detailBase !== undefined) redirect(detailPath(detailBase, current));
+  notFound();
 }
 
 /** 從 data 值取出 relation/relations 的 id 陣列(單一 → [id],多 → ids)。 */
@@ -46,6 +70,7 @@ export async function DetailView({
   extId,
   contentType,
   slug,
+  detailBase,
 }: DetailViewProps) {
   const [locale, timeZone] = await Promise.all([getLocale(), getSiteTimeZone()]);
   const def = toTypeDef(extId, contentType);
@@ -58,7 +83,9 @@ export async function DetailView({
   // draft mode,不算讀請求),所以不會把草稿存給訪客。
   const preview = (await draftMode()).isEnabled;
   const entry = await (await getContentProvider()).getBySlug(def.type, slug);
-  if (!entry || (!preview && entry.status !== "published")) notFound();
+  if (!entry || (!preview && entry.status !== "published")) {
+    return forwardOrNotFound(def.type, slug, detailBase);
+  }
 
   const titleField =
     contentType.fields.find((f) => f.key === contentType.slugField) ??
