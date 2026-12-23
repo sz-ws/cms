@@ -560,6 +560,10 @@ export const en = {
     "This code extension does not declare a core API contract.",
   "extensions.unavailable.migration":
     "A required database migration failed. It will retry on the next request.",
+  "extensions.unavailable.manifest":
+    "The definition stored for this extension can't be read, so nothing it provides is running. Its content is still there. To fix it, uninstall it without deleting its content, install it again, and fill in its settings again.",
+  "extensions.unavailable.manifestRollback":
+    "The definition stored for this extension can't be read, so nothing it provides is running. Its content is still there. You can switch back to the previous version below.",
   "extensions.unavailable.load":
     "This extension could not be prepared for runtime.",
   "extensions.disable": "Disable",

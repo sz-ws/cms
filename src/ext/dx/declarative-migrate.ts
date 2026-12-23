@@ -89,6 +89,15 @@ export async function runDeclarativeMigrations(
   }
 }
 
+/** 已套用幾條 manifest migration(不含安裝的 revision claim)。 */
+export async function appliedMigrationCount(extId: string): Promise<number> {
+  const rows = await db()
+    .select({ id: extMigrations.id })
+    .from(extMigrations)
+    .where(eq(extMigrations.extId, extId));
+  return rows.filter((row) => /^\d+$/.test(row.id.slice(extId.length + 1))).length;
+}
+
 /** Build unapplied migration statements + markers for a caller-owned batch. */
 export async function buildDeclarativeMigrationBatch(
   extId: string,

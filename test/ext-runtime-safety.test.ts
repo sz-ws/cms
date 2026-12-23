@@ -39,7 +39,7 @@ vi.mock("@/ext/dx/interpret", async () => {
     const m = JSON.parse(row.manifest) as { coreApi?: string };
     const coreApi = typeof m.coreApi === "string" ? m.coreApi : "";
     // 與真實 interpret 同樣的把關順序:不相容在建立任何 runtime surface 之前擋下。
-    if (!coreApi) return { status: "invalid" as const };
+    if (!coreApi) return { status: "invalid" as const, error: "coreApi: Required" };
     if (!satisfies(CORE_API_VERSION, coreApi)) {
       return { status: "incompatible" as const, coreApi };
     }
@@ -155,6 +155,19 @@ describe("extension runtime CORE_API boundary", () => {
     expect(rt.unavailableById.get("old-dx")).toMatchObject({
       kind: "core-api-incompatible",
       coreApi: "^3.0.0",
+    });
+  });
+
+  it("reports an enabled extension whose stored manifest is invalid, with the reason", async () => {
+    await enableDeclarative("broken-dx", JSON.stringify({ kind: "declarative", id: "broken-dx" }));
+    await enableDeclarative("healthy-dx", manifest("healthy-dx", ">=1.0.0"));
+
+    const rt = await (await getLoader()).getExtRuntime();
+
+    expect(rt.enabled.map((ext) => ext.id)).toEqual(["healthy-dx"]);
+    expect(rt.unavailableById.get("broken-dx")).toEqual({
+      kind: "manifest-invalid",
+      error: "coreApi: Required",
     });
   });
 

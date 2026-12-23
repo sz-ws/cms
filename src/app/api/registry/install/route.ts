@@ -30,6 +30,7 @@ import {
 } from "@/ext/service-requirements";
 import { validatePromptValues } from "@/ext/dx/install-prompts";
 import {
+  appliedMigrationCount,
   buildDeclarativeMigrationBatch,
   buildInstallRevisionClaim,
 } from "@/ext/dx/declarative-migrate";
@@ -262,24 +263,37 @@ export async function POST(req: Request): Promise<Response> {
     .where(eq(dxTable.id, id))
     .limit(1);
   let previousManifest: typeof manifest | undefined;
+  // 裝著的那一份讀不懂(JSON 壞了,或核心升級後通不過驗證)。確認不了它是不是同一個插件,
+  // 所以一般更新照舊擋下;回到上一版例外 —— 那一份正是被它換掉的,而插件已經不能執行。
+  let installedBroken = false;
   if (existingRows[0]) {
-    let previousJson: unknown;
-    try {
-      previousJson = JSON.parse(existingRows[0].manifest);
-    } catch {
-      return Response.json(
-        { error: "installed_manifest_invalid" },
-        { status: 409 },
-      );
+    const previousJson = parseJson(existingRows[0].manifest);
+    previousManifest = parseManifest(previousJson).manifest;
+    if (!previousManifest) {
+      if (!rollbackRow) {
+        return Response.json(
+          { error: "installed_manifest_invalid" },
+          { status: 409 },
+        );
+      }
+      installedBroken = true;
+      const migrations = (previousJson as { migrations?: unknown } | null)?.migrations;
+      const historyChanged = Array.isArray(migrations)
+        ? migrationHistoryChanged(migrations.map(String), manifest.migrations ?? [])
+        : (await appliedMigrationCount(id)) > (manifest.migrations ?? []).length;
+      if (historyChanged) {
+        return Response.json(
+          {
+            error: "migration_history_changed",
+            fromVersion: existingRows[0].version,
+            toVersion: manifest.version,
+          },
+          { status: 409 },
+        );
+      }
     }
-    const previousResult = parseManifest(previousJson);
-    if (!previousResult.ok || !previousResult.manifest) {
-      return Response.json(
-        { error: "installed_manifest_invalid" },
-        { status: 409 },
-      );
-    }
-    previousManifest = previousResult.manifest;
+  }
+  if (existingRows[0] && previousManifest) {
     // 回到上一版是管理員明確的動作:上一版若來自別的來源,當作已確認。
     if (rollbackRow) confirmSource = existingRows[0].source ?? undefined;
     // 1.50.0:同 id 已經裝了東西 —— 先確定是同一個插件,再談版本相容。identity 一旦
@@ -604,7 +618,10 @@ export async function POST(req: Request): Promise<Response> {
   // 內容真的換了:把被換掉的那一份存起來,給「回到上一版」(migrations/0027)。退回時也一樣,
   // 所以可以再前進回去。
   const replaced = existingRows[0];
-  if (replaced && replaced.manifest !== JSON.stringify(manifest)) {
+  if (installedBroken) {
+    // 壞掉的那一份換不回去,不留成「上一版」。
+    batch.push(db().delete(declarativePrevious).where(eq(declarativePrevious.id, id)));
+  } else if (replaced && replaced.manifest !== JSON.stringify(manifest)) {
     const previous = {
       manifest: replaced.manifest,
       version: replaced.version,
@@ -674,4 +691,12 @@ export async function POST(req: Request): Promise<Response> {
   wrote("extension", id);
 
   return Response.json({ ok: true, id, version: manifest.version });
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }

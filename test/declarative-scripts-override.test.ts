@@ -277,6 +277,17 @@ describe("publicScriptsWidget", () => {
   });
 });
 
+describe("interpretManifest: a stored manifest that cannot be used", () => {
+  const stored = (manifest: string) =>
+    interpretManifest({ id: PLAIN, manifest, version: "1.0.0", enabled: 1, scriptsApproval: null });
+
+  it("says why, for the admin's extensions page", () => {
+    expect(stored("{ not json")).toEqual({ status: "invalid", error: "manifest is not valid JSON" });
+    const wrong = stored(JSON.stringify({ ...manifestFor(PLAIN), contentTypes: [{ name: "item", fields: [] }] }));
+    expect(wrong).toMatchObject({ status: "invalid", error: expect.stringContaining("contentTypes.0.fields") });
+  });
+});
+
 describe("interpretManifest: the public widget slot", () => {
   async function slot(id: string, approval: string | null) {
     const result = interpretManifest({

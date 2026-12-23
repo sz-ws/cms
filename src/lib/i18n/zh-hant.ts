@@ -547,6 +547,10 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
     "此程式碼擴充功能沒有宣告 Core API 契約。",
   "extensions.unavailable.migration":
     "必要的資料庫 migration 失敗，會在下一個請求重新嘗試。",
+  "extensions.unavailable.manifest":
+    "這個擴充功能存下來的定義讀不出來，所以它提供的東西都沒有在執行。內容都還在。要修好它，請解除安裝（不要勾選刪除內容）、重新安裝，再把設定填一次。",
+  "extensions.unavailable.manifestRollback":
+    "這個擴充功能存下來的定義讀不出來，所以它提供的東西都沒有在執行。內容都還在。可以在下面換回上一版。",
   "extensions.unavailable.load": "此擴充功能無法準備為 runtime。",
   "extensions.disable": "停用",
   "extensions.enable": "啟用",
