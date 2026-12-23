@@ -254,6 +254,57 @@ export const contentRevisions = sqliteTable(
   ],
 );
 
+// 垃圾桶(migrations/0031):刪除的內容整列搬到這裡,不留在 contents。讀 contents 的地方因此不必
+// 知道有垃圾桶這件事,也就漏不出去。除了 src/lib/content-trash.ts,任何地方都不該讀這兩張表。
+// 欄位與 contents / content_revisions 同名(搬的時候照名字對);那兩張加欄位時這裡也要加。
+export const contentTrash = sqliteTable(
+  "content_trash",
+  {
+    id: text("id").primaryKey(),
+    type: text("type").notNull(),
+    locale: text("locale").notNull(),
+    translationGroup: text("translation_group").notNull(),
+    slug: text("slug"),
+    /** 刪除前的狀態,只拿來顯示;還原一律是草稿。 */
+    status: text("status").notNull(),
+    data: text("data").notNull(), // JSON
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    // 原本掛在這一筆上的 content_translations / content_submissions 那一列(JSON)。
+    translation: text("translation"),
+    submission: text("submission"),
+    deletedAt: integer("deleted_at").notNull(),
+    deletedBy: text("deleted_by").references(() => users.id, { onDelete: "set null" }),
+    deletedOrigin: text("deleted_origin", { enum: ["person", "assistant", "mcp"] }),
+  },
+  (t) => [
+    index("content_trash_type_deleted").on(t.type, t.deletedAt),
+    index("content_trash_deleted").on(t.deletedAt),
+  ],
+);
+
+export const contentTrashRevisions = sqliteTable(
+  "content_trash_revisions",
+  {
+    id: text("id").primaryKey(),
+    contentId: text("content_id")
+      .notNull()
+      .references(() => contentTrash.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    slug: text("slug"),
+    status: text("status").notNull(),
+    publishAt: integer("publish_at"),
+    data: text("data").notNull(),
+    actorId: text("actor_id").references(() => users.id, { onDelete: "set null" }),
+    reason: text("reason", { enum: ["create", "update", "restore"] }).notNull(),
+    createdAt: integer("created_at").notNull(),
+    origin: text("origin", { enum: ["person", "assistant", "mcp"] }),
+    originId: text("origin_id"),
+    originApp: text("origin_app"),
+  },
+  (t) => [index("content_trash_revisions_content").on(t.contentId)],
+);
+
 // core-v2 §3.2:declarative extension —— 儲存於 D1 的驗證後 manifest,request 時由 core 解讀。
 export const declarativeExtensions = sqliteTable("declarative_extensions", {
   id: text("id").primaryKey(), // 與 code extension 相同 id 規則

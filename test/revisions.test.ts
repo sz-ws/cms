@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { createDeleteTables } from "./content-tables";
 
 // 內容版本歷史(migrations/0010_content_revisions.sql + src/lib/revisions.ts)的
 // binding-backed 整合測試(miniflare D1)。同既有測試:mock @/lib/cf 讓 db()/getDB()
@@ -149,6 +150,7 @@ beforeAll(async () => {
     "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);",
   );
 });
+beforeAll(createDeleteTables);
 
 beforeEach(async () => {
   await d1().exec("DELETE FROM content_revisions;");

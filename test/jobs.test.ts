@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { createDeleteTables } from "./content-tables";
 
 // core jobs surface + scheduled publishing 的 binding-backed 整合測試(miniflare D1)。
 // 同既有測試:mock @/lib/cf 讓 db()/getDB() 直接打到 cloudflare:test 的 env.DB。
@@ -137,6 +138,9 @@ const STORAGE_PROBE_EMPTY = expect.objectContaining({
   ok: true,
 });
 
+/** trash-purge(migrations/0031):垃圾桶是空的,每次都清 0 筆。行為在 test/content-trash.test.ts。 */
+const TRASH_PURGE_NOOP = { id: "trash-purge", ok: true, processed: 0 };
+
 beforeAll(async () => {
   await d1().exec(CONTENTS_DDL);
   await d1().exec(
@@ -150,6 +154,7 @@ beforeAll(async () => {
   await d1().exec(STORAGE_HISTORY_DDL);
   await d1().exec(HEARTBEATS_DDL);
 });
+beforeAll(createDeleteTables);
 
 beforeEach(async () => {
   await d1().exec("DELETE FROM contents;");
@@ -230,6 +235,7 @@ describe("runDueJobs — publish-due", () => {
       EXT_JOBS_NOOP,
       LICENSE_CHECKIN_NOOP,
       STORAGE_PROBE_EMPTY,
+      TRASH_PURGE_NOOP,
     ]);
 
     const row = await readRow("due1");
@@ -305,6 +311,7 @@ describe("runDueJobs — publish-due", () => {
       EXT_JOBS_NOOP,
       LICENSE_CHECKIN_NOOP,
       STORAGE_PROBE_EMPTY,
+      TRASH_PURGE_NOOP,
     ]);
     expect(hookState.calls).toHaveLength(0);
 
@@ -345,11 +352,11 @@ describe("runDueJobs — publish-due", () => {
     const now = 8_888_000;
 
     const reports = await runDueJobs(now);
-    expect(reports).toHaveLength(4);
+    expect(reports).toHaveLength(5);
     const publishDue = reports.find((r) => r.id === "publish-due")!;
     expect(publishDue.ok).toBe(false);
     expect(typeof publishDue.detail).toBe("string");
-    // ext-jobs / license-checkin / storage-probe 不依賴 contents 表,失敗隔離下
+    // ext-jobs / license-checkin / storage-probe / trash-purge 不依賴 contents 表,失敗隔離下
     // 照常 no-op 成功。
     expect(reports.find((r) => r.id === "ext-jobs")).toEqual(EXT_JOBS_NOOP);
     expect(reports.find((r) => r.id === "license-checkin")).toEqual(
@@ -574,6 +581,7 @@ describe("POST /api/jobs/run", () => {
       EXT_JOBS_NOOP,
       LICENSE_CHECKIN_NOOP,
       STORAGE_PROBE_EMPTY,
+      TRASH_PURGE_NOOP,
     ]);
     expect((await readRow("apidue"))?.status).toBe("published");
   });

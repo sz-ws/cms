@@ -6,6 +6,7 @@ import NumberFlow from "@number-flow/react";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n/I18nProvider";
 import type { MessageKey } from "@/lib/i18n";
+import { TRASH_KEEP_DAYS } from "@/lib/trash-window";
 import type { BulkAction } from "./optimistic";
 
 // 選取 ≥1 列時浮現的動作列:Publish / Unpublish / Delete(二段確認)。
@@ -134,7 +135,7 @@ export function BulkActionBar({
       {confirmingDelete ? (
         <>
           <span className="text-[13px] text-black/55 admin:text-ink/55">
-            {t("collection.bulk.deleteCount", { count })}
+            {t("collection.bulk.trashCount", { count, days: TRASH_KEEP_DAYS })}
           </span>
           <button
             type="button"
@@ -144,7 +145,7 @@ export function BulkActionBar({
               "bg-red-50 text-red-700 shadow-[0_0_0_1px_rgba(220,38,38,0.15)] hover:bg-red-100",
             )}
           >
-            {t("collection.bulk.confirmDelete")}
+            {t("collection.bulk.trash")}
           </button>
           <button
             type="button"

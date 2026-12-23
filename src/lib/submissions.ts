@@ -255,7 +255,7 @@ export async function setSubmissionReplied(
 
 /**
  * 刪除某列的收件紀錄。migration 已宣告 ON DELETE CASCADE,但 **D1 是否開啟 FK
- * enforcement 不在本層的掌控內**(src/lib/revisions.ts 的 deleteRevisionsFor 為了
+ * enforcement 不在本層的掌控內**(src/lib/content-trash.ts 的 REMOVE_ENTRY 為了
  * 同一個理由也明確再刪一次),故內容刪除路徑會再明確刪一次。best-effort:失敗只記錄
  * —— 殘留的孤兒列讀不到也不會外洩(所有讀取都從 contents LEFT JOIN 過來),
  * 只是佔一點空間,絕不值得讓刪除本身失敗。

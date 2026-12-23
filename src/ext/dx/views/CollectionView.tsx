@@ -26,6 +26,8 @@ import { CollectionToolbar } from "./collection/CollectionToolbar";
 import { CollectionPagination } from "./collection/CollectionPagination";
 import { CollectionHeader } from "./collection/CollectionHeader";
 import { EmptyState } from "./collection/EmptyState";
+import { countTrash } from "@/lib/content-trash";
+import { TrashLink } from "./TrashTable";
 import { canEditCurrentPage } from "@/lib/access-guards";
 
 // core-v2 §3.3:generic admin collection view。分頁·排序·filter 全部住在 URL
@@ -92,12 +94,15 @@ export async function CollectionView({
   });
   const filter = toFilter(state);
   const provider = await getContentProvider();
-  const { items, total } = await provider.query(def.type, {
-    filter,
-    sort: state.sort ?? { field: "updatedAt", dir: "desc" },
-    page: state.page,
-    perPage: state.perPage,
-  });
+  const [{ items, total }, trashed] = await Promise.all([
+    provider.query(def.type, {
+      filter,
+      sort: state.sort ?? { field: "updatedAt", dir: "desc" },
+      page: state.page,
+      perPage: state.perPage,
+    }),
+    countTrash(def.type),
+  ]);
 
   const base = `/admin/ext/${extId}${adminSlug ? `/${adminSlug}` : ""}`;
   const editHref = (id?: string) =>
@@ -149,6 +154,7 @@ export async function CollectionView({
         typeLabel={typeLabel}
         total={total}
         createHref={canEdit ? editHref() : undefined}
+        aside={<TrashLink base={base} count={trashed} />}
       />
 
       <CollectionToolbar

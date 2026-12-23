@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { createDeleteTables } from "./content-tables";
 
 // docs/spec-admin-agent.md Phase A:declarative contentTypes → agent tools 的自動生成。
 // 三件事要守住:(1) 生出來的 tool 名字/kind 正確,(2) 收件匣型別不長出 create/update,
@@ -64,6 +65,11 @@ beforeAll(async () => {
   await d1().exec(
     "CREATE TABLE IF NOT EXISTS content_revisions (id TEXT PRIMARY KEY, content_id TEXT NOT NULL, type TEXT NOT NULL, slug TEXT, status TEXT NOT NULL, publish_at INTEGER, data TEXT NOT NULL, actor_id TEXT, reason TEXT NOT NULL, created_at INTEGER NOT NULL, origin TEXT, origin_id TEXT, origin_app TEXT);",
   );
+});
+beforeAll(createDeleteTables);
+// 版本紀錄記著執行者(u1),搬進垃圾桶時外鍵要對得上。
+beforeAll(async () => {
+  await d1().exec("INSERT OR IGNORE INTO users (id) VALUES ('u1');");
 });
 
 beforeEach(async () => {
@@ -378,7 +384,7 @@ describe("生成的 tools 端到端跑在真的 D1 上", () => {
     });
 
     const removed = await invokeAgentTool(tools.get("content.blog_post.delete")!, ctx, { id });
-    expect(removed).toEqual({ ok: true, result: { deleted: id } });
+    expect(removed).toEqual({ ok: true, result: { deleted: id, inTrashForDays: 30 } });
 
     const after = await invokeAgentTool(tools.get("content.blog_post.get")!, ctx, { id });
     expect(after).toEqual({ ok: true, result: null });
@@ -681,15 +687,15 @@ describe("summarize:自動生成的 write 動詞(1.31.0)", () => {
     }
   });
 
-  it("delete:不可復原那句留在句尾;缺 id 時仍是一句完整的話", () => {
+  it("delete:還原期限那句留在句尾;缺 id 時仍是一句完整的話", () => {
     expect(say("content.gallery_item.delete", { id: "abc" }, "zh-Hant")).toBe(
-      "永久刪除一筆「作品」(id: abc)—— 無法復原",
+      "把一筆「作品」移到垃圾桶(id: abc)—— 30 天內可以還原",
     );
     expect(say("content.gallery_item.delete", { id: "abc" }, "en")).toBe(
-      'Permanently delete one "Gallery item" entry (id: abc) — cannot be undone',
+      'Move one "Gallery item" entry (id: abc) to the trash — can be restored for 30 days',
     );
     expect(say("content.gallery_item.delete", {}, "zh-Hant")).toBe(
-      "永久刪除一筆「作品」—— 無法復原",
+      "把一筆「作品」移到垃圾桶 —— 30 天內可以還原",
     );
   });
 

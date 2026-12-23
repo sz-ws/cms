@@ -4,10 +4,12 @@ import type { SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { contents } from "@/lib/schema";
 import type {
+  ContentDeleteOptions,
   ContentEntry,
   ContentFieldDef,
   ContentProvider,
   ContentQuery,
+  ContentRestoreResult,
   ContentTypeDef,
   ContentUpdateOptions,
 } from "../capabilities";
@@ -21,11 +23,8 @@ import {
   DEFAULT_CONTENT_LOCALE,
   getDefaultContentLocale,
 } from "@/lib/settings";
-import {
-  captureRevision,
-  deleteRevisionsFor,
-  revisionKeep,
-} from "@/lib/revisions";
+import { captureRevision, revisionKeep } from "@/lib/revisions";
+import { deleteForGood, getTrashed, moveOutOfTrash, moveToTrash } from "@/lib/content-trash";
 
 // core-v2 §2.4:default ContentProvider("core")over the `contents` table。
 //
@@ -870,18 +869,16 @@ export class CoreContentProvider implements ContentProvider {
     return entry;
   }
 
-  async delete(type: string, id: string): Promise<void> {
+  /**
+   * 刪除:整列連同版本紀錄搬到垃圾桶(src/lib/content-trash.ts),不留在 contents,所以每一條讀取
+   * 路徑都不必知道有垃圾桶。`permanent` 直接刪。搬不成就丟錯、什麼都不動。
+   */
+  async delete(type: string, id: string, options: ContentDeleteOptions = {}): Promise<void> {
     const existing = await this.get(type, id);
-    await this.conn()
-      .delete(contents)
-      .where(and(eq(contents.type, type), eq(contents.id, id)));
-    // FTS 全文索引移除(best-effort,見 unindex())。
+    if (options.permanent) await deleteForGood(type, id);
+    else await moveToTrash(type, id);
+    // FTS 全文索引移除(best-effort,見 unindex();搜尋本來就 JOIN contents,漏刪也查不出來)。
     await this.unindex(id);
-    // 版本歷史一併清除。migration 已宣告 ON DELETE CASCADE,但 D1 是否開啟 FK
-    // enforcement 不在本層的掌控內,故明確再刪一次(best-effort,內部吞例外)。
-    // 註:因此「還原已刪除的整筆內容」不在此功能範圍內 —— 那要另外處理 id/slug
-    // 與現存列的衝突,屬於獨立的一件事。
-    await deleteRevisionsFor(id);
     await this.hooks.doAction("content:deleted", {
       type,
       id,
@@ -889,6 +886,37 @@ export class CoreContentProvider implements ContentProvider {
     });
     // 2.0:刪的是已發佈的內容才讓存起來的公開頁重算(見 contentWritten)。
     contentWritten(type, existing?.status, null);
+  }
+
+  /**
+   * 從垃圾桶還原:內容、版本紀錄、slug 都回來,一律是沒有排程的草稿。刪除之後別人用了同一個
+   * slug → 換一個;同一組翻譯裡這個語言已經有新的一筆 → 自己成為一組。不需要 ensureType:內容在
+   * 寫入時驗過,欄位定義後來變嚴也不該擋住還原(同 revision-restore)。
+   */
+  async restore(type: string, id: string): Promise<ContentRestoreResult | null> {
+    const trashed = await getTrashed(type, id);
+    if (!trashed) return null;
+    const { locale, data } = trashed;
+    const slug = trashed.slug ? await this.uniqueSlug(type, locale, trashed.slug, id) : trashed.slug;
+    const now = Date.now();
+    const place = { slug, translationGroup: await this.freeGroup(trashed.translationGroup, locale, id) };
+    if (!(await moveOutOfTrash(trashed, place, now))) return null;
+
+    const entry = await this.get(type, id);
+    if (!entry) return null;
+    await this.index(entry);
+    await captureRevision({ contentId: id, type, slug, status: "draft", publishAt: null, data, reason: "restore" });
+    await this.hooks.doAction("content:created", { type, id, data });
+    contentWritten(type, null, "draft");
+    return { entry, slugChanged: slug !== trashed.slug };
+  }
+
+  /** 這個翻譯群組的這個語言還空著就用它;不然自己一組(自己的 id 也可能正是那一組)。 */
+  private async freeGroup(group: string, locale: string, id: string): Promise<string> {
+    const taken = async (candidate: string) =>
+      (await this.conn().$count(contents, and(eq(contents.translationGroup, candidate), eq(contents.locale, locale)))) > 0;
+    if (!(await taken(group))) return group;
+    return (await taken(id)) ? nanoid() : id;
   }
 
   async query(

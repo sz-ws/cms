@@ -18,6 +18,8 @@
     save and on sign-out), and leaving with unsaved changes asks first (`leave-guard.ts`).
     `enter-submit.ts`: Enter in an input does not save. `AdminFormSurface` re-mounts the form
     when the page brings a newer entry and nothing is unsaved.
+  - `TrashView` + `TrashTable` (`<list>/trash`, entries and inbox alike): restore, or delete for good.
+    `TrashLink` is the way in, on the list and the inbox.
   - `ListView` (public list).
   - `DetailView` (public detail). `forwardOrNotFound()` replaces `notFound()` for a slug with
     no published entry: 307 to the entry's present address, else 404. Overrides use it too.

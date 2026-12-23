@@ -50,9 +50,10 @@ export function buildScheduleJobs(
 
         // 走 provider.delete(而非直接 DELETE FROM):保留 content:deleted hook /
         // FTS 清理 / cache 失效等既有副作用(CoreContentProvider.delete 現況)。
+        // permanent:宣告的保留期限到了就是要真的刪掉,不是再放三十天的垃圾桶。
         const provider = services.providers.get<ContentProvider>("content");
         for (const row of due) {
-          await provider.delete(fullType, row.id);
+          await provider.delete(fullType, row.id, { permanent: true });
           // 收件紀錄一併清掉(這條路徑正是 contact 的 180 天清理所走的)。側表已宣告
           // ON DELETE CASCADE,但 D1 是否開啟 FK enforcement 不在本層掌控內 ——
           // 同 revisions 的既有處理,明確再刪一次。非 submission 的型別沒有側表列,

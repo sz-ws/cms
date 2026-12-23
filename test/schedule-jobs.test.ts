@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { createDeleteTables } from "./content-tables";
 import type { DeclarativeContentType, DeclarativeManifest } from "../src/ext/dx/manifest";
 import type { Extension } from "../src/ext/types";
 
@@ -59,6 +60,7 @@ beforeAll(async () => {
   await d1().exec(SETTINGS_DDL);
   await d1().exec(EXT_JOBS_DDL);
 });
+beforeAll(createDeleteTables);
 
 beforeEach(async () => {
   await d1().exec("DELETE FROM contents;");

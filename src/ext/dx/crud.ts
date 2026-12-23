@@ -13,6 +13,7 @@ import { restoreRevision, RevisionRestoreError } from "@/lib/revision-restore";
 import { readBoundedJsonObject } from "@/lib/body-limit";
 import { withCoercedExtra } from "@/lib/extra-fields";
 import { getExtraFieldDefs } from "@/lib/extra-fields-server";
+import { deleteTrashed } from "@/lib/content-trash";
 import { isSubmissionState } from "./submission";
 import { CONTENT_STATUSES } from "./views/collection/params";
 import { coversAllStatuses, readStatusList } from "@/lib/status-filter";
@@ -54,7 +55,9 @@ async function protectPublicCreate(
 //   GET    /api/ext/<id>/<type>/options  08 §2:relation picker 用的搜尋端點(?q=&limit=)
 //   GET    /api/ext/<id>/<type>/:id      get one
 //   PUT    /api/ext/<id>/<type>/:id      update(帶 x-entry-version 就先比對版本,見 edit-conflict.ts)
-//   DELETE /api/ext/<id>/<type>/:id      delete
+//   DELETE /api/ext/<id>/<type>/:id      移到垃圾桶(30 天內可以還原)
+//   POST   /api/ext/<id>/<type>/trash/:id/restore  從垃圾桶還原成草稿
+//   DELETE /api/ext/<id>/<type>/trash/:id          從垃圾桶永久刪除
 //   GET    /api/ext/<id>/<type>/:id/revisions              版本列表(不含快照本體)
 //   GET    /api/ext/<id>/<type>/:id/revisions/:revId       單筆版本(含 JSON 快照)
 //   POST   /api/ext/<id>/<type>/:id/revisions/:revId/restore  還原該版本
@@ -467,6 +470,35 @@ export function buildCrudRoutes(
           // enforcement 不在本層掌控內(同 revisions 的既有處理),故明確再刪一次。
           if (isSubmission) await deleteSubmissionRecord(params.id);
           return Response.json({ ok: true });
+        } catch (e) {
+          return errResponse(e);
+        }
+      },
+    },
+    {
+      // 垃圾桶的兩個動作(列表是後台頁 views/TrashView.tsx,沒有讀取端點)。還原的結果帶著新的
+      // slug:原本的已經被別的項目用了就會換一個,畫面要講出來。
+      method: "POST",
+      path: `${typeName}/trash/:id/restore`,
+      handler: async (_req, params, ctx) => {
+        try {
+          const p = await provider(ctx, def);
+          const restored = await p.restore?.(def.type, params.id);
+          if (!restored) return Response.json({ error: "not_found" }, { status: 404 });
+          const { id, slug } = restored.entry;
+          return Response.json({ ok: true, id, slug, slugChanged: restored.slugChanged });
+        } catch (e) {
+          return errResponse(e);
+        }
+      },
+    },
+    {
+      method: "DELETE",
+      path: `${typeName}/trash/:id`,
+      handler: async (_req, params) => {
+        try {
+          const gone = await deleteTrashed(def.type, params.id);
+          return gone ? Response.json({ ok: true }) : Response.json({ error: "not_found" }, { status: 404 });
         } catch (e) {
           return errResponse(e);
         }

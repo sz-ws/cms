@@ -248,6 +248,21 @@ export interface ContentUpdateOptions {
   expectedUpdatedAt?: number;
 }
 
+export interface ContentDeleteOptions {
+  /**
+   * true = 直接永久刪除,不經垃圾桶。給有保留期限的資料用(例如訪客寄來的訊息滿 180 天)。
+   * 省略 = 移到垃圾桶,30 天內可以還原。
+   */
+  permanent?: boolean;
+}
+
+export interface ContentRestoreResult {
+  /** 還原後的那一筆:一律是草稿、沒有排程。 */
+  entry: ContentEntry;
+  /** 原本的 slug 已經被別的項目用了,所以換了一個。 */
+  slugChanged: boolean;
+}
+
 export interface ContentProvider {
   ensureType(def: ContentTypeDef): Promise<void>;
   create(type: string, data: Record<string, unknown>): Promise<ContentEntry>;
@@ -268,7 +283,17 @@ export interface ContentProvider {
     /** 選填;不認得它的 provider 照舊直接寫入。 */
     options?: ContentUpdateOptions,
   ): Promise<ContentEntry>;
-  delete(type: string, id: string): Promise<void>;
+  /**
+   * 刪除。對所有讀取來說那一筆立刻不存在(get、getBySlug、query 都找不到),而且觸發
+   * `content:deleted`。內建的 provider 把它放在垃圾桶 30 天(除非 `permanent`);不認得 options 的
+   * provider 照舊直接刪。
+   */
+  delete(type: string, id: string, options?: ContentDeleteOptions): Promise<void>;
+  /**
+   * 從垃圾桶還原,觸發 `content:created`(對外界來說,它又出現了)。不在垃圾桶裡回 null。
+   * 選填:沒有垃圾桶的 provider 不實作。
+   */
+  restore?(type: string, id: string): Promise<ContentRestoreResult | null>;
   query(
     type: string,
     q: ContentQuery,
