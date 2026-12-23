@@ -9,7 +9,6 @@ import {
   imagePasteKey,
   imagePastePlugin,
   type ImagePasteStatus,
-  type PendingImage,
 } from "../src/ext/dx/fields/richtext-image-paste";
 import { dataUrlToFile, readUploadResponse, uploadForm, type ImageSource, type UploadedImage } from "../src/ext/dx/fields/upload-image";
 import { normalizeRichtextImages } from "../src/ext/dx/fields/richtext-schema";

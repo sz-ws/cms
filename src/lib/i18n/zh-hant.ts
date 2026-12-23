@@ -1013,7 +1013,7 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "publishCheck.ok": "檢查過了，沒有缺少的項目。",
   "publishCheck.missingTitle": "「{field}」還沒填。",
   "publishCheck.missingDescription": "「{field}」還沒填。搜尋結果和分享連結會用到它。",
-  "publishCheck.missingAlt": "「{field}」有圖片沒有替代文字：{subject}",
+  "publishCheck.missingAlt": "「{field}」的這張圖片沒有替代文字，可以到媒體庫補上。",
   "publishCheck.brokenLink": "「{field}」有連結連到不存在的頁面：{subject}",
   "publishCheck.unpublishedLink": "「{field}」有連結連到訪客打不開的草稿：{subject}",
   "publishCheck.hiddenLink": "「{field}」有連結會變成純文字，因為它需要完整網址（https://…）：{subject}",

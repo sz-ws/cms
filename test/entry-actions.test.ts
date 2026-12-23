@@ -155,11 +155,11 @@ describe("scheduled is a state of its own", () => {
   it("the badge shows the time in the site's time zone", () => {
     const badge = (publishAt: number | null, status = "draft") =>
       renderToStaticMarkup(
-        createElement(I18nProvider, {
-          locale: "en",
-          messages: getMessages("en"),
-          children: createElement(DateTimeProvider, { timeZone: "Asia/Taipei", children: createElement(StatusBadge, { status, publishAt }) }),
-        } as never),
+        createElement(
+          I18nProvider,
+          { locale: "en", messages: getMessages("en") } as never,
+          createElement(DateTimeProvider, { timeZone: "Asia/Taipei" } as never, createElement(StatusBadge, { status, publishAt })),
+        ),
       ).replace(/<[^>]+>/g, "");
     const at = Date.UTC(2026, 11, 24, 1, 5); // 台北 09:05
     expect(badge(at)).toMatch(/^scheduled · .*0?9:05/);

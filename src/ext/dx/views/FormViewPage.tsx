@@ -135,7 +135,9 @@ export async function FormViewPage({
           )}
         </div>
       )}
+      {/* key:換到另一筆(複製之後開複本)只換 ?id=,不重掛的話表單還留著上一筆的內容。 */}
       <AdminFormSurface
+        key={entryId ?? "new"}
         extId={extId}
         typeName={contentType.name}
         fields={contentType.fields}

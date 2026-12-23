@@ -1044,7 +1044,7 @@ export const en = {
   "publishCheck.ok": "Checked: nothing is missing.",
   "publishCheck.missingTitle": "{field} is empty.",
   "publishCheck.missingDescription": "{field} is empty. Search results and shared links use it.",
-  "publishCheck.missingAlt": "A picture in {field} has no alt text: {subject}",
+  "publishCheck.missingAlt": "This picture in {field} has no alt text. You can add it in Media.",
   "publishCheck.brokenLink": "A link in {field} goes to a page that doesn't exist: {subject}",
   "publishCheck.unpublishedLink": "A link in {field} goes to a draft visitors can't open: {subject}",
   "publishCheck.hiddenLink": "A link in {field} will show as plain text, because it needs a full address (https://…): {subject}",

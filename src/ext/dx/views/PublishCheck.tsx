@@ -85,6 +85,11 @@ export function PublishCheck({ extId, typeName, fields, locale, m, active, snaps
                 {findings.map((f) => (
                   <li key={JSON.stringify(f)} className="break-words">
                     {format(m[TEXT[f.kind]], { field: labelOf(f.field), subject: f.subject ?? "" })}
+                    {/* 檔名認不出是哪一張,直接放縮圖。 */}
+                    {f.kind === "missing_alt" && f.subject && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={`/api/files/${f.subject}`} alt="" className="my-1 h-10 max-w-24 rounded-[4px] object-cover" />
+                    )}
                   </li>
                 ))}
               </ul>
