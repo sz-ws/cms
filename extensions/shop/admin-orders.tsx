@@ -14,6 +14,7 @@ import {
   loadOrders,
   loadStatusCounts,
 } from "@/ext/commerce-kit/admin";
+import { PaymentIssueList, loadPaymentIssues } from "@/ext/commerce-kit/payment-issues-admin";
 import { isOrderStatus, ORDER_STATUSES } from "@/ext/commerce-kit";
 import { hasRecordSearch, parseRecordSearch, recordSearchParams } from "@/ext/record-search";
 import { AdminPageTitle } from "@/components/admin/admin-titles";
@@ -39,7 +40,7 @@ export async function ShopOrdersPage({
   const status = isOrderStatus(raw) ? raw : undefined;
   const search = parseRecordSearch(new URLSearchParams(searchParams));
   const user = await requireAuth("admin");
-  const [orders, counts, transferProvider, canEdit, levels, metaLabels] = await Promise.all([
+  const [orders, counts, transferProvider, canEdit, levels, metaLabels, issues] = await Promise.all([
     loadOrders(ORDERS_TABLE, { status, limit: 100, search }),
     loadStatusCounts(ORDERS_TABLE),
     getSetting<string>("ext.shop.transferProvider", ""),
@@ -47,6 +48,8 @@ export async function ShopOrdersPage({
     adminPageLevels(user, { verify: "shop/verify", returns: "shop/returns" }),
     // 0.9.0:結帳欄位的名稱(插件宣告的;訂單上的值在 meta)。
     loadCheckoutFieldLabels(),
+    // 0.15.0:錢和訂單對不上的(取消後才付款、重複付款…),不管目前的篩選都列在最上面。
+    loadPaymentIssues(ORDERS_TABLE),
   ]);
   const canCreateReturn = levels.returns === "edit";
   const returned = canCreateReturn ? await loadFullyReturned(SHOP_RETURNS, orders) : [];
@@ -81,6 +84,8 @@ export async function ShopOrdersPage({
           </Link>
         )}
       </header>
+
+      <PaymentIssueList {...issues} actionsEndpoint={canEdit ? "/api/ext/shop" : undefined} />
 
       {/* 狀態 filter pills(URL 即狀態)。 */}
       <nav className="flex flex-wrap gap-1.5" aria-label="訂單狀態篩選">
