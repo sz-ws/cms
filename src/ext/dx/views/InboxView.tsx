@@ -76,11 +76,12 @@ export async function InboxView({
   const state = parseState(searchParams.state);
   const page = Math.max(1, Number(searchParams.page ?? "1") || 1);
 
-  const [{ items, total }, counts, trashed] = await Promise.all([
-    listSubmissions(fullType, { state, page, perPage: PER_PAGE }),
+  const [{ items }, counts, trashed] = await Promise.all([
+    listSubmissions(fullType, { state, page, perPage: PER_PAGE, total: false }),
     submissionCounts(fullType),
     countTrash(fullType),
   ]);
+  const total = counts[state ?? "total"];
 
   // 列表只放前幾個欄位(標題欄優先),完整內容留給詳情面板 —— 一封詢問的重點是
   // 「誰、什麼時候、大概講什麼」,不是把整份表單攤在表格裡。

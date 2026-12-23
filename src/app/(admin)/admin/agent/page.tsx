@@ -6,7 +6,7 @@ import { getLocale, getMessages } from "@/lib/i18n/server";
 import { buildAgentToolRegistry } from "@/ext/agent-tools-runtime";
 import { countImagesWithoutAlt } from "@/ext/agent-tools-media";
 import { resolveAgentPage } from "@/ext/dx/agent-page";
-import { pageSuggestions, siteSuggestions } from "@/ext/dx/agent-suggestions";
+import { pageSuggestions, siteSuggestions, type SuggestionFacts } from "@/ext/dx/agent-suggestions";
 import { buildAdminMenu } from "@/lib/admin-nav";
 import { AgentPanelLoader } from "@/components/admin/agent/AgentPanelLoader";
 import type { AgentToolSummary } from "@/components/admin/agent/tools";
@@ -70,9 +70,10 @@ export default async function AgentPage({ searchParams }: { searchParams: Promis
     buildAgentToolRegistry(),
     typeof from === "string" ? resolveAgentPage(from, locale, () => buildAdminMenu({ agent: false, people: true })) : null,
   ]);
+  const facts: SuggestionFacts = new Map();
   const [forPage, forSite] = await Promise.all([
-    pageSuggestions(page, locale),
-    siteSuggestions({ registry, locale, imagesWithoutAlt: countImagesWithoutAlt }),
+    pageSuggestions(page, locale, facts),
+    siteSuggestions({ registry, locale, imagesWithoutAlt: countImagesWithoutAlt, facts }),
   ]);
   const tools: AgentToolSummary[] = registry.list().map((tool) => ({
     name: tool.name,

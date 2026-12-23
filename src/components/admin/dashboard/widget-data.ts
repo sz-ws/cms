@@ -1,4 +1,4 @@
-import { and, gte, inArray } from "drizzle-orm";
+import { and, gte, inArray, sql } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
 import { db } from "@/lib/db";
 import { getDB } from "@/lib/cf";
@@ -24,6 +24,8 @@ export async function getWeeklyActivity(
   const windowStart = now - TREND_DAYS * DAY_MS;
   const prevWindowStart = windowStart - TREND_DAYS * DAY_MS;
 
+  // 用 created_at 的索引(migrations/0035):只讀窗內新增的那幾筆。`+type`:有類型清單時也不要改用 type 的索引,
+  // 那會讀完那些類型的每一筆。
   const since = gte(contents.createdAt, prevWindowStart);
   const rows =
     typeKeys?.length === 0
@@ -31,7 +33,7 @@ export async function getWeeklyActivity(
       : await db()
           .select({ createdAt: contents.createdAt })
           .from(contents)
-          .where(typeKeys ? and(since, inArray(contents.type, [...typeKeys])) : since);
+          .where(typeKeys ? and(since, inArray(sql`+${contents.type}`, [...typeKeys])) : since);
 
   const series = Array.from({ length: TREND_DAYS }, () => 0);
   let currentTotal = 0;

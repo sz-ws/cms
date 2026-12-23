@@ -313,7 +313,7 @@ export function buildCrudRoutes(
           const limitRaw = Number(url.searchParams.get("limit") ?? "20") || 20;
           const limit = Math.min(Math.max(1, limitRaw), OPTIONS_LIMIT_CAP);
 
-          // ids 批次解析模式:顯示層帶已知 id 換 title(N 次 get 併發,上限 cap)。
+          // ids 批次解析模式:顯示層帶已知 id 換 title(上限 cap)。
           const idsParam = url.searchParams.get("ids");
           if (idsParam !== null) {
             const ids = idsParam
@@ -321,12 +321,12 @@ export function buildCrudRoutes(
               .map((s) => s.trim())
               .filter((s) => s.length > 0)
               .slice(0, OPTIONS_LIMIT_CAP);
-            const entries = await Promise.all(
-              ids.map((id) => p.get(def.type, id)),
-            );
-            const options = entries
-              .filter((e): e is ContentEntry => e !== null)
-              .map((e) => toOption(ct, e));
+            const entries = p.getMany
+              ? await p.getMany(def.type, ids)
+              : await Promise.all(ids.map((id) => p.get(def.type, id)));
+            const byId = new Map(entries.flatMap((e) => (e ? [[e.id, e] as const] : [])));
+            // 照要求的順序回(getMany 不保證順序)。
+            const options = ids.flatMap((id) => byId.get(id) ?? []).map((e) => toOption(ct, e));
             return Response.json({ options });
           }
 
@@ -342,6 +342,7 @@ export function buildCrudRoutes(
             sort: { field: "updatedAt", dir: "desc" },
             page: 1,
             perPage: limit,
+            total: false,
           });
           const options = items.map((e) => toOption(ct, e));
           return Response.json({ options });

@@ -271,7 +271,8 @@ export async function listAgentAudit(
   const where: SQL[] = [];
   if (filter.kind) where.push(eq(agentAudit.kind, filter.kind));
   if (filter.source) where.push(eq(agentAudit.source, filter.source));
-  if (filter.ok !== undefined) where.push(eq(agentAudit.ok, filter.ok ? 1 : 0));
+  // 寫成常數不綁參數:partial index(agent_audit_failed,WHERE ok = 0)要在準備語句時就對得上。
+  if (filter.ok !== undefined) where.push(filter.ok ? sql`${agentAudit.ok} = 1` : sql`${agentAudit.ok} = 0`);
   if (filter.tool) where.push(eq(agentAudit.tool, filter.tool));
   if (filter.cursor) {
     const { at, id } = filter.cursor;

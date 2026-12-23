@@ -1021,8 +1021,13 @@ export class CoreContentProvider implements ContentProvider {
     // 同一個時間點,總數不會跟這一頁對不上。排序值相同的(整批匯入的 createdAt)再照 id 排,
     // 翻頁時才不會漏列或重列。
     const conn = this.conn();
+    const pageRows = conn.select().from(contents).where(where).orderBy(orderExpr, asc(contents.id)).limit(perPage).offset(offset);
+    if (q.total === false) {
+      const items = (await pageRows).map(rowToEntry);
+      return { items, total: items.length };
+    }
     const [rows, countRows] = await conn.batch([
-      conn.select().from(contents).where(where).orderBy(orderExpr, asc(contents.id)).limit(perPage).offset(offset),
+      pageRows,
       conn.select({ n: sql<number>`count(*)` }).from(contents).where(where),
     ]);
     const total = countRows[0]?.n ?? 0;
