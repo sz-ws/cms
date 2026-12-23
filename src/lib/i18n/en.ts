@@ -1298,7 +1298,7 @@ export const en = {
   "revisions.restored": "Restored",
   "revisions.restoreFailed": "Restore failed.",
   "revisions.slugKept": "The old slug was already taken, so the current one was kept.",
-  "revisions.isCurrent": "This is the version currently live.",
+  "revisions.isCurrent": "This is the current version.",
 
   // content export (ContentExportCard.tsx)
   "export.title": "Export your content",

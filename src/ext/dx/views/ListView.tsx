@@ -8,6 +8,7 @@ import { LIST_PAGE_MAX, detailPath, listPagePath } from "../route-matcher";
 import { StackedList, StackedListItem } from "./lazy";
 import { LEAD_IMAGE, MediaImage } from "@/components/ui/media-image";
 import { getLocale } from "@/lib/i18n/server";
+import { getSiteTimeZone } from "@/lib/datetime-server";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
 import { format, getMessages, type Locale } from "@/lib/i18n/index";
 
@@ -59,7 +60,7 @@ export async function ListView({
   const hrefFor = (slug: string | null): string | null =>
     detailBase && slug ? detailPath(detailBase, slug) : null;
 
-  const locale = await getLocale();
+  const [locale, timeZone] = await Promise.all([getLocale(), getSiteTimeZone()]);
   const heading =
     resolveLocalizedString(contentType.label, locale) ?? contentType.name;
   const isGrid = layout === "grid";
@@ -82,18 +83,22 @@ export async function ListView({
           items={items}
           contentType={contentType}
           hrefFor={hrefFor}
+          locale={locale}
+          timeZone={timeZone}
         />
       ) : isStacked ? (
         <StackedBody
           items={items}
           contentType={contentType}
           hrefFor={hrefFor}
+          locale={locale}
+          timeZone={timeZone}
         />
       ) : (
         <ul className="flex flex-col gap-4">
           {items.map((entry) => {
             const label =
-              displayValue(titleField, entry.data[titleField.key]) || entry.id;
+              displayValue(titleField, entry.data[titleField.key], timeZone) || entry.id;
             const href = hrefFor(entry.slug);
             return (
               <li key={entry.id} className="flex flex-col gap-1">
@@ -166,10 +171,14 @@ function GridBody({
   items,
   contentType,
   hrefFor,
+  locale,
+  timeZone,
 }: {
   items: GridEntry[];
   contentType: DeclarativeContentType;
   hrefFor: (slug: string | null) => string | null;
+  locale: Locale;
+  timeZone: string;
 }) {
   const card = inferCardConfig(contentType.fields, contentType.slugField);
   const metaField = card.metaField;
@@ -188,7 +197,7 @@ function GridBody({
         const coverKey =
           typeof coverRaw === "string" && coverRaw.length > 0 ? coverRaw : null;
         const meta = metaField
-          ? displayValue(metaField, entry.data[metaField.key])
+          ? displayValue(metaField, entry.data[metaField.key], timeZone, locale)
           : "";
         const href = hrefFor(entry.slug);
 
@@ -258,10 +267,14 @@ function StackedBody({
   items,
   contentType,
   hrefFor,
+  locale,
+  timeZone,
 }: {
   items: GridEntry[];
   contentType: DeclarativeContentType;
   hrefFor: (slug: string | null) => string | null;
+  locale: Locale;
+  timeZone: string;
 }) {
   const card = inferCardConfig(contentType.fields, contentType.slugField);
   const metaField = card.metaField;
@@ -277,7 +290,7 @@ function StackedBody({
           const titleRaw = card.titleKey ? entry.data[card.titleKey] : undefined;
           const title = typeof titleRaw === "string" ? titleRaw : entry.id;
           const meta = metaField
-            ? displayValue(metaField, entry.data[metaField.key])
+            ? displayValue(metaField, entry.data[metaField.key], timeZone, locale)
             : "";
           const href = hrefFor(entry.slug);
 

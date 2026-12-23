@@ -1264,7 +1264,7 @@ export const zhHant: Partial<Record<MessageKey, string>> = {
   "revisions.restored": "已還原",
   "revisions.restoreFailed": "還原失敗。",
   "revisions.slugKept": "舊的網址代稱已被佔用，因此沿用目前的代稱。",
-  "revisions.isCurrent": "這就是目前線上的版本。",
+  "revisions.isCurrent": "這就是目前的版本。",
 
   // content export (ContentExportCard.tsx)
   "export.title": "匯出內容",

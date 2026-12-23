@@ -26,6 +26,7 @@
     heading). Server codes are translated by `field-errors.ts` in both modes, never shown raw.
     The floating save bar is `inert` while hidden (it lies over the bottom of the page), and the form keeps
     room under itself while it shows, so the publish controls can scroll clear of it.
+  - `RevisionHistory`: a version is shown the way its fields look (`revision-snapshot.ts`), never as stored keys and JSON.
   - `InboxView` + `InboxTable` (submission types): there is no create or edit page. A link to one message is
     `<list>?open=<id>` — build links to entries with `entryHref()` (`../submission.ts`), never by hand.
   - `TrashView` + `TrashTable` (`<list>/trash`, entries and inbox alike): restore, or delete for good.

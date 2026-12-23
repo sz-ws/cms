@@ -6,6 +6,7 @@ import { AdminFormSurface, DuplicateButton, RevisionHistory, StatusBadge } from 
 import type { RevisionRowDTO } from "./RevisionHistory";
 import { listRevisions } from "@/lib/revisions";
 import { inferCardConfig } from "./collection/card-config";
+import { inlineLabel } from "./field-utils";
 import { getLocale, getMessages } from "@/lib/i18n/server";
 import { format } from "@/lib/i18n/index";
 import { resolveLocalizedString } from "@/lib/i18n/localized";
@@ -107,7 +108,10 @@ export async function FormViewPage({
           ? entryTitle
             ? format(m["extForm.admin.editEntry"], { title: entryTitle })
             : format(m["extForm.admin.editType"], { type: resolvedTitle })
-          : format(m["collection.new"], { type: resolvedTitle })}
+          : // 跟列表上的「新增…」按鈕同一個字:一筆的名稱,不是選單上的複數(英文會變成「New Posts」)。
+            format(m["collection.new"], {
+              type: inlineLabel(resolveLocalizedString(contentType.label, locale) ?? resolvedTitle, locale),
+            })}
       </PageTitle>
       {/* 這一筆存著的狀態(已排程帶時間)、複製、草稿預覽。
           2.0 預覽:草稿在網站上的樣子。打開 Next 的 draft mode(只對這位編輯),另開分頁看那一篇;
@@ -160,6 +164,10 @@ export async function FormViewPage({
             extId={extId}
             typeName={contentType.name}
             entryId={entryId}
+            fields={[
+              ...contentType.fields,
+              ...extraFields.map((f) => ({ key: `extra.${f.key}`, label: f.label, type: f.type === "boolean" ? ("boolean" as const) : ("text" as const) })),
+            ]}
             revisions={revisions}
             now={requestTimestamp()}
             readOnly={!canEdit}

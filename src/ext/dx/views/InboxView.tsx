@@ -113,8 +113,8 @@ export async function InboxView({
     state: entry.state,
     repliedAt: entry.repliedAt,
     createdAt: entry.createdAt,
-    cells: listFields.map((f) => displayValue(f, entry.data[f.key], timeZone)),
-    detail: contentType.fields.map((f) => displayValue(f, entry.data[f.key], timeZone)),
+    cells: listFields.map((f) => displayValue(f, entry.data[f.key], timeZone, locale)),
+    detail: contentType.fields.map((f) => displayValue(f, entry.data[f.key], timeZone, locale)),
   });
   const rows = items.map(toRow);
 
