@@ -26,6 +26,7 @@ interface RecentEntriesProps {
     empty: string;
     published: string;
     draft: string;
+    received: string;
     untitled: string;
   };
 }
@@ -58,7 +59,7 @@ export function RecentEntries({ entries, now, locale, timeZone, labels }: Recent
                   "transition-colors duration-150 ease-out hover:bg-ink/[0.02]",
                 )}
               >
-                <StatusDot tone={e.status === "published" ? "good" : "draft"} />
+                <StatusDot tone={e.submission || e.status === "published" ? "good" : "draft"} />
                 <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-ink/85">
                   {e.title || labels.untitled}
                 </span>
@@ -66,7 +67,7 @@ export function RecentEntries({ entries, now, locale, timeZone, labels }: Recent
                   {e.typeLabel}
                 </span>
                 <span className="hidden w-[96px] shrink-0 text-[12px] text-ink/55 sm:inline">
-                  {e.status === "published" ? labels.published : labels.draft}
+                  {e.submission ? labels.received : e.status === "published" ? labels.published : labels.draft}
                 </span>
                 <span className="w-14 shrink-0 text-right text-[12px] tabular-nums text-ink/35">
                   {relativeTime(e.updatedAt, now, locale, timeZone)}

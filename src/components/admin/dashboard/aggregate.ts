@@ -51,6 +51,8 @@ export interface RecentEntry {
   status: "draft" | "published";
   updatedAt: number;
   editHref: string;
+  /** 收件匣型別的訊息:沒有草稿與發布,寫「已收到」。 */
+  submission: boolean;
 }
 
 export interface DashboardData {
@@ -113,6 +115,7 @@ function recentFromSnapshot(
     status: entry.status,
     updatedAt: entry.updatedAt,
     editHref: entryHref(t.collectionHref, entry.id, t.submission === true),
+    submission: t.submission === true,
   };
 }
 

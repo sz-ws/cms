@@ -92,6 +92,7 @@ export default async function DashboardPage({
       empty: m["recent.empty"],
       published: m["contentType.published"],
       draft: m["contentType.draft"],
+      received: m["contentType.received"],
       untitled: m["recent.untitled"],
     },
     extStat: {

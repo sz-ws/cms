@@ -187,6 +187,8 @@ describe("getDashboardData", () => {
     expect(data.types.find((t) => t.typeKey === "permcat.product")!.canCreate).toBe(true);
     expect(data.recent.find((r) => r.id === "perm-c1")!.editHref).toBe("/admin/ext/permcat/categories?open=perm-c1");
     expect(data.recent.find((r) => r.id === "perm-p1")!.editHref).toBe("/admin/ext/permcat/edit?id=perm-p1");
+    expect(data.recent.find((r) => r.id === "perm-c1")!.submission).toBe(true);
+    expect(data.recent.find((r) => r.id === "perm-p1")!.submission).toBe(false);
     expect([...data.submissionTypes]).toEqual(["permcat.category"]);
   });
 
