@@ -252,14 +252,24 @@ describe("core 內建 tools(spec §2 表格第一列)", () => {
       "core.content.update_many",
       "core.extensions.list",
       "core.media.list",
+      "core.media.set_alt",
       "core.media.upload",
       "core.settings.get",
+      "core.site.worklist",
       "core.stats.activity",
       "core.stats.overview",
       "core.stats.storage",
+      "core.translation.list",
+      "core.translation.save",
+      "core.translation.start",
     ]);
     const writes = tools.filter((t) => t.kind === "write");
-    expect(writes.map((t) => t.name)).toEqual(["core.content.update_many", "core.media.upload"]);
+    expect(writes.map((t) => t.name)).toEqual([
+      "core.content.update_many",
+      "core.translation.save",
+      "core.media.set_alt",
+      "core.media.upload",
+    ]);
     expect(writes.find((t) => t.name === "core.media.upload")!.destructive).toBe(false);
   });
 

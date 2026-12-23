@@ -612,7 +612,9 @@ describe("listDeclarativeAgentTools", () => {
       "content.gallery_item.delete",
       "content.gallery_item.update",
       "core.content.update_many",
+      "core.media.set_alt",
       "core.media.upload",
+      "core.translation.save",
     ]);
   });
 });

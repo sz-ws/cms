@@ -11,7 +11,7 @@ import { getLocale } from "@/lib/i18n/server";
 import { getSiteTimeZone } from "@/lib/datetime-server";
 import { resolveRelations, type ResolvedRelation } from "../relation-resolve";
 import { isMediaKey } from "../media-key";
-import { collectMediaKeys, loadMediaDims } from "./media-dims";
+import { collectMediaKeys, collectUnnamedImageKeys, loadMediaDims } from "./media-dims";
 import { MediaImage } from "@/components/ui/media-image";
 import { db } from "@/lib/db";
 import { users } from "@/lib/schema";
@@ -80,11 +80,14 @@ export async function DetailView({
     }),
   );
 
-  // 圖片原生尺寸:一次收齊本頁所有 media key(頂層 + 巢狀),平行問 R2 metadata,
-  // 讓 <img> 寫得出 width/height(免 CLS)。查不到的 key 就只是少了那兩個屬性。
-  const mediaDims = await loadMediaDims(
-    collectMediaKeys(contentType.fields, entry.data),
-  );
+  // 圖片原生尺寸與替代文字:一次收齊本頁所有 media key(頂層 + 巢狀),平行問 R2 metadata,
+  // 讓 <img> 寫得出 width/height(免 CLS)與媒體庫的 alt。查不到的 key 就只是少了那些屬性。
+  const mediaDims = await loadMediaDims([
+    ...new Set([
+      ...collectMediaKeys(contentType.fields, entry.data),
+      ...collectUnnamedImageKeys(contentType.fields, entry.data),
+    ]),
+  ]);
 
   // 公開頁清理:`author` 欄存的是內部 user id(如 "Ccjf9UDqD8OXASUmvP_0H"),對
   // 訪客毫無意義且外洩內部識別碼。查 users 表換成可讀名字;查無該 user 時整欄
@@ -143,7 +146,7 @@ export async function DetailView({
                   // C.5b §3: safe React-element render of Tiptap JSON (no
                   // dangerouslySetInnerHTML). prose spacing via child styles.
                   <div className="richtext-content flex flex-col gap-3 [&_a]:text-indigo-600 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-gray-200 [&_blockquote]:pl-4 [&_blockquote]:text-gray-600 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:text-lg [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6">
-                    {renderRichtext(value)}
+                    {renderRichtext(value, mediaDims)}
                   </div>
                 ) : f.type === "media" ? (
                   // Phase E §2: render-time allowlist guard mirroring
@@ -155,7 +158,7 @@ export async function DetailView({
                     // 上限給 640 這一格就夠,不必列到 1920w。
                     <MediaImage
                       mediaKey={String(value)}
-                      alt={title}
+                      alt={mediaDims.get(String(value))?.alt ?? title}
                       maxWidth={640}
                       sizes="(max-width: 672px) 100vw, 640px"
                       width={mediaDims.get(String(value))?.width}
@@ -172,7 +175,7 @@ export async function DetailView({
                         <MediaImage
                           key={`${key}-${index}`}
                           mediaKey={key}
-                          alt={index === 0 ? title : ""}
+                          alt={mediaDims.get(key)?.alt ?? (index === 0 ? title : "")}
                           maxWidth={640}
                           sizes="(max-width: 672px) 100vw, 640px"
                           width={mediaDims.get(key)?.width}

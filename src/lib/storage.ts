@@ -285,6 +285,8 @@ export async function updateFileAlt(
     onlyIf: { etagMatches: obj.etag },
   });
   if (!put) return { ok: false, reason: "conflict" };
+  // 公開頁把媒體庫的替代文字畫在圖上(ext/dx/views/media-dims.ts),存起來的頁面要重算。
+  wrote("files", fileScope(key));
 
   return {
     ok: true,

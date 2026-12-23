@@ -20,6 +20,16 @@ const bucketState = vi.hoisted(() => ({ store: new Map<string, unknown>() }));
 const store = () => bucketState.store as Map<string, FakeObject>;
 
 const fakeBucket = {
+  async head(key: string) {
+    const o = store().get(key);
+    return o ? { key, size: o.body.byteLength, httpMetadata: o.httpMetadata, customMetadata: o.customMetadata } : null;
+  },
+  async get(key: string) {
+    const o = store().get(key);
+    return o
+      ? { key, size: o.body.byteLength, etag: "e", httpMetadata: o.httpMetadata, customMetadata: o.customMetadata, arrayBuffer: async () => o.body }
+      : null;
+  },
   async put(
     key: string,
     value: ArrayBuffer | Blob,
@@ -357,6 +367,49 @@ describe("core.media.list", () => {
     );
     expect(second.items).toHaveLength(1);
     expect(second.items[0].key).not.toBe(first.items[0].key);
+  });
+});
+
+describe("alt text for the library", () => {
+  it("finds the pictures without any, writes them in one call, and says which ones failed", async () => {
+    const named = await putFile("core", "a.png", new Blob([png(10, 10)]), "image/png", "Blue mug");
+    const bare = await putFile("core", "b.png", new Blob([png(20, 20)]), "image/png");
+    await putFile("avatars", "me.png", new Blob([png(20, 20)]), "image/png");
+    await putFile("core", "c.pdf", new Blob([new Uint8Array(10)]), "application/pdf");
+    const missing = async () => result<{ items: Uploaded[] }>(await call("core.media.list", { missingAlt: true })).items.map((i) => i.key);
+    expect(await missing()).toEqual([bare.key]);
+
+    const items = [
+      { key: bare.key, alt: "  Red\nmug " },
+      { key: "core/2026/01/gone.png", alt: "x" },
+      { key: named.key, alt: "Green mug" },
+    ];
+    const setAlt = (await tools()).get("core.media.set_alt")!;
+    expect(setAlt.risk).toBe("live");
+    expect(await setAlt.preview!(await ctx(), { items })).toEqual({
+      kind: "changes",
+      lines: [
+        { change: "added", text: "Red mug", image: `/api/files/${bare.key}` },
+        { change: "added", text: "x", image: "/api/files/core/2026/01/gone.png" },
+        { change: "removed", text: "Blue mug" },
+        { change: "added", text: "Green mug", image: `/api/files/${named.key}` },
+      ],
+    });
+    const before = store().get(bare.key)!.body.byteLength;
+    expect(result(await call("core.media.set_alt", { items }))).toMatchObject({
+      updated: 2,
+      failed: 1,
+      results: [{ index: 0, ok: true, alt: "Red mug" }, { index: 1, ok: false, error: "not_found" }, { index: 2, ok: true }],
+    });
+    expect(await missing()).toEqual([]);
+    expect(store().get(bare.key)!.body.byteLength).toBe(before);
+    expect(store().get(bare.key)!.customMetadata).toMatchObject({ alt: "Red mug", w: "20", h: "20" });
+  });
+
+  it("only takes library keys, never an account's avatar", async () => {
+    for (const key of ["avatars/2026/01/a.png", "/api/files/core/2026/01/a.png", "https://example.com/a.png", "core/../a.png"]) {
+      expect(await call("core.media.set_alt", { items: [{ key, alt: "x" }] })).toMatchObject({ ok: false, error: "invalid_args" });
+    }
   });
 });
 
