@@ -14,6 +14,7 @@ import { DEFAULT_TIME_ZONE, TIME_ZONE_OPTIONS } from "./datetime";
 import { CURRENCY_OPTIONS, DEFAULT_CURRENCY } from "./units";
 import { SITE_NOTICE_KEYS, SITE_NOTICE_MAX_LENGTH } from "./site-notice";
 import { AI_NOTES_MAX_LENGTH, AI_NOTES_SETTING } from "./ai-notes";
+import { AI_SKILLS_SETTING } from "./ai-skills";
 import { declareVisitorFacing, wrote } from "./visitor-facing";
 
 // SettingField 型別(03 §1)。Phase 4 的 src/ext/types.ts 會 re-export 同一形狀;
@@ -504,6 +505,16 @@ export const CORE_SETTINGS: SettingField[] = [
     type: "textarea",
     maxLength: AI_NOTES_MAX_LENGTH,
     default: "",
+  },
+  {
+    // 站長自己寫的技能(lib/ai-skills.ts)。值是 OwnerSkill[],只由設定頁的「AI 技能」卡寫入,不進
+    // 通用設定表單(settings/page.tsx 排除);setting-validation 用同一份 zod schema 擋壞值。
+    key: AI_SKILLS_SETTING,
+    visitorFacing: false,
+    group: "ai",
+    label: { en: "AI skills", "zh-Hant": "AI 技能" },
+    type: "textarea",
+    default: [],
   },
   {
     // 1.59.0:AI 連線(外部 AI App 經 /api/mcp 操作後台,src/lib/mcp/)。預設關:關著時

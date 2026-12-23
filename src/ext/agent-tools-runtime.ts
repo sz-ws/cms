@@ -1,6 +1,7 @@
 import { AgentToolRegistryImpl } from "./agent-tools";
 import type { AgentTool } from "./agent-tools";
 import { coreAgentTools } from "./agent-tools-core";
+import { skillAgentTools } from "./agent-tools-skills";
 import { listDeclarativeAgentTools } from "./dx/agent-tools";
 import { agentToolIssues } from "./types";
 
@@ -73,6 +74,7 @@ async function codeExtensionAgentTools(): Promise<AgentTool[]> {
 export async function buildAgentToolRegistry(): Promise<AgentToolRegistryImpl> {
   const registry = new AgentToolRegistryImpl();
   registry.registerAll(coreAgentTools());
+  registry.registerAll(skillAgentTools());
   registry.registerAll(await listDeclarativeAgentTools());
   registry.registerAll(await codeExtensionAgentTools());
   return registry;

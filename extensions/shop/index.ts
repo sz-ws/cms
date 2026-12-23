@@ -33,6 +33,7 @@ import { ShopReturnsPage } from "./admin-returns";
 import { CUSTOMER_RETURN_DAYS_KEY, SHOP_RETURNS, SHOP_RETURNS_SEARCH, SHOP_RETURN_SETTINGS } from "./returns-config";
 import { ShopCartPage, ShopCheckoutPage } from "./public-pages";
 import { checkoutVisitorHandler } from "./checkout-visitor";
+import { shopSkills } from "./skills";
 
 // 商店 extension —— commerce-kit 的薄接線層(引擎全部來自 @/ext/commerce-kit,
 // 這裡只有:表名、settings、route 宣告、admin 頁組裝、payment:succeeded 綁定)。
@@ -112,7 +113,8 @@ export const shop = defineExtension({
   // shopShippingRegions() 給別的插件同一份地區選項(例如會員資料頁)。
   // 0.14.1:結帳頁只在購物車有東西、而且瀏覽器有登入提示(core 的 signed_in cookie)時才問 checkout-visitor;
   // 其他訪客不再多一次伺服器請求。登入的會員照舊。一定要登入才能結帳時,沒有提示照樣問(改版前登入的會員)。
-  version: "0.14.1",
+  // 0.15.0:四個給 AI 助理的技能(skills.ts:核對匯款、出貨、取消與退款、回覆客人)。core 沒有 agentSkills 的版本會忽略。
+  version: "0.15.0",
   // ^1.31.0:宣告了 agentTools(1.30.0 的新表面),而那批 tool 的 write 動詞用了
   // 1.31.0 的 AgentTool.summarize(確認卡的中文摘要)。舊 core 會安靜地忽略這兩個
   // 欄位 —— agentTools 整個不見、摘要退回英文,兩者都沒有錯誤訊息,所以版號要標到
@@ -322,6 +324,7 @@ export const shop = defineExtension({
   // 1.48.0:最近成交(只有商品名、件數、時間),宣告式插件以
   // {{feed.shop.recentPurchases}} 取用,見 ./public-feeds.ts。
   publicFeeds: { recentPurchases },
+  agentSkills: shopSkills,
   agentTools: createCommerceAgentTools({
     extId: "shop",
     table: ORDERS_TABLE,

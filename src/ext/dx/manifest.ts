@@ -28,6 +28,7 @@ import { GALLERY_MAX } from "./media-key";
 import { IDENTITY_MAX, IDENTITY_RE, type PluginRequirement } from "../plugin-ref";
 import { CATEGORIES_SINCE_1_58, STORE_CATEGORIES, type StoreCategory } from "../store-categories";
 import { lazySchema } from "../../lib/lazy-schema";
+import { AGENT_SKILLS_SINCE, agentSkillsSchema, type AgentSkill } from "../agent-skills";
 
 // core-v2 §3.2:declarative manifest v1 的 zod schema。
 // 為 registry/schema/manifest.schema.json 的權威對應版本(spec §5:install 與 interpret
@@ -885,6 +886,9 @@ export const manifestSchema = lazySchema(() => z
     // 宣告 appearances 的 manifest 在 <1.57.0 的 core 會整包驗證失敗,故其 coreApi 必須
     // 宣告 "^1.57.0"。
     appearances: z.array(appearanceSchema()).min(1).max(ADMIN_APPEARANCES_MAX).optional(),
+    // 教 AI 助理怎麼做的事(標題、什麼時候用、步驟;../agent-skills.ts,與程式碼插件同一份規則)。
+    // manifestSchema 是 .strict():用到的 manifest 要標 coreApi "^2.2.0"(見下方 superRefine)。
+    agentSkills: agentSkillsSchema().optional(),
   })
   .strict()
   .superRefine((m, ctx) => {
@@ -1022,6 +1026,14 @@ export const manifestSchema = lazySchema(() => z
         });
       }
       addDuplicateIssues(m.appearances.map((item) => item.id), "appearances", "appearance id");
+    }
+
+    if (m.agentSkills !== undefined && !rangeStartsAtOrAfter(m.coreApi, AGENT_SKILLS_SINCE)) {
+      ctx.addIssue({
+        code: "custom",
+        message: `agentSkills requires coreApi "^${AGENT_SKILLS_SINCE}" or newer`,
+        path: ["coreApi"],
+      });
     }
 
     if (m.scripts) {
@@ -1428,6 +1440,8 @@ export interface DeclarativeManifest {
   scripts?: DeclarativeScript[];
   /** 1.57.0:後台預設風格(≤6),出現在設定 → 風格。theme 已由 adminThemeSchema 驗過並補好預設。 */
   appearances?: ExtensionAppearance[];
+  /** 教 AI 助理怎麼做的事(../agent-skills.ts)。 */
+  agentSkills?: AgentSkill[];
 }
 
 export interface ParseResult {

@@ -6,6 +6,7 @@ import type { CoreServices } from "./services";
 import type { Capability } from "./capabilities";
 import { AGENT_TOOL_NAME_RE } from "./agent-tools";
 import type { AgentTool } from "./agent-tools";
+import { agentSkillsSchema, type AgentSkill } from "./agent-skills";
 import type {
   DeclarativeContentType,
   DeclarativeDashboardCard,
@@ -419,6 +420,12 @@ export interface Extension {
   agentGuide?: LocalizedString;
   // ── end agentGuide ─────────────────────────────────────────────────────────
   /**
+   * 這個插件教 AI 助理怎麼做的事(src/ext/agent-skills.ts)。助理平常只看到標題與「什麼時候用」,
+   * 要做那件事時才讀步驟,所以步驟可以寫得比 agentGuide 細。最多 AGENT_SKILLS_MAX 個。技能是文字,
+   * 不給權限:步驟裡提到的工具照樣要存在、照樣要核可。舊的 core 會安靜地忽略這個欄位。
+   */
+  agentSkills?: AgentSkill[];
+  /**
    * 1.40.0:紀錄的狀態組(名稱與色調),全站識別 `<extId>:<id>`。後台用 <StatusBadge>
    * 畫;站台用 filter:statusSets 改名或補描述;每一筆可另掛描述(record-status.ts)。
    */
@@ -794,6 +801,7 @@ const manifestSchema = lazySchema(() => z
     layer: z.enum(["agency", "site"]).optional(),
     agentTools: z.array(agentToolSchema()).optional(),
     agentGuide: agentGuideSchema().optional(), // 1.60.0
+    agentSkills: agentSkillsSchema().optional(),
     statusSets: z.array(statusSetSchema()).max(10).optional(),
     publicFeeds: z
       .record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9-]{0,40}$/, "invalid feed name"), fn())

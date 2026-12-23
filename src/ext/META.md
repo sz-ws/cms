@@ -65,6 +65,12 @@
   - `agent-guide.ts` (1.60.0): the guide for AI — orientation plus recipes built from what is
     enabled, each extension's `agentGuide`, then the owner's `core.ai.notes`. Appended to the
     assistant's system prompt and sent as MCP `initialize` instructions.
+  - `agent-skills.ts`: skills — a job written down for the assistant (`{ id, title, when, instructions }`).
+    Sources: `Extension.agentSkills`, the same field in a declarative manifest (coreApi `^2.2.0`),
+    `registerAgentSkills(extId, …)` for a code layer on a declarative plugin (the built-in blog's), and the
+    owner's own (`core.ai.skills`, `lib/ai-skills.ts`). The guide lists only title and `when`; the steps come
+    from `core.skills.load` (`agent-tools-skills.ts`). At most 8 per plugin, 4000 characters each. A skill is
+    text: it never changes which tools exist or what needs approval.
   - `dashboard-widgets.ts` (1.62.0): the dashboard contract — `Extension.dashboardWidgets` (cards of
     kind number / timeseries / proportion / list with `load(ctx)`, optional `unit`, `metric`,
     `period`, `href`) and `Extension.metrics` (shared numbers `<namespace>.<name>` with a unit and
