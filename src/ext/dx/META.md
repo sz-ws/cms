@@ -18,6 +18,10 @@
   - `public-seo.tsx` (reads) + `seo-metadata.ts` (pure): metadata and JSON-LD of declarative public pages.
   - `public-entry.ts`, `public-list.ts`, `public-author.ts`: the one read per render of an entry / a list page, and the author name visitors may see (never the user id).
   - `seo-cache.ts` + `feed-entries.ts`: robots / sitemap / feed. Feed order and dates come from the entry's date field, else its creation, never its last edit.
+    Settings, routes, sitemap and feed are cached apart (5 minutes per isolate), so robots.txt reads no content. The feed walks the
+    index `contents_feed`; its date expression is `FEED_DATE_SQL` in `lib/schema.ts` and must match the migration exactly.
+  - `content-totals.ts`: the total of a list (`provider.query`, the assistant's `content.*.list`), counted again only after the type
+    changed. Code that removes entries or writes an `updated_at` that is not now must call `totalsChanged(type)`.
   - `slug.ts`: the one slug normaliser (Unicode letters/numbers kept), shared by server + SlugField.
   - `public-create.ts`: public anonymous create payload sanitizer.
   - `install-commit.ts`: the one D1 batch that stores a declarative extension (install, update, rollback,

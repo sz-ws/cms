@@ -6,6 +6,7 @@ import { getSiteTimeZone } from "@/lib/datetime-server";
 import type { ExtraFieldDef } from "@/lib/extra-fields";
 import { contents } from "@/lib/schema";
 import type { ContentEntry } from "../capabilities";
+import { rowsWithTotal } from "./content-totals";
 import type { DeclarativeContentType } from "./manifest";
 
 // 找內容:給 AI 工具的 list 用。「還沒寫摘要的文章」要是一次查詢,不是把每一篇讀一遍。
@@ -300,7 +301,10 @@ export async function findContent(
 
   const conn = db();
   // sorted_by 要有自己的名字:D1 的 batch 用欄位名對應結果,跟 updated_at 同名就會少一欄。
-  const [rows, counted] = await conn.batch([
+  const { rows, total } = await rowsWithTotal(
+    conn,
+    type,
+    and(...where)!,
     conn
       .select({ row: contents, sortedBy: sql<string | number | null>`${value}`.as("sorted_by") })
       .from(contents)
@@ -308,13 +312,12 @@ export async function findContent(
       .orderBy(dir === "asc" ? asc(value) : desc(value), asc(contents.id))
       .limit(query.perPage + 1)
       .offset(position ? 0 : ((query.page ?? 1) - 1) * query.perPage),
-    conn.select({ n: sql<number>`count(*)` }).from(contents).where(and(...where)),
-  ]);
+  );
   const shown = rows.slice(0, query.perPage);
   const last = shown[shown.length - 1];
   return {
     entries: shown.map(({ row }) => entryFromRow(row)),
-    total: counted[0]?.n ?? 0,
+    total,
     nextCursor: rows.length > query.perPage && last ? encodeCursor({ sort, dir, value: last.sortedBy, id: last.row.id }) : null,
   };
 }
