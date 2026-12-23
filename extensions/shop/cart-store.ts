@@ -95,6 +95,11 @@ export function setQty(productId: string, qty: number): void {
   writeCart(next);
 }
 
+/** 整車換成這些(購物車連結)。瀏覽器不讓存時會丟錯,呼叫端自己說。 */
+export function replaceCart(items: readonly CartItem[]): void {
+  writeCart(items.map((item) => ({ ...item, qty: Math.min(item.qty, 99) })));
+}
+
 export function clearCart(): void {
   writeCart([]);
   forgetLeftCheckout();

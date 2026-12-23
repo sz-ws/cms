@@ -61,6 +61,7 @@ rebuild + deploy 後在 `/admin/extensions` 啟用,到設定頁填銀行帳戶�
   匯款:出示帳號(kind:"manual")→ 客人回報匯款 → 訂單 awaiting_verify
 店家:/admin/ext/shop(訂單)· /admin/ext/shop/verify(對帳佇列)
   核可 → settleManual → payment:succeeded → 訂單 paid → 出貨 → 完成
+  訂單頁:點一列看明細;勾選已付款的訂單 → 出貨單 + 揀貨清單(?pack=)
 訂單管理插件接手時:同一個結帳頁,結帳與訂單狀態由它處理(見下節)
 ```
 
@@ -188,6 +189,14 @@ core 看這一欄決定一筆訂單歸誰:
 | 標記已收款(paid) | 對帳佇列核可 → `settleManual` | 由插件處理;對帳佇列回 409 `order_managed` |
 | 出貨、完成、取消、退款 | 訂單頁 | 訂單頁與 agent tool 轉交 `transition()`,插件自己決定收不收 |
 
+### 訂單明細與出貨單(0.15.0)
+
+- 點訂單頁的一列打開明細:收件人、電話、地區與地址、配送方式、Email、每一項商品與金額、優惠碼、付款與匯款回報、
+  結帳欄位、附註(一行一筆)。電話與地址旁邊有「複製」。打開的那一張寫在網址(`?open=<訂單編號>`,⌘K 的結果也是)。
+- 勾選已付款的訂單(一次最多 50 張)按「出貨單」:第一頁是合併的揀貨清單,接著每張訂單一頁。出貨單上不印金額與
+  附註;不是已付款的、找不到的、沒填地址的列在頁面上方,不會悄悄少印。印完不會改訂單狀態,出貨照舊在列表上標記。
+- 兩個都在訂單頁上(`?pack=` 也是同一頁),沒有另外的 API:看得到訂單頁的角色才看得到,只能檢視的也能印。
+
 ### 停用與卸載
 
 - core 不讓你在依賴它的插件啟用中停用 shop(`requiresExtensions` 反查,
@@ -216,6 +225,12 @@ core 看這一欄決定一筆訂單歸誰:
   這個碼已經不能用(不存在、停用、過期、用完)就忘掉,客人按「移除」也忘掉。能不能用,送單時伺服器照樣檢查。
   試算回來之前客人已經自己用過優惠碼那一欄(打字、套用、移除)就不改他的;試算沒做成(太頻繁、連不上)時
   欄位空著、不顯示錯誤(`checkout-request.ts` 的 `linkedPromoDisplay`)。
+- **購物車連結**(0.15.0):`/shop/cart?add=<商品 id>:2,<商品 id>:1&promo=代碼` 打開就是裝好的購物車;後台
+  「購物車連結」(/admin/ext/shop/cart-links)挑商品與數量、複製連結。一個連結最多 20 項,一項最多 99 件
+  (commerce-kit `cart-link.ts`)。連結上沒有價格,名稱與價格由 `GET /api/ext/shop/cart-items` 回;沒發布、沒價格、
+  找不到的跳過並說有幾項。購物車已經有別的東西就先問要不要換;處理完把 `add`、`promo` 從網址拿掉,重新整理不會
+  再放一次。購物車頁是存起來的公開頁:網址在瀏覽器裡讀(`CartLinkIntake.tsx`),Worker 交給 Next 之前先拿掉這一頁
+  的查詢字串(`worker/stored-page-request.ts`),別人的連結與優惠碼不會留在存起來的頁面裡。
 - **優惠碼目錄**:商店以 `commerce:promos`(id `shop`)提供 commerce-kit 的 `PromoCatalog`,別的插件問一個代碼
   現在的折扣、用量、開關與期限,不必讀 `ext_shop_promos`。優惠碼表單裡有一個插槽
   (`core-slots.ts` 的 `AdminPromoFormFields`),別的插件可以在表單上多放一格(用 `usePromoForm()`)。
@@ -317,7 +332,7 @@ core 看這一欄決定一筆訂單歸誰:
 - `CartView.tsx` / `CheckoutView.tsx`(與 `CheckoutParts.tsx`、`CheckoutResult.tsx`)/
   `AddToCartButton.tsx`:逐站直接改(extensions/ 本來就是 per-site 版控的檔案,同
   registry.ts 的定位)。
-- `cart-store.ts` 是資料層(subscribe/snapshot/addToCart/setQty/clearCart),
+- `cart-store.ts` 是資料層(subscribe/snapshot/addToCart/setQty/replaceCart/clearCart),
   自訂 UI 只管消費它,不必自己碰 localStorage。
 - `checkout-options.ts` 是開關層:設定定義 + `resolveCheckoutOptions()`,沒有 React,
   自訂殼層直接沿用即可拿到相同的預設與優先序。`checkout-request.ts` 是送出的 body 與錯誤說法。
@@ -364,6 +379,11 @@ core 看這一欄決定一筆訂單歸誰:
 
 ## 版本
 
+- **0.15.0**:
+  - 訂單頁點一列看明細(收件地址、電話、地區、配送方式…),勾選已付款的訂單印出貨單與揀貨清單
+    (見上面「訂單明細與出貨單」)。
+  - 購物車連結與後台的「購物車連結」頁(見上面「運費與優惠碼」)。自訂角色要另外給這一頁。
+  - 沒有 migration,沒有新的設定。
 - **0.13.0**(core 1.76.0):
   - 優惠碼的「開始」「結束」各是日期與時間兩格,照站台時區;只選日期時開始是當天 00:00、結束是當天最後一刻。
     列表多一欄「期間」,狀態分得出尚未開始、已過期、已用完(見上面「運費與優惠碼」)。
