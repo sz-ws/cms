@@ -1,5 +1,6 @@
 import { nanoid } from "nanoid";
 import { and, desc, eq, inArray } from "drizzle-orm";
+import { getDB } from "./cf";
 import { db } from "./db";
 import { contentRevisions, users } from "./schema";
 import { getSetting } from "./settings";
@@ -408,6 +409,35 @@ export async function captureRevision(input: CaptureInput): Promise<CapturedRevi
     console.error("[revisions] capture failed", input.contentId, e);
     return null;
   }
+}
+
+/**
+ * 整批寫入(lib/content-import.ts)用:把這些內容**目前**的樣子各留一版,一句 SQL,放進跟寫入同一個
+ * batch。`onlyIfMissing`:最新的一版已經是這個樣子就不留(覆寫之前用,免得目前的內容沒有紀錄可以回去)。
+ * `savedAt`:只留 updated_at 正好是這個時間的,也就是這一批真的寫到的。
+ * 不修剪:下一次存檔會修。版本紀錄停用時由呼叫端不放。
+ */
+export function snapshotStatement(
+  ids: readonly string[],
+  opts: { reason: RevisionReason; actorId: string | null; now: number; onlyIfMissing?: boolean; savedAt?: number },
+): D1PreparedStatement {
+  const newest = `(SELECT id FROM content_revisions WHERE content_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1)`;
+  return getDB()
+    .prepare(
+      `INSERT INTO content_revisions (id, content_id, type, slug, status, publish_at, data, actor_id, reason, created_at, origin)
+       SELECT lower(hex(randomblob(12))), c.id, c.type, c.slug, c.status, c.publish_at, c.data,
+         (SELECT u.id FROM users AS u WHERE u.id = ?2), ?3,
+         max(?4, coalesce((SELECT max(created_at) FROM content_revisions WHERE content_id = c.id), 0) + 1),
+         CASE WHEN ?2 IS NULL THEN NULL ELSE 'person' END
+       FROM contents AS c
+       WHERE c.id IN (SELECT value FROM json_each(?1)) AND (?5 IS NULL OR c.updated_at = ?5)${
+         opts.onlyIfMissing
+           ? ` AND NOT EXISTS (SELECT 1 FROM content_revisions AS r
+                WHERE r.id = ${newest} AND r.data = c.data AND r.status = c.status AND r.slug IS c.slug)`
+           : ""
+       }`,
+    )
+    .bind(JSON.stringify(ids), opts.actorId, opts.reason, opts.now, opts.savedAt ?? null);
 }
 
 /** 列表(新→舊)。actor 以 leftJoin users 換成名字;查無使用者 → null。 */

@@ -219,6 +219,35 @@ export async function removeContentIndex(id: string): Promise<void> {
   }
 }
 
+/**
+ * 整批寫入之後(lib/content-import.ts):這些內容的舊文字先拿掉,「比對過了」的記號也拿掉,下一次搜尋
+ * 就會把缺的補齊(maybeBackfill)。新內容不必給 id。
+ */
+export async function refillIndexLater(replacedIds: readonly string[]): Promise<void> {
+  const d1 = getDB();
+  const statements = [d1.prepare("DELETE FROM content_fts WHERE rowid = ?1 AND content_id = ''").bind(MARKER_ROWID)];
+  if (replacedIds.length > 0) {
+    const ids = JSON.stringify(replacedIds);
+    const listed = "(SELECT value FROM json_each(?1))";
+    const known = await d1
+      .prepare(
+        `SELECT count(*) AS n FROM search_index_rows AS r JOIN content_fts AS f ON f.rowid = r.fts_rowid WHERE r.content_id IN ${listed} AND f.content_id = r.content_id`,
+      )
+      .bind(ids)
+      .first<{ n: number }>();
+    // 有一筆沒登記在哪一列,就整個掃一次(同 indexContentEntry 的退路)。
+    const where =
+      known?.n === replacedIds.length
+        ? `rowid IN (SELECT fts_rowid FROM search_index_rows WHERE content_id IN ${listed}) AND content_id IN ${listed}`
+        : `content_id IN ${listed}`;
+    statements.push(
+      d1.prepare(`DELETE FROM content_fts WHERE ${where}`).bind(ids),
+      d1.prepare(`DELETE FROM search_index_rows WHERE content_id IN ${listed}`).bind(ids),
+    );
+  }
+  await d1.batch(statements);
+}
+
 /** 連內容一起移除插件之後:它的文字也不留在索引裡(搜尋查不到,但字還在資料庫)。 */
 export async function removeExtensionIndex(extId: string): Promise<void> {
   await getDB().prepare("DELETE FROM content_fts WHERE type_key LIKE ?1").bind(`${extId}.%`).run();

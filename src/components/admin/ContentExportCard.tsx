@@ -29,6 +29,20 @@ import { useT } from "@/lib/i18n/I18nProvider";
 
 const ALL = "__all__";
 
+/** 下載匯出檔。還原卡(ContentRestoreCard)用它接著下載大網站的下一部分。 */
+export function downloadExport(params: Record<string, string> = {}): void {
+  const query = new URLSearchParams(params).toString();
+  const form = document.createElement("form");
+  form.method = "post";
+  form.action = query ? `/api/export?${query}` : "/api/export";
+  document.body.appendChild(form);
+  try {
+    form.submit();
+  } finally {
+    form.remove();
+  }
+}
+
 export interface ExportContentType {
   type: string;
   label: string;
@@ -42,21 +56,6 @@ export function ContentExportCard({ types }: ContentExportCardProps) {
   const t = useT();
   const [type, setType] = useState<string>(ALL);
 
-  const action =
-    type === ALL ? "/api/export" : `/api/export?type=${encodeURIComponent(type)}`;
-
-  function submitExport() {
-    const form = document.createElement("form");
-    form.method = "post";
-    form.action = action;
-    document.body.appendChild(form);
-    try {
-      form.submit();
-    } finally {
-      form.remove();
-    }
-  }
-
   const included = [
     t("export.included.entries"),
     t("export.included.media"),
@@ -67,6 +66,7 @@ export function ContentExportCard({ types }: ContentExportCardProps) {
     t("export.excluded.users"),
     t("export.excluded.revisions"),
     t("export.excluded.mediaBytes"),
+    t("export.excluded.other"),
   ];
 
   return (
@@ -141,7 +141,7 @@ export function ContentExportCard({ types }: ContentExportCardProps) {
               ))}
             </SelectContent>
           </Select>
-          <Button type="button" onClick={submitExport} className="gap-1.5">
+          <Button type="button" onClick={() => downloadExport(type === ALL ? {} : { type })} className="gap-1.5">
             <Download className="size-4" />
             {t("export.download")}
           </Button>

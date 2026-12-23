@@ -1,6 +1,7 @@
 import { CORE_SETTINGS, secretKeySetAsync } from "./settings";
 import { db } from "./db";
 import { settings as settingsTable } from "./schema";
+import type { EXPORT_FORMAT } from "./content-format";
 
 // 內容匯出引擎(「把我的資料拿回去」)。
 //
@@ -32,8 +33,8 @@ import { settings as settingsTable } from "./schema";
 // Response **之前**把 binding 與所有 request-scoped 前置資料(meta / settings)算好
 // 傳進來。
 
-/** 格式識別字串。未來若破壞相容需 bump,importer 一律先讀這欄。 */
-export const EXPORT_FORMAT = "szws-cms-export/1";
+// 格式識別字串住在 content-format.ts:瀏覽器讀檔時也要用,不能把這支的 db 一起帶過去。
+export { EXPORT_FORMAT } from "./content-format";
 
 /** 每次 D1 查詢取幾列。250 × 一筆 JSON document ≈ 數百 KB,在 D1 回應大小內。 */
 export const CONTENT_BATCH = 250;
@@ -120,7 +121,8 @@ export interface EntryRecord {
   createdAt: number;
   updatedAt: number;
   /**
-   * contents 表上、本格式尚未認得的欄位(原始 snake_case 欄名)。
+   * contents 表上、本格式尚未認得的欄位(原始 snake_case 欄名)。語言與翻譯群組就在這裡
+   * (`locale`、`translation_group`),還原時從這裡讀(content-import.ts)。
    * 用意:migration 加了新的 ROW 欄位時,匯出不會靜靜地把使用者的資料吃掉 ——
    * 沒人記得更新這支檔案,資料還是出得去。空的時候整個欄位省略。
    */

@@ -12,6 +12,8 @@
 - `preview`: turns draft preview on and off for an editor. `preview/links`: what the preview bar offers for one page.
 - `auth/*`: session login/logout.
 - `callback/*`: provider callback ingress (payment/extraction/...).
+- `export`: downloads the content as NDJSON (full admin). `export/restore` puts entries from that file back, one small
+  batch per call; it only looks unless `write` is true, and replaces what differs only with `overwrite`.
 - `ext/[extId]/*`: extension API dispatch (auto-CRUD for declarative content).
 - `extensions/*`: extension registry API (install/uninstall).
 - `files/*`: R2-backed file streaming.

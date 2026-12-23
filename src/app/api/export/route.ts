@@ -132,6 +132,20 @@ export async function POST(req: Request): Promise<Response> {
         reason:
           "Only an object manifest is exported. Download each file from its `url` (public, no auth) in a second step.",
       },
+      {
+        what: "trash",
+        reason: "Deleted entries stay in the site's trash and are not exported.",
+      },
+      {
+        what: "extension tables",
+        reason:
+          "Records an extension keeps in its own tables (orders, bookings, members) are not content entries. `cms backup` saves the whole database.",
+      },
+      {
+        what: "inbox marks and translation tracking",
+        reason:
+          "Whether a message was read or answered, and which source version a translation follows, are kept beside the entry. A restored message is unread.",
+      },
     ],
     types,
     filter: { type, after },

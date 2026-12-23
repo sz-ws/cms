@@ -1991,4 +1991,6 @@
 // a new address; send the hash back as `approveWebhooks`. `AgentTool.privateText`: the activity log keeps no words from
 // that tool. The log keeps ids and counts, not results, and is deleted after 90 days (migration 0037). A failed query's
 // error no longer carries its values.
+// Unversioned (2026-12-23): Settings can restore entries from an export file (POST /api/export/restore, full admin). It
+// writes entries without firing `content:*` hooks or webhooks. `meta.excludes` of the export names three more things.
 export const CORE_API_VERSION = "2.3.0";

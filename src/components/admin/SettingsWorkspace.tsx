@@ -496,11 +496,11 @@ export function SettingsWorkspace({
           extraFields: hasExtraFields
             ? { title: t("extraFields.title"), description: t("extraFields.desc") }
             : undefined,
-          // 這一區裡是擴充功能來源、API 權杖與匯出內容三塊,搜尋時三個名字都找得到。
+          // 這一區裡的每一塊,搜尋時用自己的名字都找得到。
           coreAddon: hasCoreAddon
             ? {
                 title: t("settingsWorkspace.registryAndTokens"),
-                keywords: [t("registry.title"), t("apiTokens.title"), t("export.title"), t("publicPages.title"), t("publicPages.refresh")].join(" "),
+                keywords: [t("registry.title"), t("apiTokens.title"), t("export.title"), t("restore.title"), t("publicPages.title"), t("publicPages.refresh")].join(" "),
               }
             : undefined,
           style: hasStyle

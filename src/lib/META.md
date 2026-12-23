@@ -29,6 +29,10 @@
   enabled extension ids and every `declarative_extensions` row in one D1 batch. The
   settings memo and the extension loader use it only when its stamps equal the
   request's; invalidation drops it.
+- `content-export.ts` writes the export file and `content-import.ts` puts its entries back, checked by the same rules as
+  `provider.create` (`checkedContentData`); neither fires content hooks. `content-import-file.ts` reads the file in the
+  browser. `content-format.ts` holds what they share. A new column on `contents` needs a place in `content-import.ts`:
+  until then a file that carries it is reported as `newer_site`.
 - `revisions.ts` (capture, prune, list) and `revision-restore.ts`: content version history.
 - `content-trash.ts` (migration 0031): a deleted entry moves, with its history, to its own tables for
   `trash-window.ts` days, then `jobs.ts` (`trash-purge`) deletes it. It is the ONLY file that may read

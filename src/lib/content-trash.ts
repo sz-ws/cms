@@ -248,6 +248,20 @@ export async function countTrash(type: string, now: number = Date.now()): Promis
   }
 }
 
+/** 這些 id 裡還在垃圾桶(看得到、還原得回來)的。 */
+export async function trashedAmong(ids: readonly string[], now: number = Date.now()): Promise<Set<string>> {
+  const rows = await db()
+    .select({ id: contentTrash.id })
+    .from(contentTrash)
+    .where(
+      and(
+        sql`${contentTrash.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+        sql`${contentTrash.deletedAt} > ${now - TRASH_KEEP_MS}`,
+      ),
+    );
+  return new Set(rows.map((row) => row.id));
+}
+
 /** 從垃圾桶永久刪除一筆。回傳那一筆在不在。 */
 export async function deleteTrashed(type: string, id: string): Promise<boolean> {
   const [, gone] = await atomically(REMOVE_TRASHED.map((sql) => ({ sql, binds: [type, id] })));

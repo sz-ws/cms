@@ -23,6 +23,7 @@ import {
   ContentExportCard,
   type ExportContentType,
 } from "@/components/admin/ContentExportCard";
+import { ContentRestoreCard } from "@/components/admin/ContentRestoreCard";
 import { listApiTokens } from "@/lib/api-token";
 import { EXTRA_FIELDS_SETTING, parseExtraFieldsSetting } from "@/lib/extra-fields";
 import { ExtraFieldsManager } from "@/components/admin/ExtraFieldsManager";
@@ -226,6 +227,7 @@ export default async function SettingsPage({
             <RegistrySourcesManager initialSources={registrySources} />
             <ApiTokensManager initialTokens={apiTokens} />
             <ContentExportCard types={exportTypes} />
+            <ContentRestoreCard />
             <PublicPagesRefreshCard />
           </div>
         }

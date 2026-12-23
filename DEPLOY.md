@@ -319,6 +319,69 @@ Inline scripts run under `'unsafe-inline'`, and the hosts a plugin's approved
 scripts load from are no longer enforced by the header. The
 `CMS_CSP` variable from 1.x is gone.
 
+## Getting things back
+
+**Before anything goes wrong**, keep two copies somewhere other than Cloudflare:
+`cms backup` (the whole database, see [`cli/README.md`](./cli/README.md)) and the
+file from Settings → Export your content (entries, readable without this CMS).
+Neither holds the files in R2: copy the `cms-storage` bucket separately.
+
+**Someone deleted or changed something.** A deleted entry stays in its list's
+Trash for 30 days, with its history, and comes back as a draft. For a bad edit,
+open the entry's version history and restore an earlier version (the newest 20
+are kept unless you changed that in Settings). A permanent delete skips the trash:
+use the last export file (below).
+
+**A deploy broke the site.** `cms version list`, then `cms rollback` sends
+visitors back to the previous code. The database does not go back with it: updates
+already made to it stay, and the older code runs on them (the plan warns with
+`SCHEMA_AHEAD`). Migration 0037 cannot be undone: it deletes old assistant
+activity.
+
+**The database is damaged.** D1 Time Travel puts the whole database back to an
+earlier minute. Everything saved after that minute is lost (orders, messages and
+accounts too), so export or back up first if you still can. `DB` is the binding in
+`wrangler.jsonc`:
+
+```bash
+pnpm exec wrangler d1 time-travel info DB                    # note this bookmark: it is "now"
+pnpm exec wrangler d1 time-travel info DB --timestamp 2026-12-20T09:00:00Z
+pnpm exec wrangler d1 time-travel restore DB --timestamp 2026-12-20T09:00:00Z
+pnpm exec wrangler d1 time-travel restore DB --bookmark <bookmark>   # to go back to "now"
+```
+
+How far back you can go depends on your Cloudflare plan: see
+[Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/).
+Afterwards press "Remake all pages" in Settings: stored pages are kept
+outside the database. If the code is newer than that minute, run
+`pnpm exec wrangler d1 migrations apply DB --remote` too. When only entries are
+missing, restoring an export file loses less than going back in time.
+
+**The whole site must move.** To move everything, run `cms backup`, then
+`cms restore <dir> --remote` into the new, empty database, set the **same**
+`SECRETS_KEY` and `AUTH_PEPPER`, and copy the R2 files. To move entries only: set up the
+new site, turn on the same plugins, then Settings → Restore from an export file.
+
+### Restoring an export file
+
+Settings → Restore from an export file (full admins only). Choose the file: it is
+checked first, and you see how many entries are new, already the same, different
+or impossible to restore, and which lines cannot be read. Nothing changes until you
+press Restore, and an entry that differs is replaced only if you tick the box; what
+it replaced stays in its version history (unless you turned that off). Running the same file again changes nothing.
+A cut-off, damaged or other-version file is refused.
+
+Entries keep their id, address, language, translation group, status, publish time,
+dates and fields. A draft whose publish time has passed goes live within minutes.
+Webhooks and plugin hooks do not run. A large site exports in parts: after each part
+the page offers the next one.
+
+**Not in the file, so not restored:** uploaded files (only a list with links),
+accounts and roles, API keys and plugin settings, records plugins keep themselves
+(orders, bookings), the trash, earlier versions, and whether a message was read.
+Site settings are in the file but are not applied, so a new address is not
+overwritten by the old one.
+
 ## Notes
 
 - The project pins `pnpm@9.4.0` and requires Node **22.12+** (see `.node-version`);

@@ -230,6 +230,9 @@ describe("POST /api/export — response contract", () => {
       "users",
       "content revisions",
       "media file bytes",
+      "trash",
+      "extension tables",
+      "inbox marks and translation tracking",
     ]);
     expect(meta.limits.maxEntries).toBeGreaterThan(0);
     expect(out[1].kind).toBe("end");

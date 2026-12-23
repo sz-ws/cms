@@ -368,6 +368,14 @@ function validateData(
   return out;
 }
 
+/** 同 create / update 的驗證,給不經過 provider 的整批寫入(lib/content-import.ts)。不合格就丟 ContentValidationError。 */
+export function checkedContentData(
+  def: ContentTypeDef,
+  data: Record<string, unknown>,
+): Record<string, unknown> {
+  return validateData(def, withoutRowKeys(data));
+}
+
 // ---- publishAt(排程發佈時戳;ROW 欄位,非 JSON data)----
 //
 // publishAt 與 `status` 一樣是「row 層」欄位,從 API body 流入(見 jobs.ts publish-due)。
