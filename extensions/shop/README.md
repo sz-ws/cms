@@ -254,8 +254,8 @@ core 看這一欄決定一筆訂單歸誰:
   「購物車連結」(/admin/ext/shop/cart-links)挑商品與數量、複製連結。一個連結最多 20 項,一項最多 99 件
   (commerce-kit `cart-link.ts`)。連結上沒有價格,名稱與價格由 `GET /api/ext/shop/cart-items` 回;沒發布、沒價格、
   找不到的跳過並說有幾項。購物車已經有別的東西就先問要不要換;處理完把 `add`、`promo` 從網址拿掉,重新整理不會
-  再放一次。購物車頁是存起來的公開頁:網址在瀏覽器裡讀(`CartLinkIntake.tsx`),Worker 交給 Next 之前先拿掉這一頁
-  的查詢字串(`worker/stored-page-request.ts`),別人的連結與優惠碼不會留在存起來的頁面裡。
+  再放一次。購物車頁是存起來的公開頁:網址在瀏覽器裡讀(`CartLinkIntake.tsx`),Worker 交給 Next 之前先拿掉
+  存起來的頁面的查詢字串(`worker/stored-page-request.ts`),別人的連結與優惠碼不會留在存起來的頁面裡。
 - **優惠碼目錄**:商店以 `commerce:promos`(id `shop`)提供 commerce-kit 的 `PromoCatalog`,別的插件問一個代碼
   現在的折扣、用量、開關與期限,不必讀 `ext_shop_promos`。優惠碼表單裡有一個插槽
   (`core-slots.ts` 的 `AdminPromoFormFields`),別的插件可以在表單上多放一格(用 `usePromoForm()`)。

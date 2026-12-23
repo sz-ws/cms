@@ -73,12 +73,13 @@ describe("the stored cart page never sees the link", () => {
 
   it("drops the query before the page is rendered, keeping only the router's own parameter", async () => {
     expect(await seen("https://s.example/shop/cart?add=a:1&promo=SECRET")).toBe("https://s.example/shop/cart");
-    expect(await seen("https://s.example/shop/cart/?add=a:1")).toBe("https://s.example/shop/cart/");
+    // 結尾的斜線會先轉址,連結的內容要跟著轉過去。
+    expect(await seen("https://s.example/shop/cart/?add=a:1")).toBe("https://s.example/shop/cart/?add=a:1");
     expect(await seen("https://s.example/shop/cart?add=a:1&_rsc=ab1")).toBe("https://s.example/shop/cart?_rsc=ab1");
   });
 
   it("leaves every other request alone", async () => {
-    for (const url of ["https://s.example/shop/cart", "https://s.example/shop/checkout?promo=X", "https://s.example/api/ext/shop/cart-items?ids=a"]) {
+    for (const url of ["https://s.example/shop/cart", "https://s.example/admin?promo=X", "https://s.example/api/ext/shop/cart-items?ids=a"]) {
       const request = new Request(url);
       expect(storedPageRequest(request)).toBe(request);
     }
