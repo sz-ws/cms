@@ -71,6 +71,8 @@
     owner's own (`core.ai.skills`, `lib/ai-skills.ts`). The guide lists only title and `when`; the steps come
     from `core.skills.load` (`agent-tools-skills.ts`). At most 8 per plugin, 4000 characters each. A skill is
     text: it never changes which tools exist or what needs approval.
+  - `agent-tool-search.ts`: `findAgentTools(tools, query, { limit, kind })`, a pure ranked search over tool
+    names and descriptions (English words, Chinese character pairs), and the `core.tools.find` tool over it.
   - `dashboard-widgets.ts` (1.62.0): the dashboard contract — `Extension.dashboardWidgets` (cards of
     kind number / timeseries / proportion / list with `load(ctx)`, optional `unit`, `metric`,
     `period`, `href`) and `Extension.metrics` (shared numbers `<namespace>.<name>` with a unit and
